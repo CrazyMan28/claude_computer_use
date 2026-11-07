@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --python 3.12
+      - name: Lint (errors only)
+        run: uvx ruff check src tests scripts --select F,E9
+      - name: Unit tests
+        run: uv run pytest -q
+      - name: Extension JS syntax
+        run: |
+          node --check extension/sw.js
+          node --check extension/content.js
+          node --check extension/visual.js
+          node --check extension/popup.js
+          node --check extension/options.js
+
+  windows-install:
+    name: one-command install + live smoke (Windows)
+    runs-on: windows-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install Claude Code (only `claude mcp` is used; no login needed)
+        run: npm install -g @anthropic-ai/claude-code
+      - name: Build a source archive like the GitHub one the installer downloads
+        shell: pwsh
+        run: git archive --format=zip --prefix=claude_computer_use-main/ -o "$env:RUNNER_TEMP\ccu.zip" HEAD
+      - name: Run install.ps1
+        shell: pwsh
+        run: |
+          $env:CCU_SOURCE = "$env:RUNNER_TEMP\ccu.zip"
+          $env:CCU_SETUP_ARGS = "--no-open"
+          ./install.ps1
+      - name: Doctor
+        shell: pwsh
+        run: |
+          $bin = (uv tool dir --bin).Trim()
+          & "$bin\ccu.exe" doctor
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          claude mcp get ccu
+      - name: Native pairing host answers with the token
+        shell: pwsh
+        run: |
+          $manifest = Get-ItemPropertyValue "HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.ccu.bridge" "(default)"
+          $exe = (Get-Content $manifest | ConvertFrom-Json).path
+          uv run python -c "import json,struct,subprocess,sys; m=json.dumps({'op':'ping'}).encode(); p=subprocess.run([sys.argv[1]],input=struct.pack('<I',len(m))+m,capture_output=True,timeout=60); n=struct.unpack('<I',p.stdout[:4])[0]; r=json.loads(p.stdout[4:4+n]); print(r); assert r['ok']" "$exe"
+      - name: Live MCP smoke (screenshot, mouse position) against the installed server
+        run: uv run python scripts/smoke_mcp.py
+      - name: Server log
+        if: always()
+        shell: pwsh
+        run: Get-Content "$env:LOCALAPPDATA\ccu\server.log" -ErrorAction SilentlyContinue
+      - name: Uninstall
+        shell: pwsh
+        run: |
+          $env:CCU_PURGE = "1"
+          ./uninstall.ps1
+          if (Get-Command ccu -ErrorAction SilentlyContinue) { throw "ccu still installed" }
