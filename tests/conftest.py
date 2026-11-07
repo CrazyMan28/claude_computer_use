@@ -6,6 +6,12 @@ from __future__ import annotations
 import os
 import tempfile
 
+# The engine's Linux modules call os.getuid() at import; Windows lacks it. The
+# server installs this shim via platform_boot; tests that import those modules
+# directly need it too (same shim as platform_boot / tests/win/conftest.py).
+if not hasattr(os, "getuid"):
+    os.getuid = lambda: 0  # type: ignore[attr-defined]
+
 _TMP = tempfile.mkdtemp(prefix="ccu-tests-")
 os.environ.setdefault("CCU_HOME", os.path.join(_TMP, "home"))
 os.environ.setdefault("CCU_DATA_DIR", os.path.join(_TMP, "data"))
@@ -16,7 +22,7 @@ import time
 
 import pytest
 
-UID = os.getuid() if hasattr(os, "getuid") else 0
+UID = os.getuid()
 RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{UID}")
 
 _SWAY_CONF = """\
