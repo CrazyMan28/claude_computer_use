@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "CCU Bridge",
+  "version": "0.1.0",
+  "description": "Lets Claude Code (via the local Claude Computer Use server) drive this browser.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAg/HeGxc3lj2C31MlljR0nVQzXjoOb92EVUheFToobB4y/wQAt8rd62nnb4i/hE6/RDVvD1kjAdw2VtnR79iI2uMy2mMwBAXDIjfTZOZQDDFvQItvZ3sRCcVjNwYxljn+eo+mpwBelNE5K8xBfsm/cMT+2/nbKWDNZtOj5nDJmVPNLQ/GNclY4CPm0W6aBwJfgf8tYfuNweflpGGEs/SwUCcMJt0jD13aZjyIbQvaSrhHMWtgRfLS2/PMgpbin63nQ7uvGv0J7FUK0QoT56TqmtnY7fHBF9WA8mWVVyIZi1Nvu/Y/tY8WLetuqh91AJ+xAa6uC21IjIrngwP+UfdR9wIDAQAB",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "CCU Bridge — status"
+  },
+  "permissions": ["tabs", "scripting", "storage", "alarms", "debugger", "nativeMessaging"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "sw.js" },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "options_page": "options.html"
+}

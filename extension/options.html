@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>CCU Bridge — Settings</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 560px; margin: 32px auto; padding: 0 16px; color: #1f2937; background: #fff; }
+    h1 { font-size: 1.2rem; }
+    label { display: block; margin-top: 14px; font-weight: 600; font-size: 0.9rem; }
+    input { width: 100%; box-sizing: border-box; padding: 7px 8px; margin-top: 4px; font-family: ui-monospace, monospace; }
+    button { margin-top: 16px; margin-right: 8px; padding: 7px 14px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; }
+    button.secondary { background: #e5e7eb; color: #111827; }
+    .hint { color: #6b7280; font-size: 0.85rem; }
+    .ok { color: #16a34a; } .bad { color: #dc2626; }
+    code { background: #f3f4f6; padding: 1px 4px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <h1>CCU Bridge</h1>
+  <p class="hint">Connects this browser to the local <b>Claude Computer Use</b> server so Claude Code can drive it.
+    Pairing is automatic once <code>ccu setup</code> has run. Use <b>Pair now</b> to refresh it.</p>
+  <p>Status: <span id="status">checking…</span></p>
+  <button id="pair">Pair now</button>
+
+  <h2 style="font-size:1rem;margin-top:28px">Manual (fallback)</h2>
+  <p class="hint">Only needed if native pairing can't work. Run <code>ccu pair --show</code> in a terminal to print the values.</p>
+  <label for="port">Server port</label>
+  <input id="port" type="number" min="1" max="65535">
+  <label for="token">Bearer token</label>
+  <input id="token" type="password" autocomplete="off">
+  <button id="save" class="secondary">Save &amp; reconnect</button>
+  <script src="options.js"></script>
+</body>
+</html>
