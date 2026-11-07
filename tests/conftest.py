@@ -4,13 +4,17 @@ set BEFORE any engine module is imported (some resolve paths at import)."""
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 
-# The engine's Linux modules call os.getuid() at import; Windows lacks it. The
-# server installs this shim via platform_boot; tests that import those modules
-# directly need it too (same shim as platform_boot / tests/win/conftest.py).
-if not hasattr(os, "getuid"):
-    os.getuid = lambda: 0  # type: ignore[attr-defined]
+# On Windows the engine's shared Linux modules need the os.getuid shim and stubs
+# for Linux-only packages (dbus_fast, evdev, ...) to import. The server installs
+# them via platform_boot; install them here too, WITHOUT the Win32 rebinding, so
+# the Linux-backend tests still exercise the Linux code (with its tools mocked).
+if sys.platform == "win32":
+    from claude_computer_use import winshim
+
+    winshim.install()
 
 _TMP = tempfile.mkdtemp(prefix="ccu-tests-")
 os.environ.setdefault("CCU_HOME", os.path.join(_TMP, "home"))
@@ -135,3 +139,16 @@ def _kill(proc: subprocess.Popen) -> None:
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
         except Exception:
             pass
+
+
+@pytest.fixture(autouse=True)
+def _engine_unpatched_outside_windows_tests(request):
+    """Importing the server on Windows rebinds the engine's primitives to the
+    Win32 backend for the whole process. Undo that before the shared/Linux-backend
+    tests so they test the engine's own code; tests/win/* (which call
+    apply_patches() themselves) and test_server.py keep it."""
+    path = str(request.node.fspath).replace("\\", "/")
+    boot = sys.modules.get("claude_computer_use.platform_boot")
+    if boot is not None and "/tests/win/" not in path and not path.endswith("test_server.py"):
+        boot.undo_patches()
+    yield
