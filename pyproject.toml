@@ -1,0 +1,51 @@
+[project]
+name = "claude-computer-use"
+version = "0.1.0"
+description = "Computer use (desktop control) and Chrome control for the Claude Code CLI. Windows first, Linux later."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.12"
+dependencies = [
+    "mcp>=1.26.0,<2",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pyyaml>=6.0",
+    "pillow>=10.0",
+    # Windows backend
+    "pywin32>=306; sys_platform == 'win32'",
+    "mss>=9.0; sys_platform == 'win32'",
+    "uiautomation>=2.0.20; sys_platform == 'win32'",
+    # Linux backend (KDE/Sway Wayland) -- wired up in a later release
+    "dbus-fast>=2.24; sys_platform == 'linux'",
+    "evdev>=1.7; sys_platform == 'linux'",
+    "pywayland>=0.4.17; sys_platform == 'linux'",
+]
+
+[project.scripts]
+ccu = "claude_computer_use.cli:main"
+# Chrome native messaging host (Chrome starts it hidden and talks over stdio).
+ccu-native-host = "claude_computer_use.native_host:main"
+
+[project.gui-scripts]
+# No console window: what the logon Scheduled Task runs.
+ccu-serve-w = "claude_computer_use.cli:serve_background"
+
+[dependency-groups]
+dev = ["pytest>=8.0", "httpx>=0.27"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/claude_computer_use"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"extension" = "claude_computer_use/extension"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "extension", "tests", "README.md", "LICENSE", "install.ps1", "uninstall.ps1", "install.sh"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
