@@ -11,6 +11,7 @@ that many bytes of UTF-8 JSON, on stdin (requests) and stdout (replies).
 
 from __future__ import annotations
 
+import io
 import json
 import struct
 import sys
@@ -68,11 +69,16 @@ def host_manifest(exe_path: str) -> dict:
 
 def main() -> None:
     if sys.platform == "win32":
+        # Chrome's pipes must be binary (no CRLF translation). Only real file
+        # handles have a fileno; in-memory streams (tests) are binary already.
         import msvcrt
         import os
 
-        msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
-        msvcrt.setmode(sys.stdout.fileno(), os.O_BINARY)
+        for stream in (sys.stdin, sys.stdout):
+            try:
+                msvcrt.setmode(stream.fileno(), os.O_BINARY)
+            except (OSError, ValueError, io.UnsupportedOperation):
+                pass
     stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
     # sendNativeMessage sends exactly one request; loop anyway for connectNative.
     while True:
