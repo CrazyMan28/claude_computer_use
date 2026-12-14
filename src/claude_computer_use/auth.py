@@ -1,9 +1,11 @@
-"""Bearer-token auth for HTTP requests and the extension WebSocket."""
+"""Bearer-token helpers. HTTP requests are resolved to a client by
+``security.policy.resolve_client``; this module only checks the Chrome
+extension's WebSocket, which uses the config.yaml token."""
 
 import hmac
 from typing import Optional
 
-from fastapi import Request, WebSocket
+from fastapi import WebSocket
 
 from claude_computer_use.config import get_bearer_token
 
@@ -19,13 +21,6 @@ def _bearer_from_header(authorization: Optional[str]) -> Optional[str]:
     if len(parts) != 2 or parts[0].lower() != "bearer":
         return None
     return parts[1]
-
-
-def request_ok(request: Request) -> bool:
-    """Authorization: Bearer header, or ?token= fallback (fleet convention)."""
-    if _token_ok(_bearer_from_header(request.headers.get("Authorization"))):
-        return True
-    return _token_ok(request.query_params.get("token"))
 
 
 def ws_ok(websocket: WebSocket) -> bool:

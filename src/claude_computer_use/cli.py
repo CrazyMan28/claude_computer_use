@@ -7,6 +7,13 @@
     ccu pair         Chrome pairing help (--show prints port + token)
     ccu uninstall    undo `ccu setup` (--purge also deletes the config/token)
 
+  Security (see SECURITY.md):
+    ccu client add NAME     give another agent (e.g. a Grok bot) its own token
+    ccu client list|set|rotate|remove
+    ccu approver pair       link your phone to the approval page
+    ccu lock / ccu unlock   kill switch: deny every agent call
+    ccu audit               show recent tool calls and decisions
+
 Everything uses ccu-only names so it can run next to other computer-use
 servers (for example another one on port 8794) without touching them.
 """
@@ -514,6 +521,106 @@ def cmd_uninstall(args) -> int:
     return 0
 
 
+# ----------------------------------------------------------------- security
+
+def _rule_pairs(items: list[str] | None) -> dict[str, str]:
+    out = {}
+    for item in items or []:
+        k, sep, v = item.partition("=")
+        if not sep:
+            raise SystemExit(f"expected NAME=allow|ask|deny|default, got {item!r}")
+        out[k.strip()] = v.strip()
+    return out
+
+
+def cmd_client(args) -> int:
+    from claude_computer_use.security import policy
+
+    if args.action == "list":
+        pol = policy.load_policy()
+        for name, c in pol["clients"].items():
+            state = "on" if c.get("enabled", True) else "OFF"
+            where = "this PC only" if c.get("loopback_only") else "this PC + Tailscale"
+            print(f"{name:16} {state:3}  {where:20} expires {c.get('expires_at') or 'never'}")
+            print(f"{'':16} tiers {c.get('tiers')}  tools {c.get('tools') or {}}")
+        print(f"kill switch: {'ON' if pol.get('kill_switch') else 'off'}")
+        return 0
+    if not args.name:
+        raise SystemExit("client name required")
+    if args.action in ("add", "rotate"):
+        if args.action == "rotate":
+            old = policy.load_policy()["clients"].get(args.name)
+            if not old or args.name == policy.LOCAL_CLIENT:
+                raise SystemExit("no such client (rotate claude-code with `ccu setup --rotate-token`)")
+        token = policy.add_client(args.name, preset=args.preset, ttl_days=args.ttl_days,
+                                  loopback_only=args.local_only)
+        if args.action == "rotate":
+            policy.set_rules(args.name, tiers=old.get("tiers"), tools=old.get("tools"))
+        port = int(cfgmod.load_config()["port"])
+        what = "New token for" if args.action == "rotate" else f"Client ({args.preset}):"
+        print(f"{what} {args.name!r}. It is shown once; give it only to that agent:")
+        print(f"  {token}")
+        print(f"MCP URL: http://<this PC's Tailscale IP>:{port}/mcp  (header Authorization: Bearer <token>)")
+        print("Every call it makes follows its rules; 'ask' waits for you on the approval page.")
+        return 0
+    if args.action == "remove":
+        print("removed" if policy.remove_client(args.name) else "no such client")
+        return 0
+    if args.action == "set":
+        enabled = True if args.enable else False if args.disable else None
+        try:
+            c = policy.set_rules(args.name, tiers=_rule_pairs(args.tier), tools=_rule_pairs(args.tool),
+                                 enabled=enabled)
+        except KeyError:
+            raise SystemExit("no such client") from None
+        print(f"tiers {c.get('tiers')}  tools {c.get('tools')}  enabled {c.get('enabled', True)}")
+        return 0
+    return 2
+
+
+def cmd_approver(args) -> int:
+    from claude_computer_use.security import policy
+
+    if args.listen:
+        def edit(pol):
+            pol["approver"]["listen_host"] = args.listen
+        policy.update_policy(edit)
+    if args.ntfy is not None:
+        policy.update_policy(lambda pol: pol["approver"].__setitem__("ntfy_url", args.ntfy))
+    token = policy.new_approver_token()
+    ap = policy.load_policy()["approver"]
+    base = f"http://{ap['listen_host']}:{ap['listen_port']}/approve"
+    policy.update_policy(lambda pol: pol["approver"].__setitem__("public_url", base))
+    print("Open this link once on your phone (on Tailscale), then 'Add to Home screen':")
+    print(f"  {base}#token={token}")
+    print("Any older phone pairing stops working. Restart the server (`ccu stop; ccu start`) "
+          "if you changed --listen.")
+    if ap["listen_host"].startswith("127."):
+        print("Note: the page only listens on this PC. Use --listen <your Tailscale IP> to reach it from your phone.")
+    return 0
+
+
+def cmd_lock(args) -> int:
+    from claude_computer_use.security import audit, policy
+
+    policy.set_kill_switch(args.on)
+    audit.record("cli", "kill_switch", "on" if args.on else "off")
+    print("kill switch ON: every agent call is denied" if args.on else "kill switch off")
+    return 0
+
+
+def cmd_audit(args) -> int:
+    from claude_computer_use.security import audit
+
+    if args.verify:
+        ok, n = audit.verify()
+        print(f"audit log OK ({n} entries)" if ok else f"audit log TAMPERED at line {n}")
+        return 0 if ok else 1
+    for e in audit.tail(args.n):
+        print(f"{e['ts'][:19]}  {e['client']:12} {e['tool']:22} {e['outcome']:9} {e.get('reason', '')}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ccu", description="Claude Computer Use: desktop + Chrome control for Claude Code")
     p.add_argument("--version", action="version", version=f"ccu {__version__}")
@@ -540,6 +647,34 @@ def build_parser() -> argparse.ArgumentParser:
     u = sub.add_parser("uninstall", help="undo `ccu setup`")
     u.add_argument("--purge", action="store_true", help="also delete config, token and logs")
     u.set_defaults(fn=cmd_uninstall)
+
+    c = sub.add_parser("client", help="tokens and permissions for agents (e.g. a Grok bot)")
+    c.add_argument("action", choices=["add", "list", "set", "rotate", "remove"])
+    c.add_argument("name", nargs="?")
+    c.add_argument("--preset", default="ask", choices=["ask", "watch", "readonly", "trusted", "deny"],
+                   help="starting rules (default ask: every call needs your approval)")
+    c.add_argument("--ttl-days", type=int, default=30, help="token lifetime in days, 0 = never (default 30)")
+    c.add_argument("--local-only", action="store_true", help="only accept this client from this PC")
+    c.add_argument("--tier", action="append", metavar="TIER=RULE", help="read|control|dangerous=allow|ask|deny")
+    c.add_argument("--tool", action="append", metavar="TOOL=RULE", help="e.g. browser_eval=deny, or =default")
+    g = c.add_mutually_exclusive_group()
+    g.add_argument("--enable", action="store_true")
+    g.add_argument("--disable", action="store_true")
+    c.set_defaults(fn=cmd_client)
+
+    a = sub.add_parser("approver", help="phone approval page")
+    a.add_argument("action", choices=["pair"])
+    a.add_argument("--listen", help="address for the approval page, e.g. your Tailscale IP 100.x.y.z")
+    a.add_argument("--ntfy", help="ntfy topic URL for push alerts ('' to turn off)")
+    a.set_defaults(fn=cmd_approver)
+
+    sub.add_parser("lock", help="kill switch on: deny every agent call").set_defaults(fn=cmd_lock, on=True)
+    sub.add_parser("unlock", help="kill switch off").set_defaults(fn=cmd_lock, on=False)
+
+    au = sub.add_parser("audit", help="recent tool calls and decisions")
+    au.add_argument("-n", type=int, default=30)
+    au.add_argument("--verify", action="store_true", help="check the log's hash chain")
+    au.set_defaults(fn=cmd_audit)
 
     sub.add_parser("native-host", help=argparse.SUPPRESS).set_defaults(
         fn=lambda a: native_host.main() or 0)
