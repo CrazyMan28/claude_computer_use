@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createClient } from './client.js';
-import { readConfig } from './config.js';
+import { configFile, readConfig } from './config.js';
 import { createInstaller } from './install.js';
 import { createNotifier } from './notifier.js';
 import { patchFile, patchText } from './patch.js';
@@ -36,6 +36,7 @@ function run(normalize, requestTitle, waitingNow) {
   const installer = createInstaller({
     dir: app.isPackaged ? join(process.resourcesPath, 'server') : process.env.CCU_SERVER_DIR, version: app.getVersion(),
     env: process.env, log: join(app.getPath('userData'), 'install.log'), find: () => findCcu(process.env, homedir(), existsSync),
+    ready: () => existsSync(configFile(process.env, homedir())),
   });
   const notifier = createNotifier({ title: requestTitle, show: notify });
 
@@ -168,7 +169,7 @@ function run(normalize, requestTitle, waitingNow) {
       { label: 'Open ccu', click: show },
       { label: 'Stop everything', enabled: connected && !state?.locked, click: stopAll },
       { type: 'separator' },
-      { label: 'Quit this app', click: () => { quitting = true; app.quit(); } },
+      { label: 'Quit this app', click: () => app.quit() },
     ]));
   }
   async function stopAll() {
@@ -178,7 +179,11 @@ function run(normalize, requestTitle, waitingNow) {
   }
 
   app.on('second-instance', () => { if (win) show(); });
-  app.on('before-quit', () => { quitting = true; client.stop(); });
+  app.on('before-quit', (e) => {
+    // Windows would stop the installer together with this app, and leave ccu half installed.
+    if (installer.busy()) { e.preventDefault(); return notify({ title: 'ccu is still being installed', body: 'Quit this app when that is done.' }); }
+    quitting = true; client.stop();
+  });
   app.on('window-all-closed', () => {});
 
   app.whenReady().then(() => {

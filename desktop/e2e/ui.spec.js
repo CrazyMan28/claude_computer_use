@@ -670,6 +670,24 @@ test('ccu travels inside the app: a computer without it gets one button that ins
   await expect(button(page, 'Install ccu')).toHaveCount(0);
 });
 
+test('a ccu that is damaged or will not start can be put right, and a failure is never hidden', async ({ page }) => {
+  await open(page, 'connections', 's=down&install=repair');
+  await expect(page.getByRole('heading', { name: 'ccu is damaged' })).toBeVisible();
+  await dev(page, () => { ccuDev.installError = 'The details are in install.log'; });
+  await button(page, 'Repair ccu').click();
+  await expect(page.getByText('The details are in install.log')).toBeVisible();
+
+  await open(page, 'connections', 's=down&install=update');
+  await expect(page.getByRole('heading', { name: "ccu isn't running" })).toBeVisible();
+  await expect(button(page, 'Start ccu')).toBeVisible();
+  await dev(page, () => { ccuDev.installError = 'The details are in install.log'; });
+  await button(page, 'Update ccu').click();
+  await expect(page.getByText('The details are in install.log')).toBeVisible();
+  await dev(page, () => { ccuDev.installError = null; });
+  await button(page, 'Update ccu').click();
+  await expect(page.locator('.pic')).toBeVisible();
+});
+
 test('an older ccu gets an update from the app, and nothing else starts it meanwhile', async ({ page }) => {
   await open(page, 'connections', 'install=update');
   const bar = page.getByRole('status').filter({ hasText: 'ccu can be updated to 0.2.7' });

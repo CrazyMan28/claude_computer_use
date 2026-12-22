@@ -80,6 +80,9 @@ jobs:
           $app = "$env:LOCALAPPDATA\Programs\ccu-desktop\ccu.exe"
           node e2e/packaged.mjs $app
           if ($LASTEXITCODE) { exit 1 }
+          # Many Windows accounts have a space in their folder's name.
+          Copy-Item (Split-Path $app) "$env:RUNNER_TEMP\John Smith" -Recurse
+          $app = "$env:RUNNER_TEMP\John Smith\ccu.exe"
           $env:OLD_WHEEL = (Get-Item "$env:RUNNER_TEMP/old/*.whl").FullName
           node e2e/packaged.mjs $app
           exit $LASTEXITCODE
@@ -87,8 +90,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y ./dist/ccu-*.deb
-          xvfb-run -a node e2e/packaged.mjs /opt/ccu/ccu
-          OLD_WHEEL="$(ls "$RUNNER_TEMP"/old/*.whl)" xvfb-run -a node e2e/packaged.mjs /opt/ccu/ccu
+          xvfb-run -a node e2e/packaged.mjs /opt/ccu/ccu-desktop
+          OLD_WHEEL="$(ls "$RUNNER_TEMP"/old/*.whl)" xvfb-run -a node e2e/packaged.mjs /opt/ccu/ccu-desktop
       - name: The AppImage does too
         if: runner.os == 'Linux'
         env:
@@ -98,6 +101,14 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           chmod +x dist/ccu-*.AppImage
           xvfb-run -a node e2e/packaged.mjs "$(ls "$PWD"/dist/ccu-*.AppImage)"
+      - name: What the one-command installs download
+        if: runner.os == 'Linux'
+        run: |
+          uv build --sdist --out-dir "$RUNNER_TEMP/sdist" ..
+          mv "$RUNNER_TEMP"/sdist/*.tar.gz dist/ccu.tar.gz
+          export UV_TOOL_DIR="$RUNNER_TEMP/t" UV_TOOL_BIN_DIR="$RUNNER_TEMP/b"
+          uv tool install --python 3.12 "$PWD/dist/ccu.tar.gz"
+          "$UV_TOOL_BIN_DIR/ccu" --version | grep -F "$(node -p 'require("./package.json").version')"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: app-${{ runner.os }}
@@ -105,6 +116,7 @@ jobs:
             desktop/dist/ccu-*.exe
             desktop/dist/ccu-*.AppImage
             desktop/dist/ccu-*.deb
+            desktop/dist/ccu.tar.gz
           if-no-files-found: error
           retention-days: 7
 
@@ -127,7 +139,17 @@ jobs:
         working-directory: .
       - run: uv sync --python 3.12  # one test talks to the real server code
         working-directory: .
-      - run: chmod +x gradlew && ./gradlew test assembleDebug assembleRelease
+      # Maven Central sometimes refuses a download, and Gradle doesn't ask again. Only that is tried again.
+      - name: Tests and builds
+        run: |
+          chmod +x gradlew
+          for wait in 30 90 0; do
+            if ./gradlew test assembleDebug assembleRelease 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then exit 0; fi
+            grep -qE 'Received status code (429|5[0-9][0-9]) from server' "$RUNNER_TEMP/gradle.log" || exit 1
+            sleep "$wait"
+          done
+          exit 1
+        shell: bash  # with pipefail
       # The real key never gets here: release.yml signs in a job that runs none of this code.
       - name: Signing works, with a key made for this
         run: |

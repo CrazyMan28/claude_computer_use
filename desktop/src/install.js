@@ -3,6 +3,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { closeSync, existsSync, openSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const WIN = process.platform === 'win32';
 const wheel = (dir, version) => join(dir, `claude_computer_use-${version}-py3-none-any.whl`);
@@ -21,7 +22,8 @@ export function command(dir, version, from) {
   // An AppImage brings its own libraries, which break other programs.
   if (env.APPDIR) { delete env.LD_LIBRARY_PATH; delete env.GSETTINGS_SCHEMA_DIR; }
   Object.assign(env, {
-    PATH: `${dir}${delimiter}${path}`, CCU_APP: '1', CCU_SOURCE: wheel(dir, version), UV_CONSTRAINT: join(dir, 'constraints.txt'),
+    PATH: [dir, path].filter(Boolean).join(delimiter), CCU_APP: '1', CCU_SOURCE: wheel(dir, version),
+    UV_CONSTRAINT: pathToFileURL(join(dir, 'constraints.txt')).href, // uv splits a plain path at its spaces
     CCU_SETUP_ARGS: from.CCU_SETUP_ARGS ?? '--no-open',
   });
   return WIN
@@ -47,20 +49,22 @@ export function askVersion(file) {
   }).catch(() => null);
 }
 
-export function createInstaller({ dir, version, env, log, find, exists = existsSync, ask = askVersion, run = runToEnd }) {
+/** `ready`: whether ccu was ever set up here. An install that was cut off leaves a ccu that never was. */
+export function createInstaller({ dir, version, env, log, find, ready, exists = existsSync, ask = askVersion, run = runToEnd }) {
   let busy = null;
 
   async function status() {
     const offer = dir && exists(wheel(dir, version)) ? version : null, file = find(), installed = file ? await ask(file) : null;
-    return { need: !offer ? null : !file ? 'install' : older(installed, offer) ? 'update' : null, installed, offer };
+    const need = !file || !ready() ? 'install' : !installed ? 'repair' : older(installed, offer) ? 'update' : null;
+    return { need: offer && need, installed, offer };
   }
   async function start() {
     const { need } = await status();
     if (!need) return 'There is nothing to install.';
     const code = await run(command(dir, version, env), log).catch(() => null);
     if (code === 0) return null;
-    return `${need === 'update' ? "ccu couldn't be updated. The version you had should be running again." : "ccu couldn't be installed. Check the internet connection and try again."} The details are in ${log}`;
+    return `${need === 'update' ? "ccu couldn't be updated. The version you had should be running again." : `ccu couldn't be ${need}ed. Check the internet connection and try again.`} The details are in ${log}`;
   }
   /** Resolves to null or what went wrong. Asking twice still runs it once. */
-  return { status, run: () => (busy ??= start().finally(() => { busy = null; })) };
+  return { status, busy: () => busy !== null, run: () => (busy ??= start().finally(() => { busy = null; })) };
 }

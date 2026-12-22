@@ -193,7 +193,9 @@
   }
 
   const dev = window.ccuDev = {
-    opened: [], copied: [], saves: true, signIns: 0, paired: 0, calls: [], down: s === 'down' ? 'not_running' : null, install: q.get('install'), slowInstall: false, installError: null,
+    opened: [], copied: [], saves: true, signIns: 0, paired: 0, calls: [], down: s === 'down' ? 'not_running' : null, install: q.get('install'), slowInstall: false, installError: null, installed: null,
+    /** Works before the page has asked, too. */
+    finishInstall() { dev.slowInstall = false; dev.installed?.(); },
     get state() { return state; }, get audit() { return audit; },
     /** What an agent writes, and maybe that it is over, in one go. */
     write(text, status) { output.push({ n: output.length + 1, kind: 'text', text }); if (status) { state.runs[0].status = status; changed(); } },
@@ -205,7 +207,7 @@
 
   async function installs(method) {
     if (method === 'GET') return { status: 200, body: { need: dev.install, installed: dev.install === 'install' ? null : '0.2.0', offer: '0.2.7' } };
-    if (dev.slowInstall) await new Promise((r) => { dev.finishInstall = r; });
+    if (dev.slowInstall) await new Promise((r) => { dev.installed = r; });
     if (dev.installError) return { status: 500, body: { error: dev.installError } };
     dev.install = null; dev.down = null;
     return { status: 200, body: { status: 'done' } };

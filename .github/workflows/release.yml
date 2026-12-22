@@ -19,6 +19,7 @@ jobs:
     name: Sign the Android app
     needs: build
     runs-on: ubuntu-latest
+    environment: release  # the key is kept there, and only main may use it
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -26,6 +27,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: unsigned-android
+          path: unsigned  # never over the script below
       - id: sign
         env:
           ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
@@ -35,7 +37,7 @@ jobs:
             echo "::warning::There is no Android signing key in this repository's secrets, so this release has no Android app."
             exit 0
           fi
-          scripts/sign_apk.sh app-release-unsigned.apk ccu.apk
+          scripts/sign_apk.sh unsigned/app-release-unsigned.apk ccu.apk
           echo "done=yes" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.sign.outputs.done

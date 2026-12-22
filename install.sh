@@ -50,7 +50,7 @@ update() {
 }
 
 main() {
-  SOURCE="${CCU_SOURCE:-https://github.com/CrazyMan28/claude_computer_use/archive/refs/heads/main.zip}"
+  SOURCE="${CCU_SOURCE:-https://github.com/CrazyMan28/claude_computer_use/releases/latest/download/ccu.tar.gz}"
   read -r -a SETUP_ARGS <<< "${CCU_SETUP_ARGS:-}"
   echo "Claude Computer Use (ccu) installer"
   if ! command -v claude >/dev/null; then
@@ -72,7 +72,9 @@ main() {
 
   if [[ -x "$BIN/ccu" && -d "$TOOL" ]]; then
     "$BIN/ccu" stop >/dev/null 2>&1 || true
+    trap '"$BIN/ccu" start >/dev/null 2>&1' EXIT  # if there can't be a backup, the version that works goes on
     backup
+    trap - EXIT
     say "[ok]   current version backed up ($BACKUP)"
     if ! update; then
       say "...    putting the previous version back"

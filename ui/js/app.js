@@ -222,13 +222,16 @@ const REASONS = {
   no_answer: ["ccu isn't answering", 'It may be busy. This page will catch up when it answers.'],
 };
 function down(c) {
-  if (!c.phone && c.ui.installing === true) return { title: c.ui.install?.need === 'update' ? 'Updating ccu' : 'Installing ccu', about: 'This can take a few minutes.', acts: null, problem: null };
-  if (!c.phone && c.ui.install?.need === 'install') return { title: "ccu isn't installed yet", about: 'It comes with this app. It is installed for your account only, and needs the internet for a few minutes.', acts: [h('button', { key: 'install', class: 'btn sm w', on: { click: () => installCcu(c) } }, 'Install ccu')], problem: failed(c) };
+  const need = c.phone ? null : c.ui.install?.need, act = (words, main) => h('button', { key: 'install', class: `btn sm${main ? ' w' : ''}`, on: { click: () => installCcu(c) } }, words);
+  if (!c.phone && c.ui.installing === true) return { title: { update: 'Updating ccu', repair: 'Repairing ccu' }[need] || 'Installing ccu', about: 'This can take a few minutes.', acts: null, problem: null };
+  if (need === 'install') return { title: "ccu isn't installed yet", about: 'It comes with this app. It is installed for your account only, and needs the internet for a few minutes.', acts: [act('Install ccu', true)], problem: failed(c) };
+  if (need === 'repair') return { title: 'ccu is damaged', about: 'This app can put it right. Your settings stay as they are.', acts: [act('Repair ccu', true)], problem: failed(c) };
   const known = REASONS[c.s.conn.reason], [title, about, start] = known || (c.phone ? ["Can't reach your computer", "Check that Tailscale is on, here and on your computer. Until then you can't approve or change modes from this phone. Grok bot's access still closes on time."] : ["Can't reach ccu", c.s.conn.reason || 'It may have stopped. This page will catch up when it answers.']);
   return { title, about: start && c.phone ? 'Your agents are not running either. Start ccu on your computer.' : about, acts: [
     start && !c.phone && h('button', { key: 'start', class: 'btn sm w', disabled: c.ui.starting === true, on: { click: () => startServer(c) } }, c.ui.starting === true ? 'Starting ccu' : 'Start ccu'),
+    need === 'update' && act('Update ccu'),
     h('button', { key: 'again', class: 'btn sm', on: { click: () => c.s.refresh() } }, 'Try again')],
-  problem: typeof c.ui.starting === 'string' && h('p', { class: 'note bad', role: 'status' }, text(c.ui.starting)) };
+  problem: failed(c) || typeof c.ui.starting === 'string' && h('p', { class: 'note bad', role: 'status' }, text(c.ui.starting)) };
 }
 const failed = (c) => typeof c.ui.installing === 'string' && h('p', { class: 'note bad', role: 'status' }, text(c.ui.installing));
 /** Whether the app carries a ccu that this computer doesn't have yet. Only the desktop app does. */
@@ -247,7 +250,8 @@ async function installCcu(c) {
 async function startServer(c) {
   c.set({ starting: true });
   const r = await c.s.call('POST', '/host/start');
-  c.set({ starting: r.ok ? null : r.body.error || "ccu couldn't be started." });
+  if (!r.ok) await readInstall(c); // it may be damaged by now
+  c.set({ starting: r.ok ? null : r.body.error || "ccu couldn't be started.", installing: null });
   await c.s.refresh();
 }
 

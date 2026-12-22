@@ -88,3 +88,13 @@ def test_a_failed_first_install_just_fails(run):
     r, version = run("nothing")
     assert r.returncode != 0
     assert version is None and "put back" not in r.stderr
+
+
+def test_a_backup_that_cannot_be_made_leaves_the_old_version_running(run):
+    run("one")
+    (run.path / "data-backup").mkdir()  # somebody else's folder, so it is not replaced
+    r, version = run("two")
+    assert r.returncode != 0
+    assert "is not a ccu backup" in r.stderr
+    assert version == "one"
+    assert (run.path / "calls").read_text().splitlines()[-2:] == ["one stop", "one start"]

@@ -11,7 +11,7 @@ import { delimiter, dirname, join } from 'node:path';
 
 const win = process.platform === 'win32', [exe, ...more] = process.argv.slice(2), { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const freePort = () => new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
-const home = mkdtempSync(join(tmpdir(), 'ccu-packed-')), bin = join(home, '.local', 'bin'), ccu = join(bin, win ? 'ccu.exe' : 'ccu'), port = await freePort(), debug = await freePort();
+const home = mkdtempSync(join(tmpdir(), 'ccu packed ')), bin = join(home, '.local', 'bin'), ccu = join(bin, win ? 'ccu.exe' : 'ccu'), port = await freePort(), debug = await freePort();
 const old = process.env.OLD_WHEEL, server = join(dirname(exe), 'resources', 'server');
 // Not the ccu of whoever runs this. The app brings its own uv too.
 const path = (process.env.PATH || '').split(delimiter).filter((d) => d && !existsSync(join(d, win ? 'ccu.exe' : 'ccu'))).join(delimiter);

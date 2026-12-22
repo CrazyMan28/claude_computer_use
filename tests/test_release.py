@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 PLACES = ["pyproject.toml", "uv.lock", "src/claude_computer_use/__init__.py", "desktop/package.json",
@@ -110,13 +111,14 @@ def publish(tmp_path):
         (root / p).write_bytes((REPO / p).read_bytes().replace(b"\r\n", b"\n"))
     fake, files = tmp_path / "fake", tmp_path / "files"
     fake.mkdir(), files.mkdir()
-    (fake / "gh").write_bytes(b'#!/usr/bin/env bash\nprintf "%s\\0" "$@" > "$SAID"\n')
+    (fake / "gh").write_bytes(b'#!/usr/bin/env bash\nif [[ "$2" == list ]]; then printf "%s\\n" $THERE; '
+                              b'else printf "%s\\0" "$@" > "$SAID"; fi\n')
     (fake / "gh").chmod(0o755)
 
-    def go(*names):
+    def go(*names, there=""):
         for n in names:
             (files / n).write_text(n)
-        env = {**os.environ, "PYTHON": Path(sys.executable).as_posix(), "SAID": (tmp_path / "said").as_posix(),
+        env = {**os.environ, "PYTHON": Path(sys.executable).as_posix(), "SAID": (tmp_path / "said").as_posix(), "THERE": there,
                "GITHUB_RUN_NUMBER": "7", "GITHUB_SHA": "abc", "GITHUB_REPOSITORY": "o/r"}
         r = subprocess.run([BASH, "-c", 'export PATH="$(cd "$1" && pwd):$PATH"; bash "$2" "$3"', "_", fake.as_posix(),
                             (root / "scripts/publish_release.sh").as_posix(), files.as_posix()],
@@ -126,7 +128,7 @@ def publish(tmp_path):
     return go
 
 
-APPS = ["ccu-setup-{}.exe", "ccu-{}-x86_64.AppImage", "ccu-{}-amd64.deb"]
+APPS = ["ccu-setup-{}.exe", "ccu-{}-x86_64.AppImage", "ccu-{}-amd64.deb", "ccu.tar.gz"]
 needs_bash = pytest.mark.skipif(not BASH or not Path(BASH).exists(), reason="needs bash")
 
 
@@ -153,6 +155,32 @@ def test_a_release_without_a_signing_key_says_the_android_app_is_missing(publish
 
 
 @needs_bash
+@pytest.mark.parametrize("there, latest", [("", "true"), ("v{0}.6 v{0}.5", "true"), ("v{0}.10 v{0}.6", "false")])
+def test_a_release_that_finishes_late_does_not_become_the_latest(publish, there, latest):
+    line = versions(REPO)["pyproject"].rsplit(".", 1)[0]
+    r, said, _ = publish(*[a.format(f"{line}.7") for a in APPS], there=there.format(line))
+    assert r.returncode == 0, r.stderr
+    assert f"--latest={latest}" in said
+
+
+def test_the_one_command_installs_take_the_latest_release():
+    # main's own version never changes, so the apps would take newer code from there for older.
+    url = "https://github.com/CrazyMan28/claude_computer_use/releases/latest/download/ccu.tar.gz"
+    for name in ("install.ps1", "install.sh"):
+        text = (REPO / name).read_text(encoding="utf-8")
+        assert url in text and "refs/heads/main.zip" not in text
+
+
+@needs_bash
 def test_nothing_is_released_when_an_app_is_missing(publish):
     r, said, _ = publish("ccu.apk")
     assert r.returncode != 0 and said is None and "missing: ccu-setup-" in r.stderr
+
+
+def test_nothing_that_was_downloaded_can_replace_a_script_next_to_the_key():
+    jobs = yaml.safe_load((REPO / ".github/workflows/release.yml").read_text(encoding="utf-8"))["jobs"]
+    for job in (jobs["sign"], jobs["publish"]):
+        assert all(s["with"].get("path") for s in job["steps"] if "download-artifact" in s.get("uses", ""))
+    assert jobs["sign"]["environment"] == "release"  # its secrets are only for main
+    secret = [name for name, job in jobs.items() if "secrets." in json.dumps(job)]
+    assert secret == ["sign"]

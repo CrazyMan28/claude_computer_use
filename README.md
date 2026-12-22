@@ -20,7 +20,7 @@ Everything is on the [Releases page](https://github.com/CrazyMan28/claude_comput
 | Other Linux | `ccu-…-x86_64.AppImage` | Make it executable, run it and press **Install ccu**. |
 | Android 9 or newer | `ccu-….apk` | Open it on the phone, then [pair the phone](#the-hub-agents-that-work-together). |
 
-The desktop app carries ccu inside it. It needs no admin rights, and the internet only while it installs. A newer app offers to update ccu, and puts the old version back if the new one doesn't work. Windows may warn that it doesn't know the publisher, because the app isn't signed with a paid certificate.
+The desktop app carries ccu inside it. On Windows it needs no admin rights, and everywhere it needs the internet only while it installs. A newer app offers to update ccu, and puts the old version back if the new one doesn't work. Windows may warn that it doesn't know the publisher, because the app isn't signed with a paid certificate.
 
 If you install Claude Code after ccu, run `ccu setup` once to connect the two. On Linux, one part of ccu may have to be compiled, which needs `gcc` and your kernel's headers (`sudo apt install build-essential linux-libc-dev`).
 
@@ -239,16 +239,16 @@ CI (`.github/workflows/ci.yml`) runs the server, app and Android tests, the serv
 
 ### Releases
 
-Every pull request merged to `main` becomes a release (`.github/workflows/release.yml`). It repeats all the checks and publishes the Windows, Linux and Android apps. Nothing is released if a check fails.
+Every pull request merged to `main` becomes a release (`.github/workflows/release.yml`). It repeats all the checks and publishes the Windows, Linux and Android apps, and the source that the one-command installs use. Nothing is released if a check fails.
 
 The version is `0.2.N`, and N goes up by itself. For a bigger step, change the first two numbers: `python scripts/set_version.py 0.3.0`.
 
-Android apps need a signing key, so the release only has one if these two repository secrets are set. Without them it says that the Android app is missing. Always use the same key, or phones refuse the update:
+Android apps need a signing key. It belongs in a GitHub environment named `release` that only `main` may use (Settings, Environments), so that no pull request can read it. Without these two secrets there, a release says that the Android app is missing. Always use the same key, or phones refuse the update:
 
 - `ANDROID_KEYSTORE`: the key file (`ccu.p12`), in base64
 - `ANDROID_KEYSTORE_PASSWORD`: its password
 
-Only the signing job can read them, and it runs nothing but `scripts/sign_apk.sh` and Google's signing tool.
+Only the signing job uses them, and it runs nothing but `scripts/sign_apk.sh` and Google's signing tool. On GitHub's free plan, environments only work in a public repository.
 
 ## Credits
 

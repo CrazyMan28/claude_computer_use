@@ -73,7 +73,7 @@ function Restore-Ccu($at, $setupArgs) {
 function Install-Ccu {
     $ErrorActionPreference = 'Stop'
     $source = if ($env:CCU_SOURCE) { $env:CCU_SOURCE } else {
-        'https://github.com/CrazyMan28/claude_computer_use/archive/refs/heads/main.zip'
+        'https://github.com/CrazyMan28/claude_computer_use/releases/latest/download/ccu.tar.gz'
     }
 
     Write-Host ''
@@ -113,7 +113,7 @@ function Install-Ccu {
     $upgrade = (Test-Path (Join-Path $bin 'ccu.exe')) -and (Test-Path $at.tool)
     if ($upgrade) {
         Invoke-CcuQuiet (Join-Path $bin 'ccu.exe') stop
-        Backup-Ccu $at
+        try { Backup-Ccu $at } catch { Invoke-CcuQuiet (Join-Path $bin 'ccu.exe') start; throw }
         Write-Host "  [ok]   current version backed up ($($at.backup))"
     }
 

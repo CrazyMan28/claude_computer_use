@@ -41,6 +41,12 @@ try {
     $was = Version; $t0 = Token
     Set-Content "$dir\home\mine.txt" 'keep me'
 
+    New-Item -ItemType Directory "$dir\data-backup" | Out-Null
+    $why = Install "$dir\new"
+    Check "a backup that can't be made stops the upgrade ($why)" ([bool]$why)
+    Check 'and leaves the old version running' ((Version) -eq $was)
+    Remove-Item "$dir\data-backup"
+
     $why = Install "$dir\broken"
     Check "a broken upgrade is reported ($why)" ($why -match 'previous version was put back')
     Check "the old version ($was) is running again" ((Version) -eq $was)
