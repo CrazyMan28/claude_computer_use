@@ -1,22 +1,23 @@
 // What happened, as one sentence and one more for how it ended. Entries come
 // from the server's log, so everything in them is shown made safe.
 
-import { Cap, HOOK, nameOf, own, partyName, partyTo, toName, toolDoes, visible, whoName, whyWords, WORD } from './view.js';
+import { Cap, HOOK, nameOf, own, partyName, partyTo, toName, toolDoes, toSeconds, visible, whoName, whyWords, WORD } from './view.js';
 
 const ENDS = {
   approved: 'You approved it.', denied: 'You denied it.', expired: 'Nobody answered in time.', voided: 'It was cancelled.',
-  allowed: 'Your rule allows it.', awaiting_approval: 'Waiting for your phone.', done: 'It worked at once.',
+  allowed: 'Your rule allows it.', awaiting_approval: 'Waiting for your phone.', done: "It didn't need your approval.", sent: 'It was delivered.',
 };
 const REFUSED = ['denied', 'rejected', 'refused', 'expired', 'voided'];
 const isRefused = (e) => REFUSED.includes(e.outcome);
+const MARKS = { allow: ['approved', 'allowed', 'done', 'sent', 'on', 'extended'], off: [...REFUSED, 'off', 'turned off', 'signed out', 'disconnected', 'stopped'], ask: ['awaiting_approval'], bad: ['failed', 'warning', 'alarm'] };
 
 const YOU = (id) => ['desktop', 'cli', 'phone'].includes(id) || String(id ?? '').startsWith('dev_');
 const CHANGED = {
   pair_set: 'who may message whom', talk_set: 'who may message whom', client_rules: 'what an agent may use', client_add: 'who may connect', client_remove: 'who may connect',
-  hub: 'the agent hub', agent_set: 'an agent', agent_remove: 'an agent', project_set: 'a project', project_remove: 'a project', limits: 'the limits',
+  hub: 'messages between agents', agent_set: 'an agent', agent_remove: 'an agent', project_set: 'a project', project_remove: 'a project', limits: 'the limits',
   window_rules: 'what an app may do in your own windows', reduced_protection: 'reduced protection', unlock: 'the lock', lock: 'the lock',
 };
-const REMOTE = { on: 'Internet access opened', extended: 'Internet access was extended', off: 'Internet access closed', failed: 'Internet access could not open' };
+const REMOTE = { on: 'Internet access opened', extended: 'Internet access was extended', off: 'Internet access closed', failed: 'Internet access could not open', warning: 'Something odd came from the internet', alarm: 'Internet access was closed for safety', 'signed out': 'Grok bot was signed out' };
 const RAN = { done: 'finished', failed: 'failed', stopped: 'was stopped', denied: 'did not start' };
 
 /** Both sides of a rule that was changed, if the entry has them. */
@@ -27,19 +28,29 @@ function rule(s, a) {
   return a.op === 'talk_set' ? `${Cap(partyName(s, a.sender))} to ${partyTo(s, a.sender, a.receiver)} is ${mode}. ` : '';
 }
 
-export function logLine(s, e) {
+/** `mark` is how it ended: allow, ask or off like a mode, or bad. */
+export const logLine = (s, e) => ({ ...words(s, e), mark: Object.keys(MARKS).find((m) => MARKS[m].includes(e.outcome)) || null });
+
+/** What an entry also holds. ccu doesn't log what messages say, and if one ever does, it isn't shown. */
+export function details(e) {
+  const { message, ...rest } = e.args || {};
+  return Object.keys(rest).length ? rest : null;
+}
+
+function words(s, e) {
   const you = YOU(e.client), who = you ? 'You' : whoName(s, e.client), reason = visible(e.reason), args = e.args || {};
-  const ok = ['approved', 'allowed', 'done'].includes(e.outcome), end = own(ENDS, e.outcome) || [visible(e.outcome), reason].filter(Boolean).join(': ');
+  const ok = ['approved', 'allowed', 'done', 'sent'].includes(e.outcome), end = own(ENDS, e.outcome) || [visible(e.outcome), reason].filter(Boolean).join(': ');
   const on = (name) => (e.outcome === 'allowed' ? (e.target ? name(e.target) : 'an agent') : name(e.reason)); // an ask that waited has its target as the reason
   const agent = (t) => nameOf(s, t), other = (t) => toName(s, e.client, t), asked = (what) => `${who} asked to ${what}`;
   switch (e.tool) {
     case 'agent_start': case 'agent_send': return { title: ok ? `${who} messaged ${on(other)}` : asked(`message ${on(other)}`), sub: end };
     case 'agent_message': {
-      const from = Cap(partyName(s, e.client)), to = on((t) => partyTo(s, e.client, t));
+      const from = Cap(partyName(s, e.client)), to = e.outcome === 'sent' ? partyTo(s, e.client, String(args.to ?? '').split(' ')[0] || 'an agent') : on((t) => partyTo(s, e.client, t));
       return { title: ok ? `${from} messaged ${to}` : `${from} asked to message ${to}`, sub: end };
     }
     case 'agent_ask': return { title: `${agent(e.client)} asked for your OK`, sub: end };
     case 'agent_run': return { title: `${e.target ? agent(e.target) : 'An agent'} ${own(RAN, e.outcome) || visible(e.outcome)}`, sub: `Started by ${who}. ${Cap(whyWords(reason))}`.trim() };
+    case 'tool': return { title: asked(toolDoes(e.reason)), sub: end };
     case 'window_tool': return { title: `${Cap(partyName(s, `@${e.client}`))} asked to use ${reason}`, sub: end };
     case 'hook_on': case 'hook_off': {
       const [app, id] = String(e.reason ?? '').split('/');
@@ -79,9 +90,11 @@ function toolEnd(e, reason) {
   return e.outcome === 'allowed' && /^screen: /.test(reason) ? 'Screen access was open.' : null;
 }
 
-/** `tool` entries repeat the ask of an entry that names the tool itself, so they are left out. */
+/** ccu logs the answer to an ask as `tool` and then the tool itself. If its agent stopped waiting, there is only the first. */
+const twice = (e, entries) => e.tool === 'tool' && entries.some((x) => x.client === e.client && x.tool === e.reason && Math.abs(toSeconds(x.ts) - toSeconds(e.ts)) < 3);
+
 export function filterLog(s, entries, text, show) {
   const q = text.trim().toLowerCase();
-  return entries.filter((e) => e.tool !== 'tool' && (show === 'all' || (show === 'denied') === isRefused(e))
+  return entries.filter((e) => !twice(e, entries) && (show === 'all' || (show === 'denied') === isRefused(e))
     && (!q || Object.values(logLine(s, e)).concat(e.client, e.tool, e.reason, whoName(s, e.client)).some((v) => String(v ?? '').toLowerCase().includes(q))));
 }

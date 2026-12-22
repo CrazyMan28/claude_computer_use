@@ -47,10 +47,16 @@ test('rules for the windows the owner opens, and whether they count', () => {
   s.hub.windows.codex.read = 'deny';
   assert.equal(r.windowMode(s, 'codex', 'read'), 'off');
   assert.deepEqual(r.windowApps(s), ['claude-code', 'codex']);
-  assert.equal(r.hookOn(s, 'claude-code', 'check'), true);
-  assert.equal(r.hookOn(s, 'claude-code', 'messages'), false);
-  assert.equal(r.hookOn(s, 'codex', 'check'), false, 'one that needs repair is not counted on');
-  assert.equal(r.hookOn(normalize({}), 'codex', 'check'), false);
+  const hook = (app, id) => r.hookState(s, app, id);
+  assert.equal(hook('claude-code', 'check'), 'in');
+  assert.equal(hook('claude-code', 'messages'), 'no');
+  assert.equal(hook('codex', 'check'), 'bad');
+  assert.equal(hook('codex', 'messages'), 'trust', 'Codex runs it only after its owner trusts it');
+  assert.equal(r.hookState(normalize({}), 'codex', 'check'), 'unknown');
+  s.hooks[0].problem = 'This file switches all hooks off (disableAllHooks), so none of these run';
+  assert.deepEqual([hook('claude-code', 'check'), hook('claude-code', 'messages')], ['off', 'no']);
+  s.hooks[0].problem = "ccu can't read this file: not valid JSON";
+  assert.equal(hook('claude-code', 'messages'), 'unknown', 'nobody knows what is in it');
   assert.deepEqual(r.windowApps(normalize({ hub: {} })), []);
 });
 
@@ -79,7 +85,7 @@ test('how each connection is doing, in words as well as a mark', () => {
   s.connect[0].connected = true; s.clients.codex = { enabled: true };
   assert.deepEqual(at('codex'), ['on', 'Connected', true]);
   s.clients.codex.enabled = false;
-  assert.deepEqual(at('codex'), ['off', 'Turned off', false]);
+  assert.deepEqual(at('codex'), ['off', 'Paused', false]);
   s.clients['claude-code'].expires_at = '2020-01-01T00:00:00+00:00';
   assert.deepEqual(at('claude-code', 1.7e9), ['off', 'Its key ran out', false]);
   s.locked = true;
@@ -94,6 +100,11 @@ test('what a hook row says, and what its button does', () => {
   assert.equal(see('codex', 'messages').trust, true, 'Codex runs it only after its owner trusts it');
   s.hooks[1].ours[1].last_ran = 9;
   assert.equal(see('codex', 'messages').trust, false);
+  s.hooks[1].problem = "ccu can't read this file: no";
+  assert.deepEqual([see('codex', 'check').state, see('codex', 'check').words], ['unknown', "Can't tell"]);
+  s.hooks[1].problem = 'This file switches all hooks off (disableAllHooks), so none of these run';
+  assert.deepEqual([see('codex', 'messages').state, see('codex', 'messages').words, see('codex', 'messages').act], ['off', 'Installed, but switched off', 'Remove']);
+  s.hooks[1].problem = null;
   assert.equal(r.hooksWords(s.hooks[0]), '1 of 2 installed');
   assert.equal(r.hooksWords(s.hooks[1]), '1 needs repair');
   s.hooks[1].ours[0].outdated = false;
@@ -152,9 +163,53 @@ test('waiting changes mark the controls they belong to, even after a reload', ()
   assert.deepEqual(r.marks(normalize({ requests: [{ id: 'f', kind: 'change', target: 'limits', op: 'limits', runs: 4 }] })).get('limit:runs'), { id: 'f', mode: 4 });
 });
 
+test('a phone that waits to be removed is found by its name, and by its check code if two share it', () => {
+  const raw = (message) => Buffer.from(JSON.stringify({ message })).toString('base64'), ask = (message) => ({ id: 'r1', kind: 'remove_phone', target: 'Pixel', raw: raw(message) });
+  const two = [{ id: 'a', name: 'Pixel', mark: 'aaaa1111' }, { id: 'b', name: 'Pixel', mark: 'bbbb2222' }, { id: 'c', name: 'Galaxy', mark: 'cccc3333' }];
+  assert.deepEqual([...r.marks(state({ phones: two, requests: [ask('Remove the phone Pixel (key bbbb2222, added 2026-01-02 03:04).')] })).keys()], ['phone:b']);
+  assert.deepEqual([...r.marks(state({ phones: [two[0], two[2]], requests: [ask('')] })).keys()], ['phone:a']);
+});
+
+test('while a looser rule waits, only what is stricter than the rule now can be picked', () => {
+  const free = (now, wait) => r.MODES.filter((m) => !r.blocked(m, now, wait));
+  assert.deepEqual(free('ask', { mode: 'allow' }), ['off', 'ask']);
+  assert.deepEqual(free('off', { mode: 'ask' }), ['off']);
+  assert.deepEqual(free('allow', { mode: 'allow' }), ['off', 'ask', 'allow']);
+  assert.deepEqual(free('ask', null), ['off', 'ask', 'allow']);
+});
+
+test('tools set separately are counted when they differ from their group', () => {
+  const s = state({ tools: { a: 'read', b: 'read', c: 'read', d: 'control' }, clients: { x: { enabled: true, tiers: { read: 'allow' }, tools: { a: 'deny', b: 'allow', d: 'allow' } } } });
+  assert.deepEqual(r.apart(s, 'x', 'read'), ['a']); // b says what its group says
+  assert.deepEqual(r.apart(s, 'x', 'control'), ['d']);
+  assert.deepEqual(r.apart(s, 'x', 'dangerous'), []);
+});
+
+test('why a message rule does not count right now', () => {
+  const s = state();
+  s.hub.enabled = s.hub.agents['codex-1'].enabled = true;
+  assert.equal(r.idle(s, 'codex-1'), '');
+  s.hub.agents['codex-1'].enabled = false;
+  assert.match(r.idle(s, 'codex-1'), /Codex \(work\) is turned off/);
+  s.hub.enabled = false;
+  assert.match(r.idle(s, 'codex-1'), /messages between agents are off/);
+});
+
+test('what one control shows, to tell whether it changed', () => {
+  const s = state(), was = (k) => r.settingOf(s, k);
+  const keys = ['pair:grok>claude', 'talk:claude>codex-1', 'window:codex:run', 'tier:claude-code:read', 'tool:claude-code:type_text', 'client:claude-code', 'agent:claude', 'limit:runs', 'hub', 'lock', 'remote'], before = keys.map(was);
+  s.runs = []; s.revision = 'other';
+  assert.deepEqual(keys.map(was), before);
+  s.hub.pairs['grok>claude'] = 'off'; s.hub.talk['claude>codex-1'] = 'off'; s.hub.windows.codex.run = 'deny'; Object.assign(s.clients['claude-code'], { tiers: {}, tools: {}, enabled: false });
+  s.hub.agents.claude.enabled = !s.hub.agents.claude.enabled; s.hub.limits.runs = 99; s.hub.enabled = !s.hub.enabled; s.locked = true; s.remote = { on: true };
+  keys.map(was).forEach((now, i) => assert.notEqual(now, before[i], keys[i]));
+  assert.notEqual(was('constructor'), undefined);
+});
+
 test('a switch never reads as on while it is only asked for', () => {
   assert.deepEqual(r.switchView({ on: false, pending: { id: 'r' } }), { on: false, waiting: true, disabled: true });
   assert.deepEqual(r.switchView({ on: true }), { on: true, waiting: false, disabled: false });
+  assert.equal(r.switchView({ on: true, pending: { id: 'r' } }).disabled, false, 'turning off never has to wait for anything');
   // Blocked means it can't be turned on, but it can always be turned off.
   assert.equal(r.switchView({ on: false, blocked: 'why' }).disabled, true);
   assert.equal(r.switchView({ on: true, blocked: 'why' }).disabled, false);
@@ -192,7 +247,8 @@ test('a Codex account that is not signed in is known by the id Setup gives it', 
   const items = [{ id: 'codex:codex-1', signed_in: false }, { id: 'codex:codex-2', signed_in: true }];
   assert.equal(r.needsSignIn({ kind: 'codex' }, 'codex-1', items), true);
   assert.equal(r.needsSignIn({ kind: 'codex' }, 'codex-2', items), false);
-  assert.equal(r.needsSignIn({ kind: 'codex' }, 'codex-3', items), true);
+  assert.equal(r.needsSignIn({ kind: 'codex' }, 'codex-3', items), false); // nobody can tell
+  assert.equal(r.needsSignIn({ kind: 'codex' }, 'codex-1', [{ id: 'codex:codex-1', signed_in: null }]), false);
   assert.equal(r.needsSignIn({ kind: 'codex' }, 'codex-1', undefined), false); // not known yet
   assert.equal(r.needsSignIn({ kind: 'claude' }, 'claude', items), false);
 });

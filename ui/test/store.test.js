@@ -79,6 +79,66 @@ test('a second press while busy sends nothing', async () => {
   assert.equal(f.calls.filter((c) => c[1] === '/v1/change').length, 1);
 });
 
+test('the last press counts: it is sent once the first is answered', async () => {
+  const f = fake(); const s = createStore(f); await s.refresh();
+  const [a, b, c] = await Promise.all(['ask', 'allow', 'off'].map((mode) => s.change('pair:x>y', { op: 'pair_set', mode })));
+  assert.deepEqual(f.calls.filter((x) => x[1] === '/v1/change').map((x) => x[2].mode), ['ask', 'off']);
+  assert.deepEqual([a.ok, b, c.ok], [true, null, true]);
+  assert.equal(s.busy.size, 0);
+});
+
+test('a looser press that nobody wants any more does not stay waiting', async () => {
+  const f = fake(); f.platform = 'phone'; const opened = []; f.openApproval = (id) => opened.push(id);
+  const s = createStore(f); await s.refresh();
+  f.next = { status: 200, body: { status: 'awaiting_approval', id: 'r1' } };
+  await Promise.all([s.change('pair:x>y', { mode: 'allow' }), s.change('pair:x>y', { mode: 'off' })]);
+  assert.deepEqual(f.calls.filter((x) => x[0] === 'POST').map((x) => [x[1], x[2]?.mode]), [['/v1/change', 'allow'], ['/v1/requests/r1/deny', undefined], ['/v1/change', 'off']]);
+  assert.equal(s.pending.size, 0);
+  assert.deepEqual(opened, []);
+});
+
+test('turning down goes out while a looser change still waits', async () => {
+  const { f, s } = await asked();
+  await s.change('hub', { op: 'hub', enabled: false });
+  assert.deepEqual(f.calls.filter((c) => c[1] === '/v1/change').map((c) => c[2].enabled), [true, false]);
+  assert.equal(s.pending.get('hub').id, 'r1');
+});
+
+test('a note goes when its setting changes, and not when another one does', async () => {
+  const { f, s } = await asked();
+  f.outcomes.r1 = 'denied'; f.state.requests = [];
+  await s.refresh();
+  f.state.revision = 'new'; f.state.hub.limits = { runs: 9 };
+  await s.refresh();
+  assert.match(s.notes.get('hub').text, /denied/i);
+  f.state.hub.enabled = true;
+  await s.refresh();
+  assert.equal(s.notes.has('hub'), false);
+});
+
+test('a note that asks for a phone goes when there is one', async () => {
+  const f = fake(); const s = createStore(f); await s.refresh();
+  f.next = { status: 400, body: { error: 'Pair your phone first' } };
+  await s.change('hub', { op: 'hub', enabled: true });
+  f.state.phones = [{ id: 'dev_a' }]; await s.refresh();
+  assert.equal(s.notes.has('hub'), false);
+});
+
+test('notes that were read go with the page, and one nobody saw yet stays', async () => {
+  const f = fake(); const s = createStore(f); await s.refresh();
+  s.notes.set('hub', { tone: 'bad', text: 'a', seen: true }); s.notes.set('lock', { tone: 'bad', text: 'b' });
+  s.leave();
+  assert.deepEqual([...s.notes.keys()], ['lock']);
+});
+
+test('an answer of the app itself says nothing about ccu', async () => {
+  const f = fake(); const s = createStore(f); await s.refresh();
+  f.down = true; await s.refresh();
+  f.call = async () => ({ status: 200, body: {} });
+  await s.call('POST', '/host/copy', { text: 'x' });
+  assert.equal(s.conn.connected, false);
+});
+
 test('lost connection keeps the last state and says why', async () => {
   const f = fake(); const s = createStore(f); await s.refresh();
   f.down = true; await s.refresh();
@@ -129,6 +189,9 @@ test('run output is read by cursor and never doubled', async () => {
   f.call = async (m, p) => ({ status: 200, body: pages[new URL('http://x' + p).searchParams.get('after') || ''] || { items: [], next: 'c2', done: true } });
   await s.readOutput('run_x'); await s.readOutput('run_x');
   assert.deepEqual(s.output.get('run_x').items.map((i) => i.n), [1, 2]);
+  // The run may be over while more pages are left, so only an empty one is the last.
+  assert.equal(s.output.get('run_x').done, false);
+  await s.readOutput('run_x');
   assert.equal(s.output.get('run_x').done, true);
 });
 

@@ -1,19 +1,31 @@
 // State in, words and lists out. No DOM here, so node can test all of it, and
 // the desktop app uses the same words in its notifications.
 
-const HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}]/gu;
+// The phone's own screen has the same list. Whatever has no name here yet, or is only a gap, is spelled out too.
+const ODD = /(?<=^|\n)(?:[ \t]*\n){4,}|(?![\n\t ])[\p{C}\p{Z}]|[\u034F\u115F\u1160\u17B4\u17B5\u180B-\u180F\u2800\u3164\uFE00-\uFE0F\uFFA0\u{1D159}\u{E0100}-\u{E01EF}]|(?<=[\p{Mn}\p{Me}]{3})[\p{Mn}\p{Me}]/gu;
 
-/** Text from outside, with characters that hide or reorder it spelled out. */
-export function visible(value) {
-  if (value === null || value === undefined) return '';
-  const text = typeof value === 'string' ? value : JSON.stringify(value) ?? '';
-  return text.replace(/\r\n/g, '\n')
-    .replace(HIDDEN, (c) => `[U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}]`);
+/** Text from outside in pieces. A `hidden` one stands for what hides, reorders or covers text, or for a long gap. */
+export function shown(value) {
+  const text = (typeof value === 'string' ? value : JSON.stringify(value ?? undefined) ?? '').replace(/\r\n/g, '\n'), out = [];
+  const add = (words, hidden) => { const last = out.at(-1); if (last && last.hidden === hidden && !hidden) last.text += words; else if (words) out.push({ text: words, hidden }); };
+  let at = 0;
+  for (const m of text.matchAll(ODD)) {
+    const [odd] = m, gap = odd.endsWith('\n');
+    add(text.slice(at, m.index), false);
+    add(gap ? `[${odd.split('\n').length - 1} empty lines]` : `[U+${odd.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}]`, true);
+    if (gap) add('\n', false);
+    at = m.index + odd.length;
+  }
+  add(text.slice(at), false);
+  return out;
 }
+export const visible = (value) => shown(value).map((p) => p.text).join('');
 
 export const own = (o, k) => (o && Object.hasOwn(o, k) ? o[k] : undefined);
 export const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
 export const list = (v) => (Array.isArray(v) ? v.filter(obj) : []);
+/** For an address. Half a character would stop encodeURIComponent, and the page with it. */
+export const enc = (id) => encodeURIComponent(String(id ?? '').toWellFormed());
 
 /** What an older core doesn't have yet is null, so a page can say so instead of showing it as empty. */
 export function normalize(raw) {
@@ -75,7 +87,7 @@ export const TIER = {
 export const OWN_WINDOW = {
   read: { name: 'Read files', about: 'Opens and searches files.', verb: 'read files' },
   change: { name: 'Change files', about: 'Edits, adds and deletes files.', verb: 'change files' },
-  run: { name: 'Run commands', about: 'Runs commands, and does everything else it can do.', verb: 'run commands' },
+  run: { name: 'Run commands and everything else', about: "Also skills, agents that the window starts, and ccu's own screen tools that aren't allowed without asking.", verb: 'run commands and do everything else' },
 };
 export const HOOK = { check: 'Permission check', messages: 'Incoming messages' };
 
@@ -102,7 +114,7 @@ export const opsOf = (r) => (Array.isArray(r.changes) ? list(r.changes) : obj(r.
 
 const CHANGES = {
   unlock: 'Unlock ccu', lock: 'Stop everything', client_rules: 'Change what an agent may use',
-  client_remove: 'Remove a connection', client_add: 'Let a new agent connect', hub: 'Turn the agent hub on',
+  client_remove: 'Remove a connection', client_add: 'Let a new agent connect', hub: 'Turn on messages between agents',
   agent_set: 'Change an agent', agent_remove: 'Remove an agent', project_set: 'Change a project',
   project_remove: 'Remove a project', pair_set: 'Change who may message whom', talk_set: 'Change who may message whom', limits: 'Raise the limits',
   window_rules: 'Change what an app may do in your own windows', reduced_protection: 'Turn on reduced protection',
@@ -129,8 +141,17 @@ function changeWords(s, o) {
   return null;
 }
 
+const MORE = ['client_add', 'project_set']; // the server adds rules, an end date, a folder or commands to these
 /** Whether the title already is the whole change, so its message would only repeat it. */
-export const saysAll = (s, r) => { const ops = opsOf(r); return r.kind === 'change' && ops.length === 1 && Boolean(changeWords(s, ops[0])); };
+export const saysAll = (s, r) => { const ops = opsOf(r); return r.kind === 'change' && ops.length === 1 && !MORE.includes(ops[0].op) && Boolean(changeWords(s, ops[0])); };
+
+const BY_CCU = ['change', 'hook_on', 'hook_off', 'pair_phone', 'remove_phone', 'remote_on', 'screen_on', 'grok_sign_in'];
+/** Whose words a request's message is. An agent can write as if ccu had said it, so this stands above every message. */
+export function wrote(s, r) {
+  if (BY_CCU.includes(r.kind)) return 'ccu wrote:';
+  const who = r.kind === 'agent_message' ? Cap(partyName(s, r.actor)) : r.kind === 'agent_ask' ? nameOf(s, r.actor) : whoName(s, r.actor);
+  return `${/^ccu$/i.test(who) ? `Something called ${who}` : who} wrote:`;
+}
 
 function hookTitle(s, r, verb) {
   const [app, id] = String(r.target ?? '').split('/');
@@ -150,7 +171,7 @@ export function requestTitle(s, r) {
     case 'pair_phone': return `Add another phone${r.target ? `, ${nameOf(s, r.target)}` : ''}`;
     case 'remove_phone': return `Remove a phone${r.target ? `, ${nameOf(s, r.target)}` : ''}`;
     case 'remote_on': return 'Open ccu to the internet for Grok bot';
-    case 'screen_on': return 'Let Grok bot use your screen';
+    case 'screen_on': return `Let Grok bot ${own({ look: 'see your screen', control: 'see your screen, click and type' }, obj(signed(r)?.limits)?.level) || 'use your screen'}`;
     case 'grok_sign_in': return 'Someone on the internet wants to sign in as Grok bot';
     case 'change': return (ops.length === 1 && changeWords(s, ops[0])) || own(CHANGES, r.target) || (/^\d+ changes$/.test(r.target) ? `Make ${r.target}` : `Change ${nameOf(s, r.target)}`);
     default: return `${who} asks for ${nameOf(s, r.kind)}`;
@@ -163,14 +184,13 @@ const KIND = {
 };
 export const kindWords = (r) => own(KIND, r.kind) || 'Request';
 
-/** Project, message and time limit out of a request, for reading only. What gets signed is shown by the phone itself. */
+function signed(r) {
+  try { return obj(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(r.raw), (c) => c.charCodeAt(0))))); } catch { return null; }
+}
+/** Project, message and time limit out of a request as they are, for reading only. What gets signed is shown by the phone itself. */
 export function preview(r) {
-  try {
-    const bytes = Uint8Array.from(atob(r.raw), (c) => c.charCodeAt(0));
-    const o = obj(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
-    const text = (v) => (typeof v === 'string' ? visible(v) : ''), n = obj(o?.limits)?.minutes;
-    return o && { project: text(o.project), message: text(o.message), minutes: Number.isFinite(n) ? n : null };
-  } catch { return null; }
+  const o = signed(r), text = (v) => (typeof v === 'string' ? v : ''), n = obj(o?.limits)?.minutes;
+  return o && { project: text(o.project), message: text(o.message), minutes: Number.isFinite(n) ? n : null };
 }
 
 // ---- time
@@ -222,6 +242,12 @@ export function whyWords(why) {
   return m ? own(NOT_APPROVED, m[1]) || `Not approved: ${m[1]}` : String(why ?? '');
 }
 
+/** Why a run ended, with the agent's own words apart: it could write as if it were ccu. */
+export function whySaid(why) {
+  const m = /^((?:Claude Code|Codex) said): (.*)$/s.exec(String(why ?? ''));
+  return m ? { words: '', said: { by: m[1], text: m[2] } } : { words: whyWords(why), said: null };
+}
+
 export function splitRuns(runs) {
   const at = (r) => toSeconds(r.started) ?? (isLive(r) ? Infinity : 0); // one that waits for an OK has no start yet
   const sorted = [...runs].sort((a, b) => (at(b) === at(a) ? 0 : at(b) - at(a)));
@@ -236,12 +262,16 @@ export function diffLines(patch) {
   return { lines: all.slice(0, LINES).map((l) => ({ kind: kind(l), text: l })), more: all.length > LINES };
 }
 
-/** What puts a saved file into a project. The owner may have picked a folder with any name. */
-export const applyCommand = (file) => `git apply ${file.startsWith('/') ? `'${file.replaceAll("'", "'\\''")}'` : `"${file}"`}`;
+/** What puts a saved file into a project. The owner may have picked a folder with any name, and a shell acts on some characters. */
+export function applyCommand(file) {
+  if (file.startsWith('/')) return `git apply '${file.replaceAll("'", "'\\''")}'`;
+  return /^[\p{L}\p{N}\\ :._()-]+$/u.test(file) ? `git apply "${file}"` : `git apply '${file.replace(/['\u2018-\u201B]/g, '$&$&')}'`; // PowerShell
+}
 
-/** The server ends some explanations with a command to run. */
+/** The server ends some explanations with a command to run. Only these can be copied, whoever answers. */
+const COMMAND = /^(.*\brun(?: as administrator)?:) (ccu (?:pair|pair-forge <link>|isolate(?: --sign-in [a-z0-9][a-z0-9_-]{0,31})?))$/s;
 export function commandIn(detail) {
-  const m = /^(.*\brun(?: as administrator)?:) (ccu .+)$/s.exec(String(detail ?? ''));
+  const m = COMMAND.exec(String(detail ?? ''));
   return m ? { text: m[1], command: m[2] } : { text: String(detail ?? ''), command: null };
 }
 

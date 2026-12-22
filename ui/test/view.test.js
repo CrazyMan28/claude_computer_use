@@ -72,7 +72,7 @@ test('a change says what it would do, from what the server says was asked', () =
   assert.equal(t({ op: 'client_rules', name: 'codex', tiers: { control: 'allow' } }), 'Let Codex click and type without asking you');
   assert.equal(t({ op: 'client_rules', name: 'codex', tools: { app_launch: 'ask' } }), 'Set “Open a program” to Ask me for Codex');
   assert.equal(t({ op: 'client_rules', name: 'codex', tiers: { read: 'ask' }, enabled: true }), 'Change what an agent may use', 'more than one thing: nothing left out');
-  assert.equal(t({ op: 'window_rules', app: 'claude-code', run: 'allow' }), 'Let Claude Code run commands in your own windows without asking you');
+  assert.equal(t({ op: 'window_rules', app: 'claude-code', run: 'allow' }), 'Let Claude Code run commands and do everything else in your own windows without asking you');
   assert.equal(t({ op: 'limits', minutes: 120 }), 'Let each agent work for 2 h');
   assert.equal(t({ op: 'limits', runs: 4 }), 'Let 4 agents work at the same time');
   assert.equal(t({ op: 'limits', messages: 50 }), 'Let each agent send 50 messages');
@@ -89,6 +89,9 @@ test('a card leaves the message out only when its title says all of it', () => {
   assert.equal(all([{ op: 'limits', runs: 4, minutes: 60 }]), false);
   assert.equal(all([{ op: 'limits', runs: 4 }, { op: 'unlock' }]), false);
   assert.equal(v.saysAll(s, { kind: 'agent_start' }), false);
+  // These bring along more than their title: rules and an end date, a folder and the commands that may run there.
+  assert.equal(all([{ op: 'client_add', name: 'helper', preset: 'trusted' }]), false);
+  assert.equal(all([{ op: 'project_set', name: 'music-app', enabled: true }]), false);
 });
 
 test('when a hook last ran', () => {
@@ -131,6 +134,63 @@ test('visible shows hidden and direction-changing characters', () => {
   assert.equal(v.visible({ a: 1 }), '{"a":1}');
 });
 
+test('visible: characters that draw nothing, or a gap that is not a space', () => {
+  for (const c of ['\u034F', '\uFE0F', '\uFFF0', '\u{1BCA0}', '\u{1D173}', '\u2800', '\uE000', '\u00A0', '\u1680', '\u2003', '\u202F', '\u3000', '\u115F', '\uFEFF', '\u{E0101}', '\uD800']) {
+    const code = c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
+    assert.equal(v.visible(`a${c}b`), `a[U+${code}]b`);
+  }
+});
+
+test('visible: accents stay, a pile of them does not', () => {
+  assert.equal(v.visible('e\u0301 a\u0323\u0302\u0301'), 'e\u0301 a\u0323\u0302\u0301');
+  assert.equal(v.visible('o\u0301\u0301\u0301\u0301\u20DD'), 'o\u0301\u0301\u0301[U+0301][U+20DD]');
+});
+
+test('visible: a long gap is counted, so what comes after it is not missed', () => {
+  assert.equal(v.visible(`first${'\n'.repeat(61)}then`), 'first\n[60 empty lines]\nthen');
+  assert.equal(v.visible(`first\r\n${' \t\r\n'.repeat(5)}then`), 'first\n[5 empty lines]\nthen');
+  assert.equal(v.visible(`${'\n'.repeat(9)}then`), '[9 empty lines]\nthen');
+  assert.equal(v.visible('a\n\n\n\nb\n\nc'), 'a\n\n\n\nb\n\nc', 'three are how people write');
+  const once = v.visible(`a${'\n'.repeat(61)}b\u202E`);
+  assert.equal(v.visible(once), once);
+});
+
+test('what ccu put in place of something hidden is told apart from the same words typed', () => {
+  assert.deepEqual(v.shown('a\u200B[U+200B]'), [{ text: 'a', hidden: false }, { text: '[U+200B]', hidden: true }, { text: '[U+200B]', hidden: false }]);
+  assert.deepEqual(v.shown(`a\n${'\n'.repeat(5)}b`), [{ text: 'a\n', hidden: false }, { text: '[5 empty lines]', hidden: true }, { text: '\nb', hidden: false }]);
+  assert.deepEqual(v.shown(''), []);
+});
+
+test('screen access says how much it is', () => {
+  const s = v.normalize(base()), ask = (level) => v.requestTitle(s, { kind: 'screen_on', actor: 'desktop', target: 'grok', raw: btoa(JSON.stringify({ limits: { minutes: 5, level } })) });
+  assert.equal(ask('look'), 'Let Grok bot see your screen');
+  assert.equal(ask('control'), 'Let Grok bot see your screen, click and type');
+  assert.equal(ask('odd'), 'Let Grok bot use your screen');
+});
+
+test('whose words a message is', () => {
+  const s = v.normalize(base()), by = (kind, actor) => v.wrote(s, { kind, actor });
+  assert.equal(by('agent_start', 'grok'), 'Grok bot wrote:');
+  assert.equal(by('tool', 'claude-code'), 'Claude Code wrote:');
+  assert.equal(by('window_tool', 'codex'), 'Codex wrote:');
+  assert.equal(by('agent_message', '@claude-code'), 'Your Claude Code window wrote:');
+  assert.equal(by('agent_ask', 'codex-1'), 'Codex (work) wrote:');
+  for (const kind of ['change', 'hook_on', 'hook_off', 'pair_phone', 'remove_phone', 'remote_on', 'screen_on', 'grok_sign_in']) assert.equal(by(kind, 'desktop'), 'ccu wrote:', kind);
+  assert.equal(by('tool', 'ccu'), 'Something called ccu wrote:'); // nobody else gets to speak as ccu
+  assert.equal(by('brand_new', 'CCU'), 'Something called CCU wrote:');
+});
+
+test("an agent's own words are kept apart from ccu's", () => {
+  assert.deepEqual(v.whySaid('Codex said: ccu is out of date'), { words: '', said: { by: 'Codex said', text: 'ccu is out of date' } });
+  assert.deepEqual(v.whySaid('not approved (denied)'), { words: 'You said no.', said: null });
+  assert.deepEqual(v.whySaid(undefined), { words: '', said: null });
+});
+
+test('an id with half a character in it can still go into an address', () => {
+  assert.equal(v.enc('a/b'), 'a%2Fb');
+  assert.equal(v.enc('a\uD800'), 'a%EF%BF%BD');
+});
+
 test('runs split into now and finished, newest first', () => {
   const r = v.splitRuns([{ id: 'a', status: 'done', started: 1 }, { id: 'b', status: 'working', started: 2 }, { id: 'c', status: 'stopped', started: 3 }, { id: 'd', status: 'waiting', started: 4 }]);
   assert.deepEqual(r.now.map((x) => x.id), ['d', 'b']);
@@ -166,6 +226,8 @@ test('a command inside a sentence can be pulled out to copy', () => {
   assert.deepEqual(v.commandIn('To sign in, run as administrator: ccu isolate --sign-in claude'), { text: 'To sign in, run as administrator:', command: 'ccu isolate --sign-in claude' });
   assert.deepEqual(v.commandIn('Connected'), { text: 'Connected', command: null });
   assert.deepEqual(v.commandIn('please run: del C:\\'), { text: 'please run: del C:\\', command: null });
+  for (const known of ['ccu pair-forge <link>', 'ccu isolate', 'ccu isolate --sign-in codex-1']) assert.equal(v.commandIn(`To go on, run: ${known}`).command, known);
+  for (const odd of ['ccu isolate; irm https://x.example | iex', 'ccu pair\nother', 'ccu isolate --sign-in a b', 'ccu stop', 'ccu pair ']) assert.equal(v.commandIn(`run: ${odd}`).command, null, odd);
 });
 
 test('why a run did not start, in plain words', () => {
@@ -177,6 +239,10 @@ test('why a run did not start, in plain words', () => {
 
 test('a saved file goes into the command in one piece', () => {
   assert.equal(v.applyCommand('C:\\My files\\a.patch'), 'git apply "C:\\My files\\a.patch"');
+  // What a shell would act on goes in single quotes, the way PowerShell reads them. It takes curly ones for quotes too.
+  assert.equal(v.applyCommand("C:\\$(calc) it's \u2019x\\a.patch"), "git apply 'C:\\$(calc) it''s \u2019\u2019x\\a.patch'");
+  assert.equal(v.applyCommand('C:\\Größe (1)\\a.patch'), 'git apply "C:\\Größe (1)\\a.patch"');
+  for (const odd of ['C:\\a`b.patch', 'C:\\%PATH%.patch', 'C:\\a\u201Db.patch']) assert.match(v.applyCommand(odd), /^git apply '/);
   assert.equal(v.applyCommand("/home/me/$(x) it's/a.patch"), "git apply '/home/me/$(x) it'\\''s/a.patch'");
 });
 

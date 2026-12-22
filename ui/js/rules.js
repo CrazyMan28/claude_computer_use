@@ -1,7 +1,7 @@
 // Who may do what, read from the state. The server decides; this only finds the
 // rule, the choices that exist for it, and the request that waits to change it.
 
-import { commandIn, hm, HOOK, obj, opsOf, own, toSeconds, visible } from './view.js';
+import { commandIn, hm, HOOK, nameOf, obj, opsOf, own, preview, toSeconds, visible } from './view.js';
 
 export const MODES = ['off', 'ask', 'allow'];
 const isMode = (m) => (m === 'ask' || m === 'allow' ? m : 'off');
@@ -10,8 +10,13 @@ const isMode = (m) => (m === 'ask' || m === 'allow' ? m : 'off');
 
 /** Grok comes in from the internet, so the server never lets it go ahead without asking. */
 export const modesFor = (caller) => (caller === 'grok' ? ['off', 'ask'] : MODES);
+/** While a looser rule waits for the phone, what is stricter than the rule now can still be picked. */
+export const blocked = (mode, now, wait) => Boolean(wait) && mode !== now && MODES.indexOf(mode) >= MODES.indexOf(now);
 export const targets = (s) => Object.keys(s.hub?.agents || {});
 export const pairMode = (s, caller, target) => isMode(own(s.hub?.pairs, `${caller}>${target}`));
+
+/** Why a rule for messaging this agent doesn't count right now. */
+export const idle = (s, target) => (!s.hub.enabled ? "It doesn't count while messages between agents are off." : s.hub.agents[target]?.enabled ? '' : `It doesn't count while ${nameOf(s, target)} is turned off.`);
 
 /** The known ones first, then others with a key, then whoever still has a rule from before. */
 export function callers(s) {
@@ -35,7 +40,7 @@ export function connection(s, id, now) {
   }
   const client = own(s.clients, id), app = s.connect.find((c) => c.name === id);
   if (!client || (app && !app.connected)) return say('off', app && !app.found ? 'Not found here' : 'Not connected');
-  if (client.enabled === false) return say('off', 'Turned off');
+  if (client.enabled === false) return say('off', 'Paused');
   if (toSeconds(client.expires_at) !== null && toSeconds(client.expires_at) <= now) return say('off', 'Its key ran out');
   return say('on', 'Connected');
 }
@@ -51,16 +56,21 @@ export const windowMode = (s, app, what) => isMode(own(own(s.hub?.windows, app),
 
 // ---- hooks
 
-const hookOf = (s, app, id) => s.hooks?.find((h) => h.app === app)?.ours.find((o) => o.id === id);
-/** Whether this hook does its job now. One that needs repair can't be counted on. */
-export const hookOn = (s, app, id) => { const o = hookOf(s, app, id); return Boolean(o?.installed && !o.outdated); };
+/** ccu knows the file, but Claude Code is told in it to run no hooks at all. */
+export const hooksOff = (h) => /\bdisableAllHooks\b/.test(h.problem || '');
 
+/** in, no, bad (needs repair), off (the app's own settings), trust (Codex may not run it yet) or unknown. */
+export function hookState(s, app, id) {
+  const h = s.hooks?.find((x) => x.app === app), o = h?.ours.find((x) => x.id === id);
+  if (!h || (h.problem && !hooksOff(h))) return 'unknown';
+  if (!o?.installed) return 'no';
+  return h.problem ? 'off' : o.outdated ? 'bad' : app === 'codex' && toSeconds(o.last_ran) === null ? 'trust' : 'in';
+}
+
+const HOOK_WORDS = { in: ['Installed', 'Remove'], no: ['Not installed', 'Install'], bad: ['Needs repair', 'Repair'], off: ['Installed, but switched off', 'Remove'], unknown: ["Can't tell", 'Install'] };
 export function hookView(h, id) {
-  const o = h.ours.find((x) => x.id === id), state = !o.installed ? 'no' : o.outdated ? 'bad' : 'in';
-  return {
-    id, name: own(HOOK, id) || visible(id), state, words: { in: 'Installed', no: 'Not installed', bad: 'Needs repair' }[state], act: { in: 'Remove', no: 'Install', bad: 'Repair' }[state],
-    ran: toSeconds(o.last_ran), trust: h.app === 'codex' && o.installed === true && toSeconds(o.last_ran) === null, events: o.events,
-  };
+  const o = h.ours.find((x) => x.id === id), at = hookState({ hooks: [h] }, h.app, id), state = at === 'trust' ? 'in' : at, [words, act] = HOOK_WORDS[state];
+  return { id, name: own(HOOK, id) || visible(id), state, words, act, ran: toSeconds(o.last_ran), trust: at === 'trust', events: o.events };
 }
 
 export function hooksWords(h) {
@@ -77,6 +87,12 @@ export const toRule = (mode) => (mode === 'off' ? 'deny' : mode);
 export const tierMode = (client, tier) => isMode(own(client.tiers, tier));
 export const toolMode = (client, tool) => (own(client.tools, tool) === undefined ? 'default' : isMode(client.tools[tool]));
 
+/** The tools whose own rule says something else than their group. */
+export function apart(s, who, tier) {
+  const client = s.clients[who];
+  return toolsByTier(s)[tier].filter((t) => !['default', tierMode(client, tier)].includes(toolMode(client, t)));
+}
+
 export function toolsByTier(s) {
   const out = { read: [], control: [], dangerous: [] };
   for (const [tool, tier] of Object.entries(s.tools)) (own(out, tier) || out.dangerous).push(tool);
@@ -86,7 +102,7 @@ export function toolsByTier(s) {
 /** What a switch shows. "on" only ever comes from the server. */
 export function switchView({ on, pending, blocked, offline, busy }) {
   const waiting = Boolean(pending);
-  return { on: Boolean(on), waiting, disabled: Boolean(waiting || offline || busy || (blocked && !on)) };
+  return { on: Boolean(on), waiting, disabled: Boolean(offline || busy || ((waiting || blocked) && !on)) };
 }
 
 // ---- adding agents
@@ -105,8 +121,8 @@ export function newAgent(s, kind) {
 /** What the form for a new agent starts with. */
 export const draftAgent = (s, kind) => ({ kind, label: newAgent(s, kind).label, modes: own(s.clients, 'claude-code') ? { 'claude-code': 'ask' } : {} });
 
-/** Each Codex has an account of its own. `items` is what Setup found, or nothing if it hasn't looked yet. */
-export const needsSignIn = (agent, id, items) => agent?.kind === 'codex' && Array.isArray(items) && items.find((i) => i.id === `codex:${id}`)?.signed_in !== true;
+/** Each Codex has an account of its own. `items` is what Setup found. It can't always tell, and then nothing is said. */
+export const needsSignIn = (agent, id, items) => agent?.kind === 'codex' && items?.find((i) => i.id === `codex:${id}`)?.signed_in === false;
 
 /** Everything one new agent needs, so it takes one approval. */
 export function addAgent(s, { kind, label, modes }) {
@@ -148,12 +164,26 @@ export function marks(s) {
     if (r.kind === 'remote_on') mark(r, 'remote');
     else if (r.kind === 'screen_on') mark(r, 'screen');
     else if (r.kind === 'hook_on' || r.kind === 'hook_off') mark(r, `hook:${r.target}`);
-    else if (r.kind === 'change') {
+    else if (r.kind === 'remove_phone') { // it only has the phone's name, and the check code in its words
+      const named = s.phones.filter((p) => p.name === r.target);
+      for (const p of named) if (named.length === 1 || (p.mark && preview(r)?.message.includes(p.mark))) mark(r, `phone:${p.id}`);
+    } else if (r.kind === 'change') {
       if (r.target === 'unlock') mark(r, 'lock');
       for (const o of opsOf(r)) for (const [key, mode] of controls(s, o)) mark(r, key, mode);
     }
   }
   return out;
+}
+
+/** What one control shows, to tell whether it changed. A phone can be what a refusal asked for. */
+export function settingOf(s, key) {
+  const [kind] = key.split(':'), rest = key.slice(kind.length + 1), cut = rest.lastIndexOf(':'), a = rest.slice(0, cut), b = rest.slice(cut + 1), client = own(s.clients, rest);
+  const value = own({
+    pair: () => own(s.hub?.pairs, rest), talk: () => own(s.hub?.talk, rest), window: () => windowMode(s, a, b), tier: () => own(s.clients, a)?.tiers?.[b], tool: () => own(s.clients, a)?.tools?.[b],
+    client: () => client?.enabled, connect: () => s.connect.find((x) => x.name === rest)?.connected, agent: () => own(s.hub?.agents, rest)?.enabled, project: () => own(s.hub?.projects, rest), limit: () => own(s.hub?.limits, rest),
+    hub: () => s.hub?.enabled, reduced: () => s.hub?.reduced_protection, lock: () => s.locked, remote: () => s.remote?.on, screen: () => s.screen?.on, hook: () => { const [app, id] = rest.split('/'); return hookState(s, app, id); },
+  }, kind)?.();
+  return JSON.stringify([value ?? null, s.phones.length > 0]);
 }
 
 // ---- first steps and what Setup found
@@ -164,7 +194,7 @@ export function steps(s) {
   const on = (a) => own(h.agents, a)?.enabled === true;
   return [
     { id: 'phone', title: 'Pair your phone', about: 'It approves what agents ask for, with your fingerprint.', done: s.phones.length > 0 },
-    { id: 'account', title: 'Give agents their own account', about: 'It keeps them out of your own files. Do this again after ccu is updated.', done: h.isolated === true || h.reduced_protection === true },
+    { id: 'account', title: 'Give agents their own account', about: 'It keeps Claude Code and Codex out of your own files. Do this again after ccu is updated.', done: h.isolated === true || h.reduced_protection === true },
     { id: 'agents', title: 'Add an agent', about: 'Claude Code, Codex or Forge.', done: targets(s).some(on) },
     { id: 'project', title: 'Add a project', about: 'A folder agents may work on. Claude Code and Codex get their own copy of it.', done: Object.values(h.projects).some((p) => p?.enabled === true) },
     { id: 'pairs', title: 'Choose who may message whom', about: 'Nobody can start an agent until you say so.', done: Object.entries(h.pairs).some(([p, m]) => m !== 'off' && on(p.split('>')[1])) },

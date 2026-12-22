@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterLog, logLine } from '../js/log.js';
+import { details, filterLog, logLine } from '../js/log.js';
 import { normalize } from '../js/view.js';
 import { base } from './sample.js';
 
@@ -14,6 +14,32 @@ test('a message: asked, allowed by a rule, or answered', () => {
   assert.deepEqual(line('claude-code', 'agent_start', 'allowed', 'pair is set to allow', { target: 'codex-1' }), ['Claude Code messaged Codex (work)', 'Your rule allows it.']);
   assert.deepEqual(line('claude-code', 'agent_start', 'allowed', 'pair is set to allow'), ['Claude Code messaged an agent', 'Your rule allows it.']);
   assert.deepEqual(line('@claude-code', 'agent_message', 'approved', '@codex'), ['Your Claude Code window messaged your Codex window', 'You approved it.']);
+});
+
+test('a message that arrived: who got it, and never what it says', () => {
+  const sent = (client, to) => line(client, 'agent_message', 'sent', '', { args: { to, length: 41 } });
+  assert.deepEqual(sent('@claude-code', '@codex win_1f'), ['Your Claude Code window messaged your Codex window', 'It was delivered.']);
+  assert.deepEqual(sent('claude', 'codex-1 run_7'), ['Claude Code messaged Codex (work)', 'It was delivered.']);
+  assert.deepEqual(sent('claude', 'claude run_7')[0], 'Claude Code messaged another Claude Code');
+  assert.deepEqual(details({ args: { to: '@codex win_1f', message: 'The bank code is 4471', length: 41 } }), { to: '@codex win_1f', length: 41 });
+  assert.equal(details({ args: { message: 'x' } }), null);
+  assert.equal(details({}), null);
+});
+
+test('internet access: every way it can end or warn has words', () => {
+  const at = (outcome) => line('ccu', 'remote', outcome, 'why');
+  assert.deepEqual(at('warning'), ['Something odd came from the internet', 'why']);
+  assert.deepEqual(at('alarm'), ['Internet access was closed for safety', 'why']);
+  assert.deepEqual(at('signed out'), ['Grok bot was signed out', 'why']);
+});
+
+test('each entry has a mark for how it ended', () => {
+  const mark = (tool, outcome) => logLine(s, { client: 'grok', tool, outcome }).mark;
+  for (const o of ['approved', 'allowed', 'done', 'sent', 'on']) assert.equal(mark('remote', o), 'allow', o);
+  for (const o of ['denied', 'rejected', 'expired', 'voided', 'off', 'turned off']) assert.equal(mark('remote', o), 'off', o);
+  for (const o of ['failed', 'alarm', 'warning']) assert.equal(mark('remote', o), 'bad', o);
+  assert.equal(mark('change', 'awaiting_approval'), 'ask');
+  assert.equal(mark('odd', 'brand new'), null);
 });
 
 test('how a run ended', () => {
@@ -32,7 +58,7 @@ test('tools, in plain words where ccu has them', () => {
 });
 
 test('what the owner did reads as you', () => {
-  assert.deepEqual(line('desktop', 'change', 'done', 'pair_set', { args: { op: 'pair_set', caller: 'claude-code', target: 'forge', mode: 'off' } }), ['You changed who may message whom', 'Claude Code to Forge is Off. It worked at once.']);
+  assert.deepEqual(line('desktop', 'change', 'done', 'pair_set', { args: { op: 'pair_set', caller: 'claude-code', target: 'forge', mode: 'off' } }), ['You changed who may message whom', 'Claude Code to Forge is Off. It didn\'t need your approval.']);
   assert.deepEqual(line('dev_a', 'change', 'approved', 'limits'), ['You changed the limits', 'You approved it.']);
   assert.deepEqual(line('desktop', 'change', 'denied', '3 changes'), ['You asked to change 3 things', 'You denied it.']);
   assert.deepEqual(line('cli', 'stop', 'done'), ['You stopped everything', '']);
@@ -50,7 +76,13 @@ test('anything new is shown as it is, made safe', () => {
 
 test('the filter matches names, tools and words, and the same ask is not listed twice', () => {
   const e = [{ client: 'grok', tool: 'type_text', outcome: 'denied', reason: 'rule' }, { client: 'claude-code', tool: 'screen_ocr', outcome: 'allowed' }, { client: 'claude-code', tool: 'tool', outcome: 'approved', reason: 'screen_ocr' }];
+  e.forEach((x) => { x.ts = '2026-01-02T03:04:05+00:00'; });
   assert.equal(filterLog(s, e, '', 'all').length, 2);
+  // An ask that its agent stopped waiting for is logged only once, and that one has to show.
+  e[2].reason = 'app_launch';
+  assert.equal(filterLog(s, e, '', 'all').length, 3);
+  assert.deepEqual(line('claude-code', 'tool', 'expired', 'app_launch'), ['Claude Code asked to open a program', 'Nobody answered in time.']);
+  e.pop();
   assert.equal(filterLog(s, e, 'claude code', 'all').length, 1);
   assert.equal(filterLog(s, e, '', 'denied').length, 1);
   assert.equal(filterLog(s, e, 'TYPE', 'all').length, 1);
