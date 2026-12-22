@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import sys
 
 import pytest
@@ -362,3 +363,129 @@ def test_draw_grid_marks_the_image_and_keeps_size():
     before = img.tobytes()
     bw._draw_grid(img, rect, 1536 / 1920)
     assert img.size == (1536, 864) and img.tobytes() != before
+
+
+# ---- the guard: asked right before every key, click and move
+
+@pytest.fixture
+def sent(monkeypatch):
+    """The real event building, with only the last call to Windows replaced."""
+    if os.name != "nt":
+        pytest.skip("Win32 structures")
+    out = []
+
+    class User32:
+        SendInput = staticmethod(lambda n, arr, size: out.append(n) or n)
+        SetCursorPos = staticmethod(lambda x, y: 1)
+        GetSystemMetrics = staticmethod(lambda i: 1000)
+
+    monkeypatch.setattr(bw._winapi(), "user32", User32)
+    monkeypatch.setattr(bw, "_cursor_pos", lambda: (0, 0))
+    monkeypatch.setattr(bw.time, "sleep", lambda s: None)
+    return out
+
+
+class Stopped(RuntimeError):
+    no_retry = True
+
+
+def guarded(fn, stop_after=99, on=None):
+    import contextvars
+
+    asked = []
+
+    def guard(kind):
+        asked.append(kind)
+        if len(asked) > stop_after or kind == on:
+            raise Stopped(kind)
+
+    def go():
+        bw.GUARD.set(guard)
+        return fn()
+
+    try:
+        contextvars.copy_context().run(go)
+    except Stopped:
+        asked.append("stopped")
+    return asked
+
+
+def test_every_key_is_asked_about_and_stops_at_once(sent):
+    assert guarded(lambda: bw.key_press("a", 5)) == ["key"] * 5
+    sent.clear()
+    assert guarded(lambda: bw.key_press("a", 20), stop_after=2) == ["key"] * 3 + ["stopped"]
+    assert len(sent) == 2
+
+
+def test_clicks_moves_and_wheel_are_asked_about(sent, monkeypatch):
+    monkeypatch.setattr(bw._screen, "map_to_desktop", lambda x, y, *a: (x, y))
+    assert guarded(lambda: bw.click(0, 0)) == ["move", "mouse"]
+    assert guarded(lambda: bw.scroll(3)) == ["mouse"] * 3
+
+
+def test_a_held_button_is_always_let_go(sent, monkeypatch):
+    monkeypatch.setattr(bw._screen, "map_to_desktop", lambda x, y, *a: (x, y))
+    asked = guarded(lambda: bw.drag(0, 0, 0, 0), stop_after=2)
+    assert asked == ["move", "mouse", "move", "stopped"]
+    assert len(sent) == 4  # move, down, back to the start, up
+
+
+@pytest.mark.parametrize("fits", [True, False])
+def test_a_drag_is_dropped_only_where_a_click_is_allowed(sent, monkeypatch, fits):
+    monkeypatch.setattr(bw._screen, "map_to_desktop", lambda x, y, *a: (x, y))
+    did, move, make, w = [], bw._mouse_move_abs, bw._mouse_input, bw._winapi()
+    monkeypatch.setattr(bw, "_mouse_move_abs", lambda x, y: (did.append((x, y)), move(x, y)))
+    monkeypatch.setattr(bw, "_mouse_input", lambda *a: (did.append("up") if a[3] & w.MOUSEEVENTF_LEFTUP else None, make(*a))[1])
+    clicks = []
+
+    def guard(kind):
+        clicks.append(kind) if kind == "mouse" else None
+        if len(clicks) == 2 and not fits:  # the button went down fine; what is under the mouse now is off limits
+            raise Stopped(kind)
+
+    import contextvars
+
+    def go():
+        bw.GUARD.set(guard)
+        bw.drag(1, 2, 90, 80)
+
+    if fits:
+        contextvars.copy_context().run(go)
+    else:
+        with pytest.raises(Stopped):
+            contextvars.copy_context().run(go)
+    assert len(clicks) == 2 and did[-2:] == [(90, 80) if fits else (1, 2), "up"]
+
+
+def test_long_text_goes_out_in_pieces_only_when_guarded(sent):
+    bw.type_text("x" * 200)
+    assert sent == [400]
+    sent.clear()
+    assert guarded(lambda: bw.type_text("x" * 200), stop_after=1) == ["key", "key", "stopped"]
+    assert len(sent) == 1 and sent[0] <= 64
+
+
+def test_a_refusal_is_not_tried_again(monkeypatch):
+    from claude_computer_use import selfheal
+
+    monkeypatch.setattr(selfheal, "_enabled", lambda: False)
+    monkeypatch.setattr(selfheal.time, "sleep", lambda s: None)
+    tries = []
+
+    def act():
+        tries.append(1)
+        raise Stopped("off limits")
+
+    with pytest.raises(Stopped):
+        selfheal.run("type_text", "active", act)
+    assert len(tries) == 1
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows screens")
+def test_grok_can_ask_for_a_part_of_the_real_screens():
+    from claude_computer_use import platform_boot
+    from claude_computer_use.hub import access
+
+    platform_boot.apply_patches()
+    x, y, w, h = access._bounds()
+    assert w > 0 and h > 0 and all(type(v) is int for v in (x, y, w, h))

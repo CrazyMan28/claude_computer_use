@@ -2,7 +2,7 @@
 
 Stored in ``~/.ccu/policy.yaml`` (next to config.yaml, mode 0600). Only token
 *hashes* are stored. The file is re-read when it changes, so ``ccu client ...``
-and the phone page take effect without a restart.
+and the apps take effect without a restart.
 
 Decision order for a tool call, first match wins:
 
@@ -24,17 +24,20 @@ import copy
 import hashlib
 import hmac
 import ipaddress
+import json
 import os
 import secrets
 import threading
+import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 import yaml
 
 from claude_computer_use import config as cfgmod
+from claude_computer_use.security import changes
 from claude_computer_use.security.tiers import CONTROL, DANGEROUS, READ, TIERS, tier_of
 
 ALLOW = "allow"
@@ -43,15 +46,6 @@ DENY = "deny"
 DECISIONS = (ALLOW, ASK, DENY)
 
 LOCAL_CLIENT = "claude-code"
-
-PRESETS: dict[str, dict[str, str]] = {
-    # New clients default to "ask": nothing runs until you approve it.
-    "ask": {READ: ASK, CONTROL: ASK, DANGEROUS: ASK},
-    "watch": {READ: ALLOW, CONTROL: ASK, DANGEROUS: ASK},
-    "readonly": {READ: ASK, CONTROL: DENY, DANGEROUS: DENY},
-    "deny": {READ: DENY, CONTROL: DENY, DANGEROUS: DENY},
-    "trusted": {READ: ALLOW, CONTROL: ALLOW, DANGEROUS: ASK},
-}
 
 # Tailscale's address ranges plus loopback. Anything else is refused unless
 # policy.yaml lists it in ``allowed_networks``.
@@ -69,19 +63,10 @@ DEFAULT_POLICY: dict = {
     "approval_timeout_seconds": 60,
     "max_pending_per_client": 3,
     "allowed_networks": list(DEFAULT_NETWORKS),
-    "approver": {
-        "token_sha256": "",
-        # Where the phone approval page listens. 127.0.0.1 = this PC only; set it
-        # to this PC's Tailscale IP (100.x.y.z) to approve from your phone.
-        "listen_host": "127.0.0.1",
-        "listen_port": 8831,
-        # Optional push: an ntfy topic URL (self-hosted is best). Only the client
-        # and tool name are sent, never the arguments.
-        "ntfy_url": "",
-        # The address your phone opens, e.g. http://100.101.102.103:8831/approve
-        "public_url": "",
-    },
     "clients": {},
+    "hub": {"enabled": False, "reduced_protection": False, "agents": {}, "projects": {}, "pairs": {}, "talk": {},
+            "windows": {app: {"read": ALLOW, "change": ALLOW, "run": ALLOW} for app in changes.WINDOWS},
+            "limits": {"runs": 2, "minutes": 30, "messages": 20}},
 }
 
 LOCAL_CLIENT_DEFAULT = {
@@ -109,23 +94,52 @@ def _now() -> datetime:
 
 _lock = threading.RLock()
 _cache: tuple[str, float, dict] | None = None
+SAVE_TRIES = 5
+_forced = ""  # the policy file that is locked in memory, whatever the file itself says
 
 
 def _merged(raw: dict) -> dict:
     pol = copy.deepcopy(DEFAULT_POLICY)
     for k, v in (raw or {}).items():
-        if k == "approver" and isinstance(v, dict):
-            pol["approver"].update(v)
-        else:
+        if k != "approver":  # the old web approval page, gone
             pol[k] = v
     pol["clients"] = dict(pol.get("clients") or {})
+    base, hub = copy.deepcopy(DEFAULT_POLICY["hub"]), pol.get("hub") or {}
+    pol["hub"] = {**base, **hub, "limits": {**base["limits"], **(hub.get("limits") or {})},
+                  "windows": {app: {**rules, **((hub.get("windows") or {}).get(app) or {})}
+                              for app, rules in base["windows"].items()}}
     local = copy.deepcopy(LOCAL_CLIENT_DEFAULT)
     local.update(pol["clients"].get(LOCAL_CLIENT) or {})
     pol["clients"][LOCAL_CLIENT] = local
     return pol
 
 
+def force_lock() -> None:
+    """Locked from now on, before and even without saving it."""
+    global _forced
+    _forced = str(policy_file())
+
+
+def forced() -> bool:
+    return bool(_forced) and _forced == str(policy_file())
+
+
+def locked() -> bool:
+    return forced() or bool(load_policy().get("kill_switch"))
+
+
 def load_policy() -> dict:
+    if not forced():
+        return _load()
+    try:
+        pol = _load()
+    except Exception:  # noqa: BLE001 - locked either way, whatever is wrong with the file
+        pol = _merged({})
+    pol["kill_switch"] = True
+    return pol
+
+
+def _load() -> dict:
     global _cache
     path = policy_file()
     with _lock:
@@ -142,8 +156,24 @@ def load_policy() -> dict:
         return copy.deepcopy(pol)
 
 
+def _replace(tmp: Path, path: Path) -> None:
+    """On Windows a program that is reading the file blocks this for a moment."""
+    for left in reversed(range(SAVE_TRIES)):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.05)
+
+
+def save_lock() -> None:
+    """Write a forced lock to the file. Raises if the file can't be read or written."""
+    save_policy({**_load(), "kill_switch": True})
+
+
 def save_policy(pol: dict) -> dict:
-    global _cache
+    global _cache, _forced
     path = policy_file()
     with _lock:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -154,17 +184,31 @@ def save_policy(pol: dict) -> dict:
             os.chmod(tmp, 0o600)
         except OSError:
             pass
-        os.replace(tmp, path)
-        _cache = None
+        _replace(tmp, path)
+        _cache, _forced = None, ""
     return load_policy()
 
 
+def revision(pol: Optional[dict] = None) -> str:
+    """Changes whenever the policy does, hand edits included."""
+    data = json.dumps(pol or load_policy(), sort_keys=True, default=str)
+    return hashlib.sha256(data.encode()).hexdigest()[:16]
+
+
+class NeedsApproval(Exception):
+    """This edit would loosen security, so it has to go through the phone."""
+
+
 def update_policy(fn) -> dict:
-    """Read-modify-write under the lock. ``fn(pol)`` edits in place."""
+    """Read-modify-write under the lock, for tightening only. Loosening goes
+    through ``Core.change``, which needs a signature."""
     with _lock:
         pol = load_policy()
         fn(pol)
         validate(pol)
+        loosens = changes.loosenings(load_policy(), pol)
+        if loosens:
+            raise NeedsApproval("; ".join(loosens))
         return save_policy(pol)
 
 
@@ -182,75 +226,9 @@ def validate(pol: dict) -> None:
 
 # ------------------------------------------------------------------ clients
 
-def add_client(name: str, preset: str = "ask", ttl_days: int = 30,
-               loopback_only: bool = False) -> str:
-    """Create (or replace) a client. Returns its token; only the hash is kept."""
-    if not name or name == LOCAL_CLIENT or not name.replace("-", "").replace("_", "").isalnum():
-        raise ValueError("client name must be letters, digits, - or _, and not 'claude-code'")
-    if preset not in PRESETS:
-        raise ValueError(f"preset must be one of {', '.join(PRESETS)}")
-    token = "ccu_" + secrets.token_urlsafe(32)
-    expires = (_now() + timedelta(days=ttl_days)).isoformat() if ttl_days > 0 else None
-
-    def edit(pol):
-        pol["clients"][name] = {
-            "enabled": True,
-            "token_sha256": hash_token(token),
-            "created_at": _now().isoformat(),
-            "expires_at": expires,
-            "loopback_only": loopback_only,
-            "tiers": dict(PRESETS[preset]),
-            "tools": {},
-        }
-
-    update_policy(edit)
-    return token
-
-
-def remove_client(name: str) -> bool:
-    if name == LOCAL_CLIENT:
-        raise ValueError("claude-code is built in; disable it instead")
-    found = {}
-
-    def edit(pol):
-        found["x"] = pol["clients"].pop(name, None)
-
-    update_policy(edit)
-    return found["x"] is not None
-
-
-def set_rules(name: str, tiers: Optional[dict] = None, tools: Optional[dict] = None,
-              enabled: Optional[bool] = None) -> dict:
-    def edit(pol):
-        if name not in pol["clients"]:
-            raise KeyError(name)
-        c = pol["clients"][name]
-        c.setdefault("tiers", {}).update(tiers or {})
-        tool_rules = c.setdefault("tools", {})
-        for tool, d in (tools or {}).items():
-            if d in ("", None, "default"):
-                tool_rules.pop(tool, None)
-            else:
-                tool_rules[tool] = d
-        if enabled is not None:
-            c["enabled"] = bool(enabled)
-
-    return update_policy(edit)["clients"][name]
-
-
-def set_kill_switch(on: bool) -> None:
-    update_policy(lambda pol: pol.__setitem__("kill_switch", bool(on)))
-
-
-def new_approver_token() -> str:
-    token = "ccua_" + secrets.token_urlsafe(32)
-    update_policy(lambda pol: pol["approver"].__setitem__("token_sha256", hash_token(token)))
-    return token
-
-
-def approver_token_ok(token: Optional[str]) -> bool:
-    want = load_policy()["approver"].get("token_sha256") or ""
-    return bool(token and want) and hmac.compare_digest(hash_token(token), want)
+def new_token() -> str:
+    """An agent token. Only its hash is ever stored."""
+    return "ccu_" + secrets.token_urlsafe(32)
 
 
 # ------------------------------------------------------------------ requests
@@ -272,8 +250,16 @@ def proxied(headers) -> bool:
     return any(h in headers for h in PROXY_HEADERS)
 
 
+def is_local(host: Optional[str], headers) -> bool:
+    """From this PC directly, not through a proxy or Funnel."""
+    return (_is_loopback(host) or host == "testclient") and not proxied(headers)
+
+
 def peer_allowed(host: Optional[str], pol: Optional[dict] = None) -> bool:
-    pol = pol or load_policy()
+    try:
+        pol = pol or load_policy()
+    except Exception:  # noqa: BLE001 - this is only the first door, and the stop button is behind it
+        pol = {"allowed_networks": DEFAULT_NETWORKS}
     try:
         ip = ipaddress.ip_address(host or "")
     except ValueError:
@@ -308,23 +294,33 @@ def resolve_client(token: Optional[str], peer_host: Optional[str], headers) -> O
     return None
 
 
-def decide(client_name: str, tool: str, pol: Optional[dict] = None) -> tuple[str, str]:
-    """Return (allow|ask|deny, reason)."""
+def blocked(client_name: str, pol: Optional[dict] = None) -> Optional[str]:
+    """Why this client may do nothing at all right now, or None."""
     pol = pol or load_policy()
     if pol.get("kill_switch"):
-        return DENY, "kill switch is on"
+        return "kill switch is on"
     c = pol["clients"].get(client_name)
     if not c:
-        return DENY, "unknown client"
+        return "unknown client"
     if not c.get("enabled", True):
-        return DENY, "client disabled"
+        return "client disabled"
     exp = c.get("expires_at")
     if exp:
         try:
             if datetime.fromisoformat(str(exp)) <= _now():
-                return DENY, "client token expired"
+                return "client token expired"
         except ValueError:
-            return DENY, "client expiry unreadable"
+            return "client expiry unreadable"
+    return None
+
+
+def decide(client_name: str, tool: str, pol: Optional[dict] = None) -> tuple[str, str]:
+    """Return (allow|ask|deny, reason)."""
+    pol = pol or load_policy()
+    why = blocked(client_name, pol)
+    if why:
+        return DENY, why
+    c = pol["clients"][client_name]
     rule = (c.get("tools") or {}).get(tool)
     if rule in DECISIONS:
         return rule, f"tool rule {tool}={rule}"

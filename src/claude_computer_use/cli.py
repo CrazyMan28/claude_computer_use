@@ -10,8 +10,10 @@
   Security (see SECURITY.md):
     ccu client add NAME     give another agent (e.g. a Grok bot) its own token
     ccu client list|set|rotate|remove
-    ccu approver pair       link your phone to the approval page
+    ccu pair-phone          show a QR code for the ccu app on your phone
     ccu lock / ccu unlock   kill switch: deny every agent call
+    ccu agent add|list|remove, ccu patch RUN
+                            coding agents, and the changes they made
     ccu audit               show recent tool calls and decisions
 
 Everything uses ccu-only names so it can run next to other computer-use
@@ -29,19 +31,21 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 from claude_computer_use import __version__
 from claude_computer_use import config as cfgmod
-from claude_computer_use import native_host
+from claude_computer_use import native_host, proof
 
 MCP_NAME = "ccu"
 # HKCU\...\Run value: per-user autostart, no admin, no task time limits.
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE = "CCU Server"
 # Ports other local agents are known to use; ccu never takes them.
-RESERVED_PORTS = {8790, 8791, 8792, 8793, 8794}
+# 8831-8834: approvals, hub (public, local) and the phone listener.
+RESERVED_PORTS = {8790, 8791, 8792, 8793, 8794, 8831, 8832, 8833, 8834}
 PORT_RANGE = range(cfgmod.DEFAULT_PORT, cfgmod.DEFAULT_PORT + 20)
 
 # Native messaging registration locations (per user, no admin needed).
@@ -81,12 +85,90 @@ def _info(msg: str) -> None:
 
 # ----------------------------------------------------------------- helpers
 
+# Always straight to this computer: a system proxy must never see the owner's token.
+_direct = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+
+
 def health(port: int, timeout: float = 2.0) -> dict | None:
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=timeout) as r:
+        with _direct(f"http://127.0.0.1:{port}/health", timeout=timeout) as r:
             return json.loads(r.read().decode())
     except (urllib.error.URLError, OSError, ValueError):
         return None
+
+
+POLL_SECONDS = 1.0
+
+
+def _core(method: str, path: str, body: dict | None = None, timeout: float = 10) -> dict:
+    return json.loads(_fetch(method, path, body, timeout))
+
+
+def _fetch(method: str, path: str, body: dict | None = None, timeout: float = 10) -> bytes:
+    """Call the running server as this computer's owner. ConnectionError if it's down."""
+    port = int(cfgmod.load_config()["port"])
+    status, raw = proof.ask(port, cfgmod.role_token("desktop"), method, path,
+                            b"" if body is None else json.dumps(body).encode(), timeout)
+    if status == 200:
+        return raw
+    try:
+        why = json.loads(raw)["error"]
+    except (ValueError, KeyError, TypeError):
+        why = f"the server answered {status}"
+    raise SystemExit(f"ccu: {why}")
+
+
+def _ask_core(method: str, path: str, body: dict | None = None) -> dict:
+    try:
+        return _core(method, path, body)
+    except proof.Stranger:
+        raise SystemExit("ccu: another program answers on ccu's port, or ccu was started with other keys. "
+                         "Nothing was sent to it. Restart ccu, then try again") from None
+    except ConnectionError:
+        raise SystemExit("ccu: the server isn't running. Start it with `ccu start`, then try again") from None
+
+
+def _settle(answer: dict) -> bool:
+    """True once done. Loosening waits here for the phone."""
+    if answer["status"] == "done":
+        return True
+    print("Approve this on your phone. Waiting (Ctrl+C to stop waiting)…", flush=True)
+    while True:
+        status = _ask_core("GET", f"/v1/requests/{answer['id']}")["status"]
+        if status != "awaiting_approval":
+            print({"approved": "Approved on your phone."}.get(status, f"Not changed: {status}."))
+            return status == "approved"
+        time.sleep(POLL_SECONDS)
+
+
+def _change(op: str, **fields) -> bool:
+    return _settle(_ask_core("POST", "/v1/change", {"op": op, **fields}))
+
+
+def _elevated() -> bool:
+    if IS_WIN:
+        import ctypes
+
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    return os.geteuid() == 0
+
+
+def close_files() -> bool:
+    """Shut other accounts out of our files. If one could read the tokens, replace them."""
+    from claude_computer_use.security import files
+
+    here = cfgmod.config_dir()
+    if not here.exists():
+        return False
+    exposed = bool(files.others(here) or (cfgmod.config_file().exists() and files.others(cfgmod.config_file())))
+    for d in (here, cfgmod.data_dir()):
+        if d.exists() and files.others(d):
+            files.close(d)
+    if exposed:
+        if files.others(cfgmod.config_file()):
+            files.close(cfgmod.config_file())
+        cfgmod.rotate_token()
+    return exposed
 
 
 def _port_free(port: int) -> bool:
@@ -123,6 +205,34 @@ def wait_healthy(port: int, seconds: float = 25.0) -> dict | None:
             return h
         time.sleep(0.5)
     return None
+
+
+def server_problem(port: int, token: str) -> str | None:
+    """Why the server isn't usable, or None. Makes one real, harmless tool call."""
+    h = health(port) or {}
+    if h.get("version") != __version__:
+        return f"ccu {h.get('version', '(unknown)')} is answering on port {port}, not {__version__}"
+    import asyncio
+
+    import httpx
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamablehttp_client
+
+    def direct(headers=None, timeout=None, auth=None) -> httpx.AsyncClient:
+        return httpx.AsyncClient(headers=headers, timeout=timeout, auth=auth, trust_env=False)
+
+    async def call() -> bool:
+        async with streamablehttp_client(f"http://127.0.0.1:{port}/mcp", httpx_client_factory=direct,
+                                         headers={"Authorization": f"Bearer {token}"}) as (read, write, _):
+            async with ClientSession(read, write) as s:
+                await s.initialize()
+                return not (await s.call_tool("session_info", {})).isError
+
+    try:
+        ok = asyncio.run(asyncio.wait_for(call(), 20))
+    except Exception:  # noqa: BLE001 - any failure means the same to the owner
+        ok = False
+    return None if ok else "the server is up, but a test call failed"
 
 
 def _script(name: str) -> str:
@@ -164,13 +274,30 @@ def _claude() -> str | None:
 
 # ----------------------------------------------------------------- autostart + process
 
-def pid_file() -> Path:
-    return cfgmod.data_dir() / "server.pid"
+pid_file = cfgmod.pid_file
+
+
+def _user_unit() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME")
+    return (Path(base) if base else Path.home() / ".config") / "systemd" / "user" / "ccu.service"
 
 
 def install_autostart() -> None:
     if not IS_WIN:
-        _warn("autostart is Windows-only for now; run `ccu serve` yourself on Linux")
+        if not shutil.which("systemctl"):
+            _warn("no systemd here, so ccu can't start at login; run `ccu serve` yourself")
+            return
+        unit = _user_unit()
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        unit.write_text("[Unit]\nDescription=ccu server\nAfter=graphical-session.target\n\n"
+                        f"[Service]\nExecStart=\"{_script('ccu')}\" serve\nRestart=on-failure\nRestartSec=5\n\n"
+                        "[Install]\nWantedBy=default.target\n", encoding="utf-8")
+        _run(["systemctl", "--user", "daemon-reload"])
+        r = _run(["systemctl", "--user", "enable", "ccu.service"])
+        if r.returncode:
+            _warn(f"couldn't turn on start at login: {r.stderr.strip()}")
+        else:
+            _ok("autostart at login (systemd user service ccu)")
         return
     import winreg
 
@@ -183,6 +310,9 @@ def install_autostart() -> None:
 
 def remove_autostart() -> None:
     if not IS_WIN:
+        if _user_unit().exists():
+            _run(["systemctl", "--user", "disable", "ccu.service"])
+            _user_unit().unlink()
         return
     import winreg
 
@@ -212,12 +342,33 @@ def start_server(port: int) -> bool:
     return wait_healthy(port) is not None
 
 
+def _started(pid: int) -> float | None:
+    """When a process started, or None if there is no such process."""
+    try:
+        if IS_WIN:
+            import win32api
+            import win32process
+
+            h = win32api.OpenProcess(0x1000, False, pid)  # may only ask about it
+            return win32process.GetProcessTimes(h)["CreationTime"].timestamp()
+        ticks = int(Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[19])
+        boot = next(line for line in Path("/proc/stat").read_text().splitlines() if line.startswith("btime"))
+        return int(boot.split()[1]) + ticks / os.sysconf("SC_CLK_TCK")
+    except Exception:  # noqa: BLE001 - gone, or not ours
+        return None
+
+
 def stop_server() -> bool:
     """Stop the server recorded in the pid file (only ever OUR server)."""
     try:
-        pid = int(pid_file().read_text().strip())
+        pid, written = int(pid_file().read_text().strip()), pid_file().stat().st_mtime
     except (OSError, ValueError):
         return False
+    began = _started(pid)
+    if began is None or began > written + 1:  # the number now belongs to a program that started later
+        pid_file().unlink(missing_ok=True)
+        return False
+    pid_file().unlink(missing_ok=True)  # first, so the hooks that wait see it is on purpose, and end
     try:
         if IS_WIN:
             _run(["taskkill", "/PID", str(pid), "/T", "/F"])
@@ -227,7 +378,6 @@ def stop_server() -> bool:
             os.kill(pid, signal.SIGTERM)
     except OSError:
         pass
-    pid_file().unlink(missing_ok=True)
     return True
 
 
@@ -360,6 +510,9 @@ def print_extension_steps(open_browser: bool) -> None:
 def cmd_setup(args) -> int:
     print(f"Claude Computer Use v{__version__} — setup")
     cfg = cfgmod.load_config()
+    if close_files():
+        cfg = cfgmod.load_config()
+        _ok("other accounts could read ccu's tokens: access removed and every token replaced")
     port = args.port or choose_port(int(cfg["port"]))
     if port in RESERVED_PORTS:
         raise SystemExit(f"port {port} is reserved for other local agents; pick another")
@@ -373,9 +526,13 @@ def cmd_setup(args) -> int:
     if stop_server():
         time.sleep(1.0)
     if start_server(port):
-        _ok(f"server running on http://127.0.0.1:{port}")
+        problem = server_problem(port, token)
     else:
-        _fail(f"server did not come up — see {cfgmod.data_dir() / 'server.log'}")
+        problem = f"server did not come up. See {cfgmod.data_dir() / 'server.log'}"
+    if problem:
+        _fail(problem)
+    else:
+        _ok(f"server running on http://127.0.0.1:{port}, and a test call worked")
 
     if not args.no_claude:
         register_claude(port, token)
@@ -391,6 +548,9 @@ def cmd_setup(args) -> int:
         print_extension_steps(open_browser=not args.no_open)
 
     print()
+    if problem:
+        print("Setup did not finish. Fix the [FAIL] line above, then run `ccu setup` again.")
+        return 1
     print("Done. Start `claude` and run /mcp: you should see `ccu` connected.")
     return 0
 
@@ -437,6 +597,16 @@ def cmd_doctor(args) -> int:
         _ok(f"extension files at {extension_dir()}")
     else:
         _warn("extension files missing — run `ccu setup`")
+    from claude_computer_use.hub import isolation
+    from claude_computer_use.security import files
+
+    if files.others(cfgmod.config_dir()):
+        _fail("another account on this computer can read ccu's tokens — run `ccu setup`")
+        bad += 1
+    if isolation.problem():
+        _info(f"Grok can't connect yet: {isolation.problem()}")
+    else:
+        _ok("agents and Grok's server run under their own accounts")
     print()
     print("All good." if not bad else f"{bad} problem(s) found.")
     return 1 if bad else 0
@@ -494,7 +664,7 @@ def cmd_pair(args) -> int:
     cfg = cfgmod.load_config()
     if args.show:
         print(f"port:  {cfg['port']}")
-        print(f"token: {cfg['bearer_token']}")
+        print(f"token: {cfgmod.role_token('extension')}  (Chrome extension only)")
         return 0
     print("The CCU Bridge extension pairs itself through the native host "
           f"{native_host.HOST_NAME} (registered: {'yes' if native_host_registered() else 'no'}).")
@@ -514,11 +684,18 @@ def cmd_uninstall(args) -> int:
     _ok("removed native pairing host")
     shutil.rmtree(extension_dir(), ignore_errors=True)
     _ok("removed extension files (also click 'Remove' on CCU Bridge in chrome://extensions)")
+    from claude_computer_use.hub import hooks
+
+    problems = hooks.remove_all()
+    for p in problems:
+        _fail(f"{p}. If that file names ccu-hook, delete those entries yourself, or the app may refuse every tool")
+    if not problems:
+        _ok("removed ccu's hooks from Claude Code and Codex")
     if args.purge:
         shutil.rmtree(cfgmod.config_dir(), ignore_errors=True)
         shutil.rmtree(cfgmod.data_dir(), ignore_errors=True)
         _ok("deleted config, token and logs")
-    return 0
+    return 1 if problems else 0
 
 
 # ----------------------------------------------------------------- security
@@ -548,64 +725,191 @@ def cmd_client(args) -> int:
     if not args.name:
         raise SystemExit("client name required")
     if args.action in ("add", "rotate"):
-        if args.action == "rotate":
-            old = policy.load_policy()["clients"].get(args.name)
-            if not old or args.name == policy.LOCAL_CLIENT:
-                raise SystemExit("no such client (rotate claude-code with `ccu setup --rotate-token`)")
-        token = policy.add_client(args.name, preset=args.preset, ttl_days=args.ttl_days,
-                                  loopback_only=args.local_only)
-        if args.action == "rotate":
-            policy.set_rules(args.name, tiers=old.get("tiers"), tools=old.get("tools"))
-        port = int(cfgmod.load_config()["port"])
-        what = "New token for" if args.action == "rotate" else f"Client ({args.preset}):"
-        print(f"{what} {args.name!r}. It is shown once; give it only to that agent:")
+        known = args.name in policy.load_policy()["clients"]
+        if args.action == "rotate" and (not known or args.name == policy.LOCAL_CLIENT):
+            raise SystemExit("no such client (rotate claude-code with `ccu setup --rotate-token`)")
+        token = policy.new_token()
+        if not _change("client_add", name=args.name, token_sha256=policy.hash_token(token), preset=args.preset,
+                       ttl_days=args.ttl_days, loopback_only=args.local_only):
+            return 1
+        print(f"Token for {args.name!r}. It is shown once; give it only to that agent:")
         print(f"  {token}")
-        print(f"MCP URL: http://<this PC's Tailscale IP>:{port}/mcp  (header Authorization: Bearer <token>)")
-        print("Every call it makes follows its rules; 'ask' waits for you on the approval page.")
+        port = int(cfgmod.load_config()["port"])
+        print(f"MCP URL: http://127.0.0.1:{port}/mcp  (header Authorization: Bearer <token>)")
         return 0
     if args.action == "remove":
-        print("removed" if policy.remove_client(args.name) else "no such client")
-        return 0
-    if args.action == "set":
-        enabled = True if args.enable else False if args.disable else None
-        try:
-            c = policy.set_rules(args.name, tiers=_rule_pairs(args.tier), tools=_rule_pairs(args.tool),
-                                 enabled=enabled)
-        except KeyError:
-            raise SystemExit("no such client") from None
-        print(f"tiers {c.get('tiers')}  tools {c.get('tools')}  enabled {c.get('enabled', True)}")
-        return 0
-    return 2
+        return 0 if _change("client_remove", name=args.name) else 1
+    fields = {"tiers": _rule_pairs(args.tier), "tools": _rule_pairs(args.tool)}
+    if args.enable or args.disable:
+        fields["enabled"] = bool(args.enable)
+    return 0 if _change("client_rules", name=args.name, **fields) else 1
 
 
-def cmd_approver(args) -> int:
+def cmd_pair_phone(args) -> int:
+    from urllib.parse import urlencode
+
+    import segno
+
+    before = {p["id"] for p in _ask_core("GET", "/v1/state")["phones"]}
+    p = _ask_core("POST", "/v1/pair/start")
+    if not p["host"]:
+        raise SystemExit("ccu: Tailscale is off on this computer. Turn it on, then try again")
+    link = "ccu://pair?" + urlencode({"h": p["host"], "p": p["port"], "f": p["fingerprint"],
+                                      "c": p["code"], "i": p["computer"]})
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")  # the QR blocks need it on Windows
+    print("In the ccu app on your phone, tap Pair and scan this. It works once, for 5 minutes.\n")
+    segno.make(link, error="m").terminal(sys.stdout, compact=True)
+    print(f"\n{link}")
+    if args.no_wait:
+        return 0
+    while time.time() < p["expires"]:
+        new = [d for d in _ask_core("GET", "/v1/state")["phones"] if d["id"] not in before]
+        if new:
+            print(f"Paired with {new[0]['name']}.")
+            return 0
+        time.sleep(POLL_SECONDS)
+    print("No phone paired in time. Run this again for a new code.")
+    return 1
+
+
+def cmd_reset_phones(args) -> int:
+    """For a lost phone. Leaves everything locked until a new phone is paired."""
+    from claude_computer_use.security import audit, policy
+    from claude_computer_use.security.core import get_core
+
+    if not _elevated():
+        raise SystemExit("ccu: run this from a terminal opened as administrator")
+    policy.update_policy(lambda pol: pol.__setitem__("kill_switch", True))
+    reg = get_core().registry
+    n = sum(reg.remove(d["id"]) for d in reg.list())
+    audit.record("cli", "reset_phones", "done", f"{n} removed")
+    print(f"Removed {n} phone(s) and locked ccu. Run `ccu pair-phone`, then `ccu unlock`.")
+    return 0
+
+
+def cmd_pair_forge(args) -> int:
+    from claude_computer_use.hub import forge
+    from claude_computer_use.hub.broker import HubError
+
+    try:
+        forge.pair(args.link)
+    except HubError as exc:
+        raise SystemExit(f"ccu: {exc}") from None
+    print("Connected to Forge. Add it as an agent in the ccu app to use it.")
+    return 0
+
+
+def cmd_remote(args) -> int:
+    if args.action == "status":
+        r = _ask_core("GET", "/v1/state")["remote"]
+        print(f"On until {time.strftime('%H:%M', time.localtime(r['until']))}: {r['url']}" if r["on"] else
+              f"Off. {r['blocked'] or r['problem'] or 'Ready to turn on'}")
+        return 0
+    if args.action == "off":
+        _ask_core("POST", "/v1/remote", {"on": False})
+        print("Off. Grok can't reach this computer.")
+        return 0
+    if args.action == "disconnect":
+        _ask_core("POST", "/v1/remote/disconnect")
+        print("Grok is signed out and has to sign in again.")
+        return 0
+    if not _settle(_ask_core("POST", "/v1/remote", {"on": True, "minutes": args.minutes})):
+        return 1
+    for _ in range(20):  # the tunnel opens just after the approval
+        r = _ask_core("GET", "/v1/state")["remote"]
+        if r["on"]:
+            print(f"On for {args.minutes} minutes. In Grok, add this MCP server: {r['url']}")
+            return 0
+        time.sleep(POLL_SECONDS)
+    raise SystemExit(f"ccu: it did not open. {r['problem'] or ''}".strip())
+
+
+def cmd_isolate(args) -> int:
+    from claude_computer_use.hub import isolation
     from claude_computer_use.security import policy
 
-    if args.listen:
-        def edit(pol):
-            pol["approver"]["listen_host"] = args.listen
-        policy.update_policy(edit)
-    if args.ntfy is not None:
-        policy.update_policy(lambda pol: pol["approver"].__setitem__("ntfy_url", args.ntfy))
-    token = policy.new_approver_token()
-    ap = policy.load_policy()["approver"]
-    base = f"http://{ap['listen_host']}:{ap['listen_port']}/approve"
-    policy.update_policy(lambda pol: pol["approver"].__setitem__("public_url", base))
-    print("Open this link once on your phone (on Tailscale), then 'Add to Home screen':")
-    print(f"  {base}#token={token}")
-    print("Any older phone pairing stops working. Restart the server (`ccu stop; ccu start`) "
-          "if you changed --listen.")
-    if ap["listen_host"].startswith("127."):
-        print("Note: the page only listens on this PC. Use --listen <your Tailscale IP> to reach it from your phone.")
+    if not _elevated():
+        raise SystemExit("ccu: run this from a terminal opened as administrator")
+    if not cfgmod.config_file().exists():
+        raise SystemExit("ccu: no ccu setup found for this account. Open the administrator terminal as yourself")
+    if args.undo:
+        isolation.undo()
+        print("The separate accounts are gone. Grok can't connect, and agents need your OK to run as you.")
+        return 0
+    agents = {n: a["kind"] for n, a in policy.load_policy()["hub"]["agents"].items()
+              if a.get("kind") in ("claude", "codex")}
+    if args.sign_in and args.sign_in != "claude" and args.sign_in not in agents:
+        raise SystemExit(f"ccu: no agent named {args.sign_in}. You have: {', '.join(agents) or 'none yet'}")
+    print("Setting up the separate accounts. This copies ccu, so it can take a few minutes…", flush=True)
+    passwords = isolation.isolate(int(cfgmod.load_config()["port"]), copy=not args.sign_in or not isolation.python().exists())
+    _ok("ccu-hub answers the internet and can't reach your files or network")
+    _ok("ccu-agents runs the agents and can't reach your files or home network")
+    if args.sign_in:
+        kind = agents.get(args.sign_in, "claude")
+        print("The sign-in runs in the background and shows here. Open its link in your browser. If the page gives "
+              "you a code, paste it here and press Enter. ccu shows only links to Claude's and OpenAI's own pages.",
+              flush=True)
+        isolation.sign_in(passwords, args.sign_in, kind)
+        _ok(f"{args.sign_in} is signed in")
+    else:
+        for n in agents or {"claude": ""}:
+            _info(f"next, sign in: ccu isolate --sign-in {n}")
     return 0
 
 
 def cmd_lock(args) -> int:
     from claude_computer_use.security import audit, policy
 
-    policy.set_kill_switch(args.on)
-    audit.record("cli", "kill_switch", "on" if args.on else "off")
-    print("kill switch ON: every agent call is denied" if args.on else "kill switch off")
+    if not args.on:
+        return 0 if _change("unlock") else 1
+    try:
+        failed = int(_core("POST", "/v1/stop").get("failed") or 0)
+    except (Exception, SystemExit):  # noqa: BLE001 - whatever is wrong with it, it has to end
+        failed = 0
+        stopped = stop_server()  # and the agents with it
+        try:
+            policy.save_lock()
+        except Exception as exc:  # noqa: BLE001
+            print(f"The lock could not be saved in {policy.policy_file()} ({type(exc).__name__}). "
+                  + ("The server was stopped; fix that file before you start it again." if stopped else
+                     "No server was found to stop. Fix that file, then run ccu lock again."))
+            return 1
+        audit.record("cli", "stop", "done", "the server was stopped" if stopped else "the server was not running")
+        print("Locked. The server was stopped, and the agents it ran. If Forge was working on something, stop it in Forge."
+              if stopped else "Locked. No server was running. If Forge is working on something, stop it in Forge.")
+        return 0
+    print("Locked. Every agent is stopped and every call is refused until you unlock on your phone.")
+    if failed:
+        print(f"{failed} parts reported a problem while stopping. Run ccu stop to end everything.")
+    return 1 if failed else 0
+
+
+def cmd_agent(args) -> int:
+    from claude_computer_use.security import policy
+
+    if args.action == "list":
+        for name, a in policy.load_policy()["hub"]["agents"].items():
+            print(f"{name:16} {a.get('kind'):7} {'on ' if a.get('enabled') else 'off'}  {a.get('label', name)}")
+        return 0
+    if not args.name:
+        raise SystemExit("agent name required")
+    if args.action == "remove":
+        return 0 if _change("agent_remove", name=args.name) else 1
+    if not args.kind:
+        raise SystemExit("--kind is claude, codex or forge")
+    label = {"label": args.label} if args.label else {}
+    return 0 if _change("agent_set", name=args.name, kind=args.kind, enabled=True, **label) else 1
+
+
+def cmd_patch(args) -> int:
+    try:
+        data = _fetch("GET", f"/v1/runs/{urllib.parse.quote(args.run, safe='')}/patch")
+    except ConnectionError:
+        raise SystemExit("ccu: the server isn't running, and it keeps changes only while it runs") from None
+    out = Path(args.output or f"{args.run}.diff")
+    out.write_bytes(data)
+    print(f"Saved {out}. Read it, then in the project's folder run: git apply \"{out.resolve()}\"")
     return 0
 
 
@@ -662,14 +966,39 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--disable", action="store_true")
     c.set_defaults(fn=cmd_client)
 
-    a = sub.add_parser("approver", help="phone approval page")
-    a.add_argument("action", choices=["pair"])
-    a.add_argument("--listen", help="address for the approval page, e.g. your Tailscale IP 100.x.y.z")
-    a.add_argument("--ntfy", help="ntfy topic URL for push alerts ('' to turn off)")
-    a.set_defaults(fn=cmd_approver)
+    pp = sub.add_parser("pair-phone", help="show a QR code for the ccu app on your phone")
+    pp.add_argument("--no-wait", action="store_true", help="print the code and exit")
+    pp.set_defaults(fn=cmd_pair_phone)
+    sub.add_parser("reset-phones", help="lost phone: remove every phone (needs administrator)").set_defaults(
+        fn=cmd_reset_phones)
 
-    sub.add_parser("lock", help="kill switch on: deny every agent call").set_defaults(fn=cmd_lock, on=True)
-    sub.add_parser("unlock", help="kill switch off").set_defaults(fn=cmd_lock, on=False)
+    pf = sub.add_parser("pair-forge", help="let the hub use the Forge app")
+    pf.add_argument("link", help="the forge://pair link from Forge's phone access settings")
+    pf.set_defaults(fn=cmd_pair_forge)
+
+    rem = sub.add_parser("remote", help="let Grok reach this computer over the internet, for a while")
+    rem.add_argument("action", choices=["on", "off", "status", "disconnect"])
+    rem.add_argument("--for", dest="minutes", type=int, default=60, metavar="MINUTES", help="1 to 480 (default 60)")
+    rem.set_defaults(fn=cmd_remote)
+
+    iso = sub.add_parser("isolate", help="run agents and Grok's server under their own accounts (needs administrator)")
+    iso.add_argument("--sign-in", metavar="AGENT", help="sign an agent in under its new account")
+    iso.add_argument("--undo", action="store_true", help="remove the accounts again")
+    iso.set_defaults(fn=cmd_isolate)
+
+    ag = sub.add_parser("agent", help="coding agents ccu may start")
+    ag.add_argument("action", choices=["add", "list", "remove"])
+    ag.add_argument("name", nargs="?")
+    ag.add_argument("--kind", choices=["claude", "codex", "forge"])
+    ag.add_argument("--label", help="the name people see")
+    ag.set_defaults(fn=cmd_agent)
+    pa = sub.add_parser("patch", help="save the file changes a run made")
+    pa.add_argument("run")
+    pa.add_argument("-o", "--output", help="where to save it (default RUN.diff)")
+    pa.set_defaults(fn=cmd_patch)
+
+    sub.add_parser("lock", help="emergency stop: stop agents and refuse every call").set_defaults(fn=cmd_lock, on=True)
+    sub.add_parser("unlock", help="let agents work again (approve on your phone)").set_defaults(fn=cmd_lock, on=False)
 
     au = sub.add_parser("audit", help="recent tool calls and decisions")
     au.add_argument("-n", type=int, default=30)

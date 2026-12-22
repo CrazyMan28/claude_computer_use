@@ -1,0 +1,36 @@
+appId: com.crazyman28.ccu
+productName: ccu
+copyright: MIT, CrazyMan28
+publish: null
+directories:
+  output: dist
+  buildResources: assets
+files:
+  - src/**
+  - assets/*.png
+  - from: ../ui
+    to: ui
+    filter: ['**/*', '!dev.html', '!dev-host.js', '!test/**']
+electronLanguages: [en-US]
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableCookieEncryption: true
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+win:
+  icon: assets/icon.png
+  target: nsis
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: ccu-setup-${version}.${ext}
+linux:
+  icon: assets/icon.png
+  category: Utility
+  maintainer: CrazyMan28 <CrazyMan28@users.noreply.github.com>
+  synopsis: Control panel for your AI agents
+  target: [AppImage, deb]
+  artifactName: ccu-${version}-${arch}.${ext}

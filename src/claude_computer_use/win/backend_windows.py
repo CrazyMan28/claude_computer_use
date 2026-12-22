@@ -12,7 +12,7 @@ Mechanism per primitive:
     ``input._KEY_CODES``) for combos, and ``KEYEVENTF_UNICODE`` for text (full
     Unicode, no clipboard dependency).
   * screen -> ``mss`` + Pillow, reusing the engine's downscale/crop contract and
-    setting ``screen.LAST_SHOT`` so the UNCHANGED ``screen.map_to_desktop`` keeps
+    calling ``screen.set_last_shot`` so the UNCHANGED ``screen.map_to_desktop`` keeps
     working.
   * session -> a single ``SessionInfo(kind="windows")`` whose monitors come from
     ``mss`` (EnumDisplayMonitors under the hood).
@@ -21,7 +21,7 @@ ctypes / pywin32 / mss are imported LAZILY inside functions and guarded by
 ``sys.platform == 'win32'`` so ``import backend_windows`` succeeds on Linux (for
 the test-suite) with no Win32 present. The engine dataclasses
 (``SessionInfo`` / ``Output``) and the OS-agnostic ``screen.map_to_desktop`` /
-``screen.Rect`` / ``screen.LAST_SHOT`` are imported from the engine and reused
+``screen.Rect`` / ``screen.set_last_shot`` are imported from the engine and reused
 verbatim -- imported, never modified.
 
 Windows v2 -- the isolated "beside-you" agent desktop (see windows/isolation/):
@@ -40,6 +40,7 @@ Windows v2 -- the isolated "beside-you" agent desktop (see windows/isolation/):
 
 from __future__ import annotations
 
+import contextvars
 import io
 import os
 import random
@@ -47,7 +48,7 @@ import sys
 import threading
 import time
 
-# Engine modules: imported (never modified). map_to_desktop / Rect / LAST_SHOT /
+# Engine modules: imported (never modified). map_to_desktop / Rect / set_last_shot /
 # the _LOCK and the SessionInfo/Output dataclasses are all OS-agnostic and reused.
 # agent_bus is the pointer-event bus (~/.local/share/ccu/agent_pointer.jsonl)
 # the desktop sidebar tails to auto-arm the "the agent is using your computer"
@@ -313,11 +314,32 @@ def _key_input(vk: int, *, up: bool = False, extended: bool = False,
     return inp
 
 
+# Set while someone else's agent uses the screen: called with "key", "mouse" or
+# "move" right before it happens, and raises to stop it. Letting go is always allowed.
+GUARD: contextvars.ContextVar = contextvars.ContextVar("ccu_input_guard", default=None)
+
+
+def _ask_guard(w, inputs) -> None:
+    guard = GUARD.get()
+    if guard is None:
+        return
+    ups = w.MOUSEEVENTF_LEFTUP | w.MOUSEEVENTF_RIGHTUP | w.MOUSEEVENTF_MIDDLEUP
+    kinds = set()
+    for i in inputs:
+        if i.type == w.INPUT_KEYBOARD:
+            kinds |= set() if i.u.ki.dwFlags & w.KEYEVENTF_KEYUP else {"key"}
+        elif not i.u.mi.dwFlags & ups:
+            kinds.add("move" if i.u.mi.dwFlags & w.MOUSEEVENTF_MOVE else "mouse")
+    for kind in kinds:
+        guard(kind)
+
+
 def _send(*inputs) -> None:
     w = _winapi()
     n = len(inputs)
     if n == 0:
         return
+    _ask_guard(w, inputs)
     arr = (w.INPUT * n)(*inputs)
     sent = w.user32.SendInput(n, arr, w.ctypes.sizeof(w.INPUT))
     if sent != n:
@@ -445,6 +467,16 @@ def drag(x1: float, y1: float, x2: float, y2: float, button: str = "left",
             _mouse_move_abs(px, py)
             _agent_bus.publish(px, py, button=button, kind="drag", session=session_tag)
             time.sleep(0.02)
+        guard = GUARD.get()
+        if guard is not None:
+            guard("mouse")  # letting go is always allowed, but here it drops something
+    except BaseException:
+        mine = GUARD.set(None)
+        try:
+            _mouse_move_abs(*g1)  # so it is let go where it came from
+        finally:
+            GUARD.reset(mine)
+        raise
     finally:
         time.sleep(0.1)
         _send(_mouse_input(0, 0, 0, up))
@@ -538,9 +570,13 @@ def type_text(text: str, method: str = "auto") -> dict:
         for unit in _utf16_units(ch):
             events.append(_key_input(0, scan=unit, unicode=True))
             events.append(_key_input(0, scan=unit, up=True, unicode=True))
-    if events:
-        # One SendInput call keeps the keystrokes atomic / in order.
-        _send(*events)
+    # One SendInput call keeps the keystrokes atomic / in order. With a guard they go
+    # out in pieces, because it has to be asked again while the text is typed.
+    size = 64 if GUARD.get() else max(1, len(events))
+    for i in range(0, len(events), size):
+        if i:
+            time.sleep(0.02)
+        _send(*events[i:i + size])
     # method is accepted for API parity; Windows always uses Unicode injection
     # (no clipboard-paste fallback is needed -- KEYEVENTF_UNICODE is full Unicode).
     return {"typed_chars": len(text), "method": "unicode"}
@@ -971,7 +1007,7 @@ def take_screenshot(output: str | None = None, region: dict | None = None,
                     max_width: int | None = None, include_cursor: bool = False,
                     which: str = "active") -> tuple[bytes, dict]:
     """Capture + downscale; returns (png_bytes, metadata). Mirrors the engine's
-    contract and sets screen.LAST_SHOT so map_to_desktop keeps working."""
+    contract and sets the last shot so map_to_desktop keeps working."""
     from PIL import Image as PILImage
 
     info = get_session(which)
@@ -1039,8 +1075,7 @@ def take_screenshot(output: str | None = None, region: dict | None = None,
         "image_h": scaled_h,
         "taken_at": time.time(),
     }
-    with _screen._LOCK:
-        _screen.LAST_SHOT = shot
+    _screen.set_last_shot(shot)
 
     meta = {
         "coord_space": "image",

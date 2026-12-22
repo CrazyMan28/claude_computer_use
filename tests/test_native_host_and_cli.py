@@ -34,7 +34,7 @@ def test_pair_returns_this_users_port_and_token(monkeypatch):
     raw = stdout.getvalue()
     (n,) = struct.unpack("<I", raw[:4])
     reply = json.loads(raw[4:4 + n])
-    assert reply == {"ok": True, "port": 8830, "token": config.get_bearer_token()}
+    assert reply == {"ok": True, "port": 8830, "token": config.role_token("extension")}
 
 
 def test_unknown_op_and_oversized_message():

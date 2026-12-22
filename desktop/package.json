@@ -1,0 +1,30 @@
+{
+  "name": "ccu-desktop",
+  "productName": "ccu",
+  "version": "0.2.0",
+  "description": "Control panel for the AI agents on your computer",
+  "author": "CrazyMan28",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js ../ui/test/*.test.js",
+    "test:ui": "playwright test",
+    "pack": "electron-builder --dir",
+    "dist:win": "electron-builder --win nsis",
+    "dist:linux": "electron-builder --linux AppImage deb"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "jsqr": "^1.4.0"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
+  },
+  "homepage": "https://github.com/CrazyMan28/claude_computer_use"
+}

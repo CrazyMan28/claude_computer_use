@@ -6,25 +6,45 @@ Capture backends (probed once per session kind, overridable via config):
     speaks — verified), which captures the full virtual desktop only, so
     output/region shots are PIL-cropped from the full image.
 
-Every screenshot records LAST_SHOT = {origin, scale, ...} so mouse tools can
+Every screenshot is kept per caller (last_shot: {origin, scale, ...}) so mouse tools can
 accept coordinates measured on the (possibly downscaled) image and map them
 back to desktop pixels: desktop = origin + image_xy / scale.
 """
 
 from __future__ import annotations
 
+import contextvars
 import io
 import os
 import subprocess
 import tempfile
 import threading
 import time
+from collections import OrderedDict
 
 from claude_computer_use import session
 from claude_computer_use.config import load_config
 
 _LOCK = threading.Lock()
-LAST_SHOT: dict | None = None
+# Each caller's own last picture. With one for all, a picture taken by one agent
+# would move the next click of another.
+CALLER: contextvars.ContextVar = contextvars.ContextVar("screen_caller", default="")
+_SHOTS: OrderedDict[str, dict] = OrderedDict()
+
+
+def last_shot() -> dict | None:
+    with _LOCK:
+        return _SHOTS.get(CALLER.get())
+
+
+def set_last_shot(shot: dict | None) -> None:
+    with _LOCK:
+        _SHOTS.pop(CALLER.get(), None)
+        if shot is not None:
+            _SHOTS[CALLER.get()] = shot
+        while len(_SHOTS) > 200:
+            _SHOTS.popitem(last=False)
+
 
 _GRIM_WORKS: dict[str, bool] = {}  # session kind -> probe result
 IMAGE_COORD_MAX_AGE = 120  # seconds before image-space clicks demand a re-shot
@@ -165,9 +185,7 @@ def take_screenshot(
         "image_h": scaled_h,
         "taken_at": time.time(),
     }
-    global LAST_SHOT
-    with _LOCK:
-        LAST_SHOT = shot
+    set_last_shot(shot)
 
     meta = {
         "coord_space": "image",
@@ -270,8 +288,7 @@ def map_to_desktop(x: float, y: float, coord_space: str = "image",
             )
         gx, gy = out.x + float(x), out.y + float(y)
     elif coord_space == "image":
-        with _LOCK:
-            shot = LAST_SHOT
+        shot = last_shot()
         if shot is None:
             raise RuntimeError(
                 "No screenshot taken yet. Call desktop_screenshot first and use "

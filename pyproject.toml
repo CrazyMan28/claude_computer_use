@@ -1,6 +1,6 @@
 [project]
 name = "claude-computer-use"
-version = "0.1.0"
+version = "0.2.0"
 description = "Computer use (desktop control) and Chrome control for the Claude Code CLI. Windows first, Linux later."
 readme = "README.md"
 license = { text = "MIT" }
@@ -8,9 +8,13 @@ requires-python = ">=3.12"
 dependencies = [
     "mcp>=1.26.0,<2",
     "fastapi>=0.115",
+    # Older ones build a request's address from the Host header in ways the caller can bend
+    "starlette>=1.10",
     "uvicorn[standard]>=0.30",
     "pyyaml>=6.0",
     "pillow>=10.0",
+    # Phone signatures and the device listener certificate
+    "cryptography>=44",
     # Windows backend
     "pywin32>=306; sys_platform == 'win32'",
     "mss>=9.0; sys_platform == 'win32'",
@@ -19,12 +23,15 @@ dependencies = [
     "dbus-fast>=2.24; sys_platform == 'linux'",
     "evdev>=1.7; sys_platform == 'linux'",
     "pywayland>=0.4.17; sys_platform == 'linux'",
+    "segno>=1.6",
 ]
 
 [project.scripts]
 ccu = "claude_computer_use.cli:main"
 # Chrome native messaging host (Chrome starts it hidden and talks over stdio).
 ccu-native-host = "claude_computer_use.native_host:main"
+# What Claude Code and Codex run at set moments, if the owner installs ccu's hooks.
+ccu-hook = "claude_computer_use.hook:main"
 
 [project.gui-scripts]
 # No console window: what the logon Scheduled Task runs.

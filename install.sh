@@ -1,28 +1,83 @@
 #!/usr/bin/env bash
-# Claude Computer Use (ccu) installer for Linux/macOS.
+# Claude Computer Use (ccu) installer for Linux.
 #
-# Windows is the supported platform right now. The Linux backend (KDE/Sway
-# Wayland, from the original engine) ships in the package but its installer
-# (systemd unit, ydotool, uinput permissions) is not wired up yet.
+#   curl -fsSL https://raw.githubusercontent.com/CrazyMan28/claude_computer_use/main/install.sh | bash
 #
-# To try it anyway (server + Claude Code + Chrome pairing, no autostart):
-#   CCU_EXPERIMENTAL_LINUX=1 bash install.sh
+# Installs uv (if missing), installs ccu as a uv tool, then runs `ccu setup`.
+# Safe to re-run: it upgrades in place, and puts the old version back if the new
+# one can't answer a test call. Don't run it as root.
+#
+# The agent hub, phone approvals and Chrome control work the same as on Windows.
+# Mouse, keyboard and screenshots need KDE or Sway on Wayland, plus ydotool.
+#
+# Overrides (optional):  CCU_SOURCE = path or URL to install from
+#                        CCU_SETUP_ARGS = extra args for `ccu setup`
 set -euo pipefail
 
-SOURCE="${CCU_SOURCE:-https://github.com/CrazyMan28/claude_computer_use/archive/refs/heads/main.zip}"
+say() { echo "  $*"; }
+die() { echo "  [FAIL] $*" >&2; exit 1; }
 
-if [[ "${CCU_EXPERIMENTAL_LINUX:-0}" != "1" ]]; then
-  echo "Claude Computer Use: Linux support is coming soon (Windows works today)."
-  echo "To try the experimental Linux install: CCU_EXPERIMENTAL_LINUX=1 bash install.sh"
-  exit 0
-fi
+backup() {
+  # Only a folder this script made is ever replaced.
+  if [[ -e "$BACKUP" ]]; then
+    [[ -f "$BACKUP/ccu-backup.txt" ]] || die "$BACKUP is not a ccu backup; move it away first"
+    rm -rf "$BACKUP"
+  fi
+  mkdir -p "$(dirname "$BACKUP")"
+  (umask 077; mkdir "$BACKUP")  # it holds tokens
+  echo "Made by the ccu installer before an upgrade." > "$BACKUP/ccu-backup.txt"
+  cp -a "$TOOL" "$BACKUP/tool"
+  if [[ -d "$CONFIG" ]]; then cp -a "$CONFIG" "$BACKUP/config"; fi
+  if [[ -d "$DATA/extension" ]]; then cp -a "$DATA/extension" "$BACKUP/extension"; fi
+}
 
-command -v claude >/dev/null || { echo "Install Claude Code first: curl -fsSL https://claude.ai/install.sh | bash"; exit 1; }
-if ! command -v uv >/dev/null; then
-  curl -LsSf https://astral.sh/uv/install.sh | sh
-  export PATH="$HOME/.local/bin:$PATH"
-fi
-uv tool install --force --python 3.12 "$SOURCE"
-BIN="$(uv tool dir --bin)"
-"$BIN/ccu" setup --no-autostart
-"$BIN/ccu" doctor || true
+put_back() { # what, where
+  if [[ -d "$BACKUP/$1" ]]; then rm -rf "$2"; mkdir -p "$(dirname "$2")"; cp -a "$BACKUP/$1" "$2"; fi
+}
+
+restore() {
+  "$BIN/ccu" stop >/dev/null 2>&1 || true
+  put_back tool "$TOOL"
+  put_back config "$CONFIG"
+  put_back extension "$DATA/extension"
+  # New tokens, so nothing handed out by the failed version keeps working.
+  "$BIN/ccu" setup "${SETUP_ARGS[@]}" --rotate-token || die "the old version was put back, but its setup failed. Run \`ccu setup\`"
+}
+
+update() {
+  uv tool install --force --python 3.12 "$SOURCE" && "$BIN/ccu" setup "${SETUP_ARGS[@]}"
+}
+
+main() {
+  SOURCE="${CCU_SOURCE:-https://github.com/CrazyMan28/claude_computer_use/archive/refs/heads/main.zip}"
+  read -r -a SETUP_ARGS <<< "${CCU_SETUP_ARGS:-}"
+  echo "Claude Computer Use (ccu) installer"
+  command -v claude >/dev/null || die "Install Claude Code first: curl -fsSL https://claude.ai/install.sh | bash"
+  if ! command -v uv >/dev/null; then
+    say "...    installing uv"
+    curl -LsSf https://astral.sh/uv/install.sh | sh
+    export PATH="$HOME/.local/bin:$PATH"
+  fi
+
+  CONFIG="${CCU_HOME:-$HOME/.ccu}"
+  DATA="${CCU_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/ccu}"
+  BACKUP="$DATA-backup"
+  BIN="$(uv tool dir --bin)"
+  TOOL="$(uv tool dir)/claude-computer-use"
+
+  if [[ -x "$BIN/ccu" && -d "$TOOL" ]]; then
+    "$BIN/ccu" stop >/dev/null 2>&1 || true
+    backup
+    say "[ok]   current version backed up ($BACKUP)"
+    if ! update; then
+      say "...    putting the previous version back"
+      restore
+      die "The upgrade failed, so your previous version was put back and is running. Its tokens were replaced."
+    fi
+  else
+    update || die "ccu could not be installed"
+  fi
+  "$BIN/ccu" doctor || true
+}
+
+main
