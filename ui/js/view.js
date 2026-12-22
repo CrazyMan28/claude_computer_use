@@ -11,26 +11,31 @@ export function visible(value) {
     .replace(HIDDEN, (c) => `[U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}]`);
 }
 
-const own = (o, k) => (o && Object.hasOwn(o, k) ? o[k] : undefined);
-const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
-const list = (v) => (Array.isArray(v) ? v.filter(obj) : []);
+export const own = (o, k) => (o && Object.hasOwn(o, k) ? o[k] : undefined);
+export const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+export const list = (v) => (Array.isArray(v) ? v.filter(obj) : []);
 
-const NAMES = {
-  grok: 'Grok', claude: 'Claude Code', 'claude-code': 'Claude Code', codex: 'Codex', forge: 'Forge',
-  desktop: 'This desktop app', phone: 'Your phone', cli: 'The ccu command', cursor: 'Cursor', internet: 'Someone on the internet',
-};
-const cap = (name) => (name.length > 60 ? `${name.slice(0, 60)}…` : name);
-
+/** What an older core doesn't have yet is null, so a page can say so instead of showing it as empty. */
 export function normalize(raw) {
-  const s = obj(raw) || {};
-  const hub = obj(s.hub);
+  const s = obj(raw) || {}, hub = obj(s.hub);
+  const hooks = (v) => list(v).map((x) => ({ ...x, events: Array.isArray(x.events) ? x.events.filter((e) => typeof e === 'string') : [] }));
   return {
     me: s.me, computer: obj(s.computer) || {}, locked: s.locked === true, revision: s.revision,
     requests: list(s.requests), clients: obj(s.clients) || {}, tools: obj(s.tools) || {}, phones: list(s.phones),
-    hub: hub && { ...hub, agents: obj(hub.agents) || {}, projects: obj(hub.projects) || {}, pairs: obj(hub.pairs) || {}, limits: obj(hub.limits) || {} },
-    runs: list(s.runs), remote: obj(s.remote), screen: obj(s.screen), connect: list(s.connect),
+    hub: hub && { ...hub, agents: obj(hub.agents) || {}, projects: obj(hub.projects) || {}, pairs: obj(hub.pairs) || {}, limits: obj(hub.limits) || {}, talk: obj(hub.talk), windows: obj(hub.windows) },
+    runs: list(s.runs), windows: list(s.windows), remote: obj(s.remote), screen: obj(s.screen), connect: list(s.connect),
+    hooks: Array.isArray(s.hooks) ? list(s.hooks).map((x) => ({ ...x, ours: hooks(x.ours), others: hooks(x.others) })) : null,
   };
 }
+
+// ---- names
+
+const NAMES = {
+  grok: 'Grok bot', claude: 'Claude Code', 'claude-code': 'Claude Code', codex: 'Codex', forge: 'Forge',
+  desktop: 'This computer', phone: 'Your phone', cli: 'The ccu command', cursor: 'Cursor', internet: 'Someone on the internet',
+};
+const cap = (name) => (name.length > 60 ? `${name.slice(0, 60)}…` : name);
+export const Cap = (words) => words.charAt(0).toUpperCase() + words.slice(1);
 
 /** An agent ccu starts, by the label the owner gave it. */
 export function nameOf(s, id) {
@@ -40,21 +45,32 @@ export function nameOf(s, id) {
 
 /** Whoever asks. These are the names things connect with, not the agents ccu starts. */
 export function whoName(s, id) {
-  const key = String(id ?? ''), gone = own(s.hub?.agents, key) && !own(s.clients, key);
-  if (gone && key !== 'grok') return `${cap(visible(key))} (not connected)`;
+  const key = String(id ?? ''), agent = own(s.hub?.agents, key) && !own(s.clients, key);
+  if (agent && !['grok', 'forge'].includes(key)) return `${cap(visible(key))} (not connected)`;
   return cap(visible(s.phones.find((p) => p.id === key)?.name || own(NAMES, key) || key));
 }
 
-/** A request that ran out is not waiting any more, even if nobody said so yet. */
-export const waitingNow = (s, now) => s.requests.filter((r) => (toSeconds(r.expires) ?? Infinity) > now);
+/** Either side of a rule in hub.talk: an agent ccu started, a window the owner opened, or Grok. */
+export function partyName(s, id) {
+  const key = String(id ?? '');
+  if (key === '@grok') return NAMES.grok;
+  return key.startsWith('@') ? `your ${whoName(s, key.slice(1))} window` : nameOf(s, key);
+}
 
-const CHANGES = {
-  unlock: 'Let agents work again', lock: 'Stop everything', client_rules: 'Change what an agent may use',
-  client_remove: 'Remove an agent', client_add: 'Let a new agent connect', hub: 'Turn the agent hub on',
-  agent_set: 'Change an agent', agent_remove: 'Remove an agent', project_set: 'Change a project',
-  project_remove: 'Remove a project', pair_set: 'Change who may start whom', limits: 'Raise the run limits',
-  reduced_protection: 'Turn on reduced protection',
+// ---- what can be allowed, in words
+
+export const WORD = { off: 'Off', ask: 'Ask me', allow: 'Allow' };
+export const TIER = {
+  read: { name: 'Look', short: 'Look', about: 'Sees the screen, windows and pages. Changes nothing.', verb: 'look at your screen, windows and pages' },
+  control: { name: 'Click and type', short: 'Click', about: 'Moves the mouse, types, switches windows and tabs.', verb: 'click and type' },
+  dangerous: { name: 'Run and change', short: 'Run', about: 'Runs programs, uses the clipboard, writes files.', verb: 'run programs, use the clipboard and write files' },
 };
+export const OWN_WINDOW = {
+  read: { name: 'Read files', about: 'Opens and searches files.', verb: 'read files' },
+  change: { name: 'Change files', about: 'Edits, adds and deletes files.', verb: 'change files' },
+  run: { name: 'Run commands', about: 'Runs commands, and does everything else it can do.', verb: 'run commands' },
+};
+export const HOOK = { check: 'Permission check', messages: 'Incoming messages' };
 
 const TOOLS = {
   desktop_screenshot: 'take a screenshot', window_screenshot: 'take a picture of a window', window_list: 'see which windows are open', screen_find_text: 'find text on your screen',
@@ -64,40 +80,90 @@ const TOOLS = {
   browser_screenshot: 'take a picture of a web page', browser_click: 'click on a web page', browser_type: 'type on a web page', browser_console: "read a web page's error messages",
   browser_eval: 'run code on a web page', browser_cdp: 'take full control of your browser', excel_read_range: 'read an Excel sheet', excel_write_range: 'change an Excel sheet', excel_run: 'run a program in Excel',
 };
+export const toolWords = (tool) => own(TOOLS, tool) || null;
+export const toolDoes = (tool) => toolWords(tool) || `use the tool ${cap(visible(tool))}`;
+
+// ---- requests
+
+/** A request that ran out is not waiting any more, even if nobody said so yet. */
+export const waitingNow = (s, now) => s.requests.filter((r) => (toSeconds(r.expires) ?? Infinity) > now);
+
+/** Asked for by the owner, here or on a phone. */
+export const isOwn = (r) => r.actor === 'desktop' || String(r.actor ?? '').startsWith('dev_');
+
+export const opsOf = (r) => (Array.isArray(r.changes) ? list(r.changes) : obj(r.op) ? [r.op] : typeof r.op === 'string' ? [r] : []);
+
+const CHANGES = {
+  unlock: 'Unlock ccu', lock: 'Stop everything', client_rules: 'Change what an agent may use',
+  client_remove: 'Remove a connection', client_add: 'Let a new agent connect', hub: 'Turn the agent hub on',
+  agent_set: 'Change an agent', agent_remove: 'Remove an agent', project_set: 'Change a project',
+  project_remove: 'Remove a project', pair_set: 'Change who may message whom', talk_set: 'Change who may message whom', limits: 'Raise the limits',
+  window_rules: 'Change what an app may do in your own windows', reduced_protection: 'Turn on reduced protection',
+};
+const how = (mode, each) => own({ ask: `, after you approve each ${each}`, allow: ' without asking you' }, mode);
+
+/** One change in full. Nothing if it does more than these words would say. */
+function changeWords(s, o) {
+  const { op, name, app, ...rest } = o, keys = Object.keys(rest), one = keys.length === 1 && keys[0];
+  if (op === 'pair_set' && how(o.mode)) return `Let ${whoName(s, o.caller)} message ${nameOf(s, o.target)}${how(o.mode, 'message')}`;
+  if (op === 'talk_set' && how(o.mode)) return `Let ${partyName(s, o.sender)} message ${o.sender === o.receiver ? 'another ' : ''}${partyName(s, o.receiver)}${how(o.mode, 'message')}`;
+  if (op === 'window_rules' && own(OWN_WINDOW, one) && how(o[one])) return `Let ${whoName(s, app)} ${OWN_WINDOW[one].verb} in your own windows${how(o[one], 'time')}`;
+  if (op === 'client_add') return `Let ${whoName(s, name)} connect to ccu`;
+  if (op === 'client_rules' && ['tiers', 'tools', 'enabled'].includes(one)) {
+    if (one === 'enabled') return o.enabled === true && `Let ${whoName(s, name)} use ccu again`;
+    const rules = Object.entries(obj(o[one]) || {}), [what, mode] = rules[0] || [];
+    if (rules.length !== 1) return null;
+    if (one === 'tiers') return own(TIER, what) && how(mode) && `Let ${whoName(s, name)} ${TIER[what].verb}${how(mode, 'time')}`;
+    return own(WORD, mode) && `Set “${Cap(toolWords(what) || cap(visible(what)))}” to ${WORD[mode]} for ${whoName(s, name)}`;
+  }
+  if (op === 'limits' && Number.isInteger(o[one])) return own({ runs: `Let ${o.runs} agents work at the same time`, minutes: `Let each agent work for ${hm(o.minutes * 60)}`, messages: `Let each agent send ${o.messages} messages` }, one);
+  if (op === 'agent_set' && o.enabled === true) return `Let agents message ${o.label ? cap(visible(o.label)) : nameOf(s, name)}`;
+  if (op === 'project_set' && one === 'enabled' && o.enabled === true) return `Let agents work in ${cap(visible(name))}`;
+  return null;
+}
+
+function hookTitle(s, r, verb) {
+  const [app, id] = String(r.target ?? '').split('/');
+  return `${verb} ${own(HOOK, id) || 'a hook'} ${verb === 'Remove' ? 'from' : 'in'} ${whoName(s, app)}`;
+}
 
 export function requestTitle(s, r) {
-  const who = whoName(s, r.actor), what = nameOf(s, r.target);
+  const who = whoName(s, r.actor), ops = opsOf(r);
   switch (r.kind) {
-    case 'agent_start': return `${who} wants to start ${what}`;
-    case 'agent_send': return `${who} wants to text ${what}`;
-    case 'agent_ask': return `${who} wants to do something that needs your OK`;
-    case 'tool': return `${who} wants to ${own(TOOLS, r.target) || `use the tool ${what}`}`;
-    case 'pair_phone': return 'Pair another phone';
-    case 'remove_phone': return 'Remove a phone';
-    case 'remote_on': return 'Turn on remote access for Grok';
-    case 'screen_on': return 'Turn on screen control for Grok';
-    case 'grok_sign_in': return 'Someone on the internet wants to sign in as Grok';
-    case 'change': return own(CHANGES, r.target) || (/^\d+ changes$/.test(r.target) ? `Make ${r.target}` : `Change ${what}`);
+    case 'agent_start': case 'agent_send': return `${who} wants to message ${nameOf(s, r.target)}`;
+    case 'agent_message': return `${Cap(partyName(s, r.actor))} wants to message ${r.actor === r.target ? 'another ' : ''}${partyName(s, r.target)}`;
+    case 'agent_ask': return `${nameOf(s, r.actor)} wants to do something that needs your OK`;
+    case 'window_tool': return `${Cap(partyName(s, `@${r.actor}`))} wants to use ${nameOf(s, r.target)}`;
+    case 'tool': return `${who} wants to ${toolDoes(r.target)}`;
+    case 'hook_on': return hookTitle(s, r, 'Install');
+    case 'hook_off': return hookTitle(s, r, 'Remove');
+    case 'pair_phone': return `Add another phone${r.target ? `, ${nameOf(s, r.target)}` : ''}`;
+    case 'remove_phone': return `Remove a phone${r.target ? `, ${nameOf(s, r.target)}` : ''}`;
+    case 'remote_on': return 'Open ccu to the internet for Grok bot';
+    case 'screen_on': return 'Let Grok bot use your screen';
+    case 'grok_sign_in': return 'Someone on the internet wants to sign in as Grok bot';
+    case 'change': return (ops.length === 1 && changeWords(s, ops[0])) || own(CHANGES, r.target) || (/^\d+ changes$/.test(r.target) ? `Make ${r.target}` : `Change ${nameOf(s, r.target)}`);
     default: return `${who} asks for ${nameOf(s, r.kind)}`;
   }
 }
 
-/** Project and message out of a request, for reading only. */
+const KIND = {
+  agent_start: 'Message', agent_send: 'Message', agent_message: 'Message', agent_ask: 'Needs your OK', window_tool: 'Your own window', tool: 'Use this computer',
+  change: 'Permission change', hook_on: 'Hook', hook_off: 'Hook', pair_phone: 'New phone', remove_phone: 'Remove a phone', remote_on: 'Internet access', screen_on: 'Screen access', grok_sign_in: 'Sign in',
+};
+export const kindWords = (r) => own(KIND, r.kind) || 'Request';
+
+/** Project, message and time limit out of a request, for reading only. What gets signed is shown by the phone itself. */
 export function preview(r) {
   try {
     const bytes = Uint8Array.from(atob(r.raw), (c) => c.charCodeAt(0));
     const o = obj(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
-    const text = (v) => (typeof v === 'string' ? visible(v) : '');
-    return o && { project: text(o.project), message: text(o.message) };
+    const text = (v) => (typeof v === 'string' ? visible(v) : ''), n = obj(o?.limits)?.minutes;
+    return o && { project: text(o.project), message: text(o.message), minutes: Number.isFinite(n) ? n : null };
   } catch { return null; }
 }
 
 // ---- time
-
-export function minutes(n) {
-  const h = Math.floor(n / 60), m = n % 60;
-  return [h && `${h} hour${h > 1 ? 's' : ''}`, (m || !h) && `${m} minute${m === 1 ? '' : 's'}`].filter(Boolean).join(' ');
-}
 
 export function toSeconds(v) {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
@@ -105,143 +171,45 @@ export function toSeconds(v) {
   return Number.isNaN(t) ? null : t / 1000;
 }
 
+export function hm(seconds) {
+  const m = Math.max(0, Math.ceil(seconds / 60)), h = Math.floor(m / 60);
+  return h ? `${h} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`;
+}
+
 export function timeLeft(until, now) {
   const t = toSeconds(until);
   if (t === null) return '';
   const s = Math.floor(t - now);
-  if (s <= 0) return 'Expired';
-  if (s < 60) return `${s} s left`;
-  if (s < 3600) return `${Math.floor(s / 60)} min left`;
-  const m = Math.floor((s % 3600) / 60);
-  return `${Math.floor(s / 3600)} h${m ? ` ${m} min` : ''} left`;
+  if (s <= 0) return 'Time is up';
+  return s < 3600 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} left` : `${hm(s)} left`;
 }
 
+export const timeOf = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 export function clock(v, now = Date.now() / 1000) {
   const t = toSeconds(v);
   if (t === null) return '';
-  const d = new Date(t * 1000), time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  return d.toDateString() === new Date(now * 1000).toDateString() ? time
-    : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
+  const d = new Date(t * 1000);
+  return d.toDateString() === new Date(now * 1000).toDateString() ? timeOf(t)
+    : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${timeOf(t)}`;
 }
 
-// ---- who may start whom
+// ---- runs
 
-/** Grok comes in from the internet, so the server never lets it go ahead without asking. */
-export const modesFor = (caller) => (caller === 'grok' ? ['off', 'ask'] : ['off', 'ask', 'allow']);
+const RUN_WORDS = { awaiting_approval: 'Needs your OK', starting: 'Starting', working: 'Working', done: 'Done', failed: 'Failed', stopped: 'Stopped', denied: 'Not started' };
+export const isLive = (run) => ['awaiting_approval', 'starting', 'working', 'waiting'].includes(run.status);
+// "waiting" is an agent that has answered and waits for whoever started it, not for the owner.
+export const runWord = (s, r) => (r.status === 'waiting' ? `Waiting for ${whoName(s, r.caller)}` : own(RUN_WORDS, r.status) || visible(r.status));
 
-export const targets = (s) => Object.keys(s.hub?.agents || {});
-
-/** Whoever connects to ccu, and anyone who still has a right from before. */
-export function callers(s) {
-  const left = Object.keys(s.hub?.pairs || {}).filter((p) => own(s.hub.pairs, p) !== 'off').map((p) => p.split('>')[0]);
-  return [...new Set(['grok', ...Object.keys(s.clients), ...left])];
+const NOT_APPROVED = { denied: 'You said no.', expired: 'It got no answer in time.', voided: 'It was cancelled because something else changed.' };
+export function whyWords(why) {
+  const m = /^not approved \((.*)\)$/s.exec(String(why ?? ''));
+  return m ? own(NOT_APPROVED, m[1]) || `Not approved: ${m[1]}` : String(why ?? '');
 }
 
-export function pairMode(s, caller, target) {
-  const m = own(s.hub?.pairs, `${caller}>${target}`);
-  return m === 'ask' || m === 'allow' ? m : 'off';
-}
-
-// ---- adding and removing agents
-
-const KINDS = { claude: 'Claude Code', codex: 'Codex', forge: 'Forge' };
-
-/** Only Codex can be added again, because each one can use another account. */
-export const kindsToAdd = (s) => Object.keys(KINDS).filter((k) => k === 'codex' || !Object.values(s.hub?.agents || {}).some((a) => a?.kind === k));
-
-export function newAgent(s, kind) {
-  const taken = targets(s), many = kind === 'codex';
-  let n = 1; while (taken.includes(many || n > 1 ? `${kind}-${n}` : kind)) n++;
-  return { name: many || n > 1 ? `${kind}-${n}` : kind, label: n > 1 ? `${KINDS[kind]} ${n}` : KINDS[kind] };
-}
-
-/** What the form for a new agent starts with. */
-export const draftAgent = (s, kind) => ({ kind, label: newAgent(s, kind).label, modes: own(s.clients, 'claude-code') ? { 'claude-code': 'ask' } : {} });
-
-/** Each Codex has an account of its own. `items` is what Setup found, or nothing if it hasn't looked yet. */
-export const needsSignIn = (agent, id, items) => agent?.kind === 'codex' && Array.isArray(items) && items.find((i) => i.id === `codex:${id}`)?.signed_in !== true;
-
-/** Everything one new agent needs, so it takes one approval. */
-export function addAgent(s, { kind, label, modes }) {
-  const a = newAgent(s, kind);
-  return [
-    ...(s.hub?.enabled ? [] : [{ op: 'hub', enabled: true }]),
-    { op: 'agent_set', name: a.name, kind, label: label.trim() || a.label, enabled: true },
-    ...Object.entries(modes).filter(([, mode]) => mode !== 'off').map(([caller, mode]) => ({ op: 'pair_set', caller, target: a.name, mode })),
-  ];
-}
-
-export const removeAgent = (s, name) => [
-  ...Object.keys(s.hub?.pairs || {}).filter((p) => p.split('>')[1] === name).map((p) => ({ op: 'pair_set', caller: p.split('>')[0], target: name, mode: 'off' })),
-  { op: 'agent_remove', name },
-];
-
-// ---- what is waiting, for each control
-
-const opsOf = (r) => (Array.isArray(r.changes) ? list(r.changes) : obj(r.op) ? [r.op] : typeof r.op === 'string' ? [r] : []);
-const OWNER = { hub: 'hub', limits: 'limits', reduced_protection: 'reduced', unlock: 'lock' };
-
-function controls(s, o) {
-  switch (o.op) {
-    case 'pair_set': return [[`pair:${o.caller}>${o.target}`, o.mode]];
-    case 'agent_set': return [[`agent:${o.name}`], ...(own(s.hub?.agents, o.name) ? [] : [['agent-new']])];
-    case 'project_set': return [[`project:${o.name}`], ...(own(s.hub?.projects, o.name) ? [] : [['project-new']])];
-    case 'client_add': return [[`connect:${o.name}`]];
-    case 'client_rules': return [
-      ...('enabled' in o ? [[`client:${o.name}`]] : []),
-      ...Object.entries(obj(o.tiers) || {}).map(([t, m]) => [`tier:${o.name}:${t}`, toMode(m)]),
-      ...Object.entries(obj(o.tools) || {}).map(([t, m]) => [`tool:${o.name}:${t}`, m === 'default' ? m : toMode(m)]),
-    ];
-    default: { const key = own(OWNER, o.op); return key ? [[key]] : []; }
-  }
-}
-
-/** Control -> the request it waits for. Read from the server, so a reload loses nothing. */
-export function marks(s) {
-  const out = new Map();
-  const mark = (r, key, mode) => { if (!out.has(key)) out.set(key, mode === undefined ? { id: r.id } : { id: r.id, mode }); };
-  for (const r of s.requests) {
-    if (r.kind === 'remote_on') mark(r, 'remote');
-    else if (r.kind === 'screen_on') mark(r, 'screen');
-    else if (r.kind === 'change') {
-      if (r.target === 'unlock') mark(r, 'lock');
-      for (const o of opsOf(r)) for (const [key, mode] of controls(s, o)) mark(r, key, mode);
-    }
-  }
-  return out;
-}
-
-// ---- first steps
-
-export function steps(s) {
-  const h = s.hub;
-  if (!h) return [];
-  const on = (a) => own(h.agents, a)?.enabled === true;
-  return [
-    { id: 'phone', title: 'Pair your phone', about: 'It approves what agents ask for, with your fingerprint.', done: s.phones.length > 0 },
-    { id: 'account', title: 'Give agents their own account', about: "It keeps them out of your own files. Do this again after ccu is updated.", done: h.isolated === true || h.reduced_protection === true },
-    { id: 'agents', title: 'Add an agent', about: 'Claude Code, Codex or Forge.', done: targets(s).some(on) },
-    { id: 'project', title: 'Add a project', about: 'A folder agents may work on. They get their own copy of it.', done: Object.values(h.projects).some((p) => p?.enabled === true) },
-    { id: 'pairs', title: 'Choose who may start whom', about: 'Nobody can start an agent until you say so.', done: Object.entries(h.pairs).some(([p, m]) => m !== 'off' && on(p.split('>')[1])) },
-  ];
-}
-
-const ADDS = { claude: 'claude', codex: 'codex', forge_app: 'forge' }; // what Setup calls it -> the kind of agent it can be
-
-/** One thing Setup found, ready to show. `add` is the kind of agent it could become. */
-export function toolView(s, i) {
-  const app = i.type === 'app', apart = !i.found && /^Not connected\b/.test(i.detail || '');
-  const facts = [
-    i.found ? (i.version ? `Version ${visible(i.version)}` : 'Installed') : apart ? 'Not connected' : 'Not installed',
-    i.found && i.signed_in === true && (app ? 'Connected' : 'Signed in'), i.found && i.signed_in === false && (app ? 'Not connected' : 'Not signed in'),
-  ].filter(Boolean);
-  const { text, command } = commandIn(i.detail), kind = own(ADDS, i.id);
-  const words = facts.includes('Not connected') ? text.replace(/^Not connected\. /, '') : text;
-  return {
-    mode: !i.found ? 'off' : i.signed_in === false ? 'ask' : 'allow', facts, words: facts.includes(words) ? '' : words, command,
-    add: i.found && kind && s.hub && !Object.values(s.hub.agents).some((a) => a?.kind === kind) ? kind : null,
-    optional: app && !i.found && !i.detail && !i.actions?.length, // an app you don't have is not something to fix
-  };
+export function splitRuns(runs) {
+  const at = (r) => toSeconds(r.started) ?? (isLive(r) ? Infinity : 0); // one that waits for an OK has no start yet
+  const sorted = [...runs].sort((a, b) => (at(b) === at(a) ? 0 : at(b) - at(a)));
+  return { now: sorted.filter(isLive), finished: sorted.filter((r) => !isLive(r)) };
 }
 
 const LINES = 1500;
@@ -259,71 +227,6 @@ export const applyCommand = (file) => `git apply ${file.startsWith('/') ? `'${fi
 export function commandIn(detail) {
   const m = /^(.*\brun(?: as administrator)?:) (ccu .+)$/s.exec(String(detail ?? ''));
   return m ? { text: m[1], command: m[2] } : { text: String(detail ?? ''), command: null };
-}
-
-// ---- tool rules. The server says "deny"; every screen says "off".
-
-export const TIERS = ['read', 'control', 'dangerous'];
-export const toRule = (mode) => (mode === 'off' ? 'deny' : mode);
-const toMode = (rule) => (rule === 'ask' || rule === 'allow' ? rule : 'off');
-export const tierMode = (client, tier) => toMode(own(client.tiers, tier));
-export const toolMode = (client, tool) => (own(client.tools, tool) === undefined ? 'default' : toMode(client.tools[tool]));
-
-export function toolsByTier(s) {
-  const out = { read: [], control: [], dangerous: [] };
-  for (const [tool, tier] of Object.entries(s.tools)) (own(out, tier) || out.dangerous).push(tool);
-  return out;
-}
-
-// ---- controls
-
-/** What a switch shows. "on" only ever comes from the server. */
-export function switchView({ on, pending, blocked, offline, busy }) {
-  const waiting = Boolean(pending);
-  return { on: Boolean(on), waiting, disabled: Boolean(waiting || offline || busy || (blocked && !on)) };
-}
-
-const RUN_WORDS = { awaiting_approval: 'Needs your OK', starting: 'Starting', working: 'Working', done: 'Done', failed: 'Failed', stopped: 'Stopped', denied: 'Not started' };
-export const isLive = (run) => ['awaiting_approval', 'starting', 'working', 'waiting'].includes(run.status);
-// "waiting" is an agent that has answered and waits for whoever started it, not for the owner.
-export const runWord = (s, r) => (r.status === 'waiting' ? `Waiting for ${whoName(s, r.caller)}` : own(RUN_WORDS, r.status) || visible(r.status));
-
-export function runCounts(s) {
-  const n = (...on) => s.runs.filter((r) => on.includes(r.status)).length;
-  const working = n('starting', 'working'), asked = n('awaiting_approval'), idle = n('waiting');
-  return [working && `${working} working`, asked && `${asked} need${asked === 1 ? 's' : ''} your OK`, idle && `${idle} waiting for another agent`].filter(Boolean).join(', ') || 'None';
-}
-
-const NOT_APPROVED = { denied: 'You said no.', expired: 'It got no answer in time.', voided: 'It was cancelled because something else changed.' };
-export function whyWords(why) {
-  const m = /^not approved \((.*)\)$/s.exec(String(why ?? ''));
-  return m ? own(NOT_APPROVED, m[1]) || `Not approved: ${m[1]}` : String(why ?? '');
-}
-
-export function splitRuns(runs) {
-  const at = (r) => toSeconds(r.started) ?? (isLive(r) ? Infinity : 0); // one that waits for an OK has no start yet
-  const sorted = [...runs].sort((a, b) => (at(b) === at(a) ? 0 : at(b) - at(a)));
-  return { now: sorted.filter(isLive), finished: sorted.filter((r) => !isLive(r)) };
-}
-
-const ACTIONS = {
-  agent_start: 'Start an agent', agent_send: 'Text an agent', agent_ask: 'Agent asked for OK', change: 'Change a setting', stop: 'Stop everything',
-  pair_phone: 'Pair a phone', remove_phone: 'Remove a phone', remote_on: 'Turn on remote access', screen_on: 'Turn on screen control',
-  grok_sign_in: 'Sign Grok in', pairing: 'Phone pairing', resolve: 'Answer a request', reset_phones: 'Remove every phone',
-};
-const OUTCOMES = { awaiting_approval: 'waiting', voided: 'cancelled' };
-export function logWords(e) {
-  const action = own(ACTIONS, e.tool);
-  return { action: action || visible(e.tool), known: Boolean(action), outcome: own(OUTCOMES, e.outcome) || visible(e.outcome) };
-}
-
-const REFUSED = ['denied', 'rejected', 'refused', 'expired', 'voided'];
-export const isRefused = (entry) => REFUSED.includes(entry.outcome);
-
-export function filterLog(s, entries, text, show) {
-  const q = text.trim().toLowerCase();
-  return entries.filter((e) => (show === 'all' || (show === 'refused') === isRefused(e))
-    && (!q || [whoName(s, e.client), e.client, e.tool, e.outcome, e.reason].some((v) => String(v ?? '').toLowerCase().includes(q))));
 }
 
 export function pairLink(p) {
