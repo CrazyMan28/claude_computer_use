@@ -356,6 +356,18 @@ test('from a new install: one approval adds an agent, turns the hub on and lets 
   await expect(page.locator('main')).toContainText('sign in under Setup');
 });
 
+test('while one new agent waits for approval, a second can\'t take its name', async ({ page }) => {
+  await open(page, 'agents', 's=first');
+  await page.getByRole('button', { name: 'Add an agent' }).click();
+  await page.getByRole('button', { name: 'Add Claude Code' }).click();
+  await expect(page.getByRole('button', { name: 'Add an agent' })).toBeDisabled();
+  await page.getByRole('link', { name: 'Setup' }).click();
+  await page.locator('.tool').filter({ hasText: 'Claude Code' }).getByRole('button', { name: 'Add to ccu' }).click();
+  await expect(page.getByRole('button', { name: 'Add Claude Code' })).toBeDisabled();
+  await dev(page, () => ccuDev.settle('denied'));
+  await expect(page.getByRole('button', { name: 'Add Claude Code' })).toBeEnabled();
+});
+
 test('the board offers who really connects, not the agents themselves', async ({ page }) => {
   await open(page, 'agents');
   await expect(page.locator('.board tbody th')).toHaveText(['Grok', 'Claude Code']);

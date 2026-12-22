@@ -24,7 +24,7 @@ const KIND = { claude: 'Claude Code', codex: 'Codex', forge: 'Forge' };
 
 /** One form, one approval: the hub, the agent and who may start it. */
 function form(c, from) {
-  const f = c.ui.agent, off = c.offline || c.s.busy.has('agent-new'), name = f.label.trim() || newAgent(c.st, f.kind).label;
+  const f = c.ui.agent, off = c.offline || c.s.busy.has('agent-new') || Boolean(c.pending('agent-new')), name = f.label.trim() || newAgent(c.st, f.kind).label;
   return h('form', { key: 'form', 'aria-labelledby': 'h-add', on: { submit: async (e) => {
     e.preventDefault();
     const r = await c.s.change('agent-new', addAgent(c.st, f));
