@@ -99,6 +99,9 @@ def test_hub_settings_loosen_and_tighten_correctly():
     {"op": "pair_set", "caller": "grok", "target": "claude", "mode": "allow"},
     {"op": "pair_set", "caller": "a>b", "target": "c", "mode": "ask"},
     {"op": "limits", "runs": 0}, {"op": "limits", "minutes": 1000}, {"op": "limits", "runs": True},
+    {"op": "project_set", "name": "x", "path": "C:\\x", "tests": ["npm \ud800"]},
+    {"op": "project_set", "name": "x", "path": "C:\\x\ud800"},
+    {"op": "client_rules", "name": "claude-code", "tools": {"\ud800": "deny"}},
 ])
 def test_unsafe_hub_settings_are_refused(op):
     with pytest.raises(ValueError):

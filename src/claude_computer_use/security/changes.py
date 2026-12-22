@@ -39,7 +39,7 @@ def _rules(v, keys=None) -> dict:
     if not isinstance(v, dict):
         raise ValueError("rules must be a set of name: allow, ask or deny")
     for k, d in v.items():
-        if not isinstance(k, str) or (keys and k not in keys) or d not in (*_RANK, "default"):
+        if not isinstance(k, str) or not k.isprintable() or (keys and k not in keys) or d not in (*_RANK, "default"):
             raise ValueError(f"bad rule {k}={d}")
     return v
 

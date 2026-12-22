@@ -207,6 +207,12 @@ class Core:
         if not isinstance(ops, list) or not 1 <= len(ops) <= MAX_CHANGES:
             raise CoreError(f"changes is a list of 1 to {MAX_CHANGES} operations")
         with self.lock:
+            if policy.forced():  # nothing may be built on a file that can't be read
+                try:
+                    policy.save_lock()
+                except Exception:  # noqa: BLE001
+                    raise CoreError(f"ccu is locked, and {policy.policy_file()} can't be read or saved. "
+                                    "Fix that file first") from None
             try:
                 new, loosens = self._planned(ops)
             except ValueError as exc:
@@ -248,6 +254,7 @@ class Core:
         """Emergency stop. The lock is set first, and whatever a hook does."""
         policy.force_lock()  # in memory, so a busy or damaged file can't stop this
         with self.lock:
+            policy.force_lock()  # again: a change that was just being saved would have undone it
             failed = 0
             for fn in self._stop_hooks:
                 try:

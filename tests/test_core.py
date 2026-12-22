@@ -384,6 +384,17 @@ def test_stop_works_with_a_damaged_policy_file(core):
     policy._forced = ""
 
 
+def test_nothing_is_saved_over_a_damaged_file(core, phone):
+    policy.policy_file().parent.mkdir(parents=True, exist_ok=True)
+    policy.policy_file().write_text("clients: [unclosed", encoding="utf-8")
+    core.stop_everything("phone")
+    for op in ({"op": "unlock"}, {"op": "limits", "runs": 1}):
+        with pytest.raises(coremod.CoreError, match="policy.yaml"):
+            core.change("cli", op)
+    assert policy.policy_file().read_text(encoding="utf-8") == "clients: [unclosed"
+    policy._forced = ""
+
+
 def test_unlocking_after_a_stop_really_unlocks(core, phone):
     core.stop_everything("phone")
     phone.approve(core, core.change("cli", {"op": "unlock"})["id"])
