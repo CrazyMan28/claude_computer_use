@@ -156,18 +156,47 @@ def test_a_release_has_every_app_and_their_checksums(publish):
 
 
 @needs_bash
-def test_a_release_without_a_signing_key_says_the_android_app_is_missing(publish):
+def test_without_a_signing_key_a_release_has_the_test_build_and_says_what_that_means(publish):
     v = versions(REPO)["pyproject"].rsplit(".", 1)[0] + ".7"
-    r, said, _ = publish(*[a.format(v) for a in APPS])
+    r, said, files = publish(*[a.format(v) for a in APPS], "ccu-debug.apk")
     assert r.returncode == 0, r.stderr
-    assert "no Android app" in said[said.index("--notes") + 1]
+    assert f"ccu-{v}-debug.apk" in said[said.index("--") + 1:] and "ccu-debug.apk" not in said
+    assert f"ccu-{v}-debug.apk" in (files / "SHA256SUMS.txt").read_text()
+    notes = said[said.index("--notes") + 1]
+    assert f"| Android phone | `ccu-{v}-debug.apk` |" in notes and "ccu reset-phones" in notes
+
+
+@pytest.mark.skipif(not BASH or not Path(BASH).exists(), reason="needs bash")
+@pytest.mark.parametrize("key, made", [("", "ccu-debug.apk"), ("a key", "ccu.apk")])
+def test_every_release_gets_an_android_app(tmp_path, key, made):
+    jobs = {n: yaml.safe_load((REPO / f".github/workflows/{n}.yml").read_text(encoding="utf-8"))["jobs"] for n in ("ci", "release")}
+    kept = next(s["with"] for s in jobs["ci"]["android"]["steps"] if "upload-artifact" in s.get("uses", ""))
+    steps = jobs["release"]["sign"]["steps"]
+    got = next(s["with"] for s in steps if "download-artifact" in s.get("uses", ""))
+    assert got["name"] == kept["name"]
+    # An artifact keeps the folders below the one that all its files share.
+    paths = [Path(p) for p in kept["path"].split()]
+    for p in paths:
+        f = tmp_path / got["path"] / p.relative_to(os.path.commonpath([x.parent for x in paths]))
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(p.name)
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/sign_apk.sh").write_bytes(b'#!/usr/bin/env bash\n[[ -f "$1" ]] && cp "$1" "$2"\n')
+    (tmp_path / "scripts/sign_apk.sh").chmod(0o755)
+    run = next(s["run"] for s in steps if "sign_apk.sh" in s.get("run", ""))
+    r = subprocess.run([BASH, "-e", "-c", run], cwd=tmp_path, capture_output=True, text=True, timeout=60,
+                       env={**os.environ, "ANDROID_KEYSTORE": key, "ANDROID_KEYSTORE_PASSWORD": key, "GITHUB_OUTPUT": (tmp_path / "out").as_posix()})
+    assert r.returncode == 0, r.stderr
+    assert [p.name for p in tmp_path.glob("*.apk")] == [made]
+    up = next(s for s in steps if "upload-artifact" in s.get("uses", ""))
+    assert "if" not in up and Path(made).match(up["with"]["path"]) and up["with"]["name"].startswith("app-")
 
 
 @needs_bash
 @pytest.mark.parametrize("there, latest", [("", "true"), ("v{0}.6 v{0}.5", "true"), ("v{0}.10 v{0}.6", "false")])
 def test_a_release_that_finishes_late_does_not_become_the_latest(publish, there, latest):
     line = versions(REPO)["pyproject"].rsplit(".", 1)[0]
-    r, said, _ = publish(*[a.format(f"{line}.7") for a in APPS], there=there.format(line))
+    r, said, _ = publish(*[a.format(f"{line}.7") for a in APPS], "ccu.apk", there=there.format(line))
     assert r.returncode == 0, r.stderr
     assert f"--latest={latest}" in said
 
@@ -181,9 +210,13 @@ def test_the_one_command_installs_take_the_latest_release():
 
 
 @needs_bash
-def test_nothing_is_released_when_an_app_is_missing(publish):
-    r, said, _ = publish("ccu.apk")
-    assert r.returncode != 0 and said is None and "missing: ccu-setup-" in r.stderr
+@pytest.mark.parametrize("missing", [0, 3, 4])
+def test_nothing_is_released_when_an_app_is_missing(publish, missing):
+    v = versions(REPO)["pyproject"].rsplit(".", 1)[0] + ".7"
+    names = [*[a.format(v) for a in APPS], "ccu.apk"]
+    gone = names.pop(missing).replace("ccu.apk", f"ccu-{v}.apk")
+    r, said, _ = publish(*names)
+    assert r.returncode != 0 and said is None and f"missing: {gone}" in r.stderr
 
 
 def test_nothing_that_was_downloaded_can_replace_a_script_next_to_the_key():

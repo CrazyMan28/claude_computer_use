@@ -158,8 +158,10 @@ jobs:
           ANDROID_KEYSTORE="$(base64 -w0 "$RUNNER_TEMP/t.p12")" ../scripts/sign_apk.sh app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/signed.apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: unsigned-android
-          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          name: android-builds
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
           retention-days: 7
 
