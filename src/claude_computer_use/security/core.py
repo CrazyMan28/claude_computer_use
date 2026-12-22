@@ -18,6 +18,7 @@ from claude_computer_use.security.devices import DeviceRegistry
 from claude_computer_use.security.signing import APPROVE, ApprovalError, RequestStore
 
 CHANGE_TTL = 600
+MAX_CHANGES = 20
 KEEP_OUTCOMES = 200
 
 
@@ -62,17 +63,21 @@ class Core:
     # ---- requests
 
     def request(self, *, kind: str, actor: str, target: str, message: str, ttl: float,
-                on_done: Callable[[str], None], project: str = "", limits: dict | None = None) -> str:
+                on_done: Callable[[str], None], project: str = "", limits: dict | None = None,
+                still: Callable[[], bool] = lambda: False, shown: dict | None = None) -> str:
         """Ask the phone. ``on_done`` gets approved, denied, voided or expired, once.
 
         For "approved" it runs before the request counts as resolved, and may
-        raise to refuse."""
+        raise to refuse. ``still`` says whether the request means the same after
+        a permission change; without it, any change voids the request."""
+        actor, target = audit.clean(actor), audit.clean(target)
         with self.lock:
             req = self._store.create(
                 kind=kind, actor=actor, target=target, project=project, message=message,
                 limits=limits or {}, policy_revision=policy.revision(), ttl=ttl)
             self._info[req.id] = {"id": req.id, "raw": req.raw, "expires": req.expires,
-                                  "kind": kind, "actor": actor, "target": target, "on_done": on_done}
+                                  "kind": kind, "actor": actor, "target": target, "on_done": on_done,
+                                  "still": still, "shown": shown or {}}
         self.notify()
         return req.id
 
@@ -80,21 +85,42 @@ class Core:
         info = self._info.pop(rid, None)
         if info is None:
             return
+        failed = None
+        try:
+            info["on_done"](outcome)
+        except Exception as exc:  # noqa: BLE001
+            if outcome == "approved":  # but it could not be done
+                failed, outcome = exc, "voided"
         self._outcomes[rid] = outcome
         while len(self._outcomes) > KEEP_OUTCOMES:
             self._outcomes.pop(next(iter(self._outcomes)))
         audit.record(info["actor"], info["kind"], outcome, info["target"], request=rid)
-        info["on_done"](outcome)
+        if failed:
+            raise failed if isinstance(failed, CoreError) else CoreError(
+                f"That was approved, but it could not be done ({type(failed).__name__}). Try again")
 
     def _sweep(self) -> None:
         live = {r.id for r in self._store.waiting()}
-        for rid in [r for r in self._info if r not in live]:
+        gone = [r for r in self._info if r not in live]
+        for rid in gone:
             self._finish(rid, "expired")
+        if gone:
+            self.notify()
+
+    def sweep(self) -> None:
+        """Call about once a second: ends what nobody answered, and saves a lock that could not be saved."""
+        with self.lock:
+            self._sweep()
+            if policy.forced():
+                try:
+                    policy.save_lock()
+                except Exception:  # noqa: BLE001 - still locked in memory
+                    pass
 
     def waiting(self) -> list[dict]:
         with self.lock:
             self._sweep()
-            return [{k: i[k] for k in ("id", "kind", "actor", "target", "expires")}
+            return [{**{k: i[k] for k in ("id", "kind", "actor", "target", "expires")}, **i["shown"]}
                     for i in self._info.values()]
 
     def raw(self, rid: str) -> bytes:
@@ -121,8 +147,10 @@ class Core:
                 audit.record(device_id, "resolve", "refused", str(exc), request=rid)
                 raise CoreError(str(exc)) from None
             outcome = "approved" if decision == APPROVE else "denied"
-            self._finish(rid, outcome)
-        self.notify()
+            try:
+                self._finish(rid, outcome)
+            finally:
+                self.notify()
         return {"status": outcome}
 
     def dismiss(self, rid: str, actor: str) -> None:
@@ -134,6 +162,25 @@ class Core:
             self._finish(rid, "denied")
         self.notify()
 
+    def withdraw(self, rid: str) -> None:
+        """Take back a request nobody needs answered any more. Fine if it is already gone."""
+        with self.lock:
+            if rid not in self._info:
+                return
+            self._store.discard(rid)
+            self._finish(rid, "voided")
+        self.notify()
+
+    def _permissions_changed(self) -> None:
+        """Keep only the waiting requests that still mean exactly what they say."""
+        revision, locked = policy.revision(), policy.locked()
+        for rid, info in list(self._info.items()):
+            if not locked and info["still"]():
+                self._store.renew(rid, revision)
+            else:
+                self._store.discard(rid)
+                self._finish(rid, "voided")
+
     def void_all(self) -> int:
         with self.lock:
             self._store.void_all()
@@ -144,41 +191,63 @@ class Core:
 
     # ---- permission changes
 
-    def change(self, actor: str, op: dict) -> dict:
+    def _planned(self, ops: list) -> tuple[dict, list[str]]:
+        """The policy after these edits, and what it allows that today's doesn't."""
+        new = policy.load_policy()
+        for op in ops:
+            changes.apply(new, op)
+        policy.validate(new)
+        return new, changes.loosenings(policy.load_policy(), new)
+
+    def change(self, actor: str, body: dict, first: Callable[[], None] = lambda: None) -> dict:
+        """One operation, or ``{"changes": [...]}``: all or nothing, with one approval.
+
+        ``first`` runs once it is approved, just before it is saved, and may raise to refuse."""
+        ops = body["changes"] if set(body) == {"changes"} else [body]
+        if not isinstance(ops, list) or not 1 <= len(ops) <= MAX_CHANGES:
+            raise CoreError(f"changes is a list of 1 to {MAX_CHANGES} operations")
         with self.lock:
-            old = policy.load_policy()
-            new = policy.load_policy()
             try:
-                changes.apply(new, op)
-                policy.validate(new)
+                new, loosens = self._planned(ops)
             except ValueError as exc:
                 raise CoreError(str(exc)) from None
-            loosens = changes.loosenings(old, new)
-            what = str(op["op"])
+            what = str(ops[0]["op"]) if len(ops) == 1 else f"{len(ops)} changes"
             if not loosens:
+                first()
                 policy.save_policy(new)
-                self.void_all()
-                audit.record(actor, "change", "done", what, op)
+                self._permissions_changed()
+                audit.record(actor, "change", "done", what, body)
                 self.notify()
                 return {"status": "done"}
             if not self.registry.list():
                 raise CoreError("Pair your phone first: this change needs its approval")
 
-            def done(outcome: str) -> None:
-                if outcome == "approved":
-                    policy.save_policy(new)
-                    self.void_all()
+            def still() -> bool:
+                try:
+                    return self._planned(ops)[1] == loosens
+                except ValueError:
+                    return False
 
-            rid = self.request(kind="change", actor=actor, target=what, ttl=CHANGE_TTL,
-                               message="\n".join(loosens), on_done=done)
+            def done(outcome: str) -> None:
+                if outcome == "approved":  # added to what is there now, not to what was there when asked
+                    first()
+                    policy.save_policy(self._planned(ops)[0])
+                    self._permissions_changed()
+
+            shown = {"changes": [{k: v for k, v in op.items() if k != "token_sha256"} for op in ops]}
+            if len(ops) == 1:
+                shown["op"] = what
+            try:
+                rid = self.request(kind="change", actor=actor, target=what, ttl=CHANGE_TTL,
+                                   message="\n".join(loosens), on_done=done, still=still, shown=shown)
+            except ApprovalError as exc:
+                raise CoreError(str(exc)) from None
             return {"status": "awaiting_approval", "id": rid}
 
     def stop_everything(self, actor: str) -> dict:
         """Emergency stop. The lock is set first, and whatever a hook does."""
+        policy.force_lock()  # in memory, so a busy or damaged file can't stop this
         with self.lock:
-            pol = policy.load_policy()
-            pol["kill_switch"] = True
-            policy.save_policy(pol)
             failed = 0
             for fn in self._stop_hooks:
                 try:
@@ -186,6 +255,10 @@ class Core:
                 except Exception:  # noqa: BLE001
                     failed += 1
             self.void_all()
+            try:
+                policy.save_lock()
+            except Exception:  # noqa: BLE001 - sweep() keeps trying
+                failed += 1
             audit.record(actor, "stop", "done", f"{failed} parts failed to stop" if failed else "")
         self.notify()
         return {"status": "done", "failed": failed}
@@ -229,9 +302,12 @@ class Core:
         def done(outcome: str) -> None:
             loop.call_soon_threadsafe(lambda: answer.done() or answer.set_result(outcome))
 
+        def still() -> bool:
+            return policy.decide(client, tool)[0] == policy.ASK
+
         ttl = self.tool_ttl(pol)
         try:
-            rid = self.request(kind="tool", actor=client, target=tool, ttl=ttl, on_done=done,
+            rid = self.request(kind="tool", actor=client, target=tool, ttl=ttl, on_done=done, still=still,
                                message=json.dumps(args or {}, indent=1, default=str, ensure_ascii=False))
         except ApprovalError as exc:
             return str(exc)

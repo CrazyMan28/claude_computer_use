@@ -18,6 +18,7 @@ from typing import Any, Iterable
 
 from claude_computer_use import config as cfgmod
 
+MAX_ARGS, MAX_NAME, MAX_REASON = 30, 40, 500
 _SECRET_KEY = re.compile(r"pass|secret|token|key|auth|cookie|credential", re.I)
 _lock = threading.Lock()
 GENESIS = "0" * 64
@@ -29,24 +30,35 @@ def audit_file() -> Path:
 
 def summarize_args(args: dict[str, Any] | None, limit: int = 80) -> dict[str, str]:
     out: dict[str, str] = {}
-    for k, v in (args or {}).items():
+    for k, v in list((args or {}).items())[:MAX_ARGS]:
+        name = str(k)[:MAX_NAME]
         if _SECRET_KEY.search(str(k)):
-            out[k] = "***"
+            out[name] = "***"
             continue
         s = v if isinstance(v, str) else json.dumps(v, default=str)
-        out[k] = s if len(s) <= limit else s[:limit] + f"… ({len(s)} chars)"
+        out[name] = s if len(s) <= limit else s[:limit] + f"… ({len(s)} chars)"
     return out
+
+
+def clean(text: Any) -> str:
+    """Text that can be stored, signed and sent: half characters, which no encoding takes, become ?."""
+    return str(text).encode("utf-8", "replace").decode("utf-8")
 
 
 def _last_hash(path: Path) -> str:
     try:
         with open(path, "rb") as f:
-            f.seek(0, 2)
-            size = f.tell()
-            f.seek(max(0, size - 8192))
-            lines = f.read().splitlines()
-        return hashlib.sha256(lines[-1]).hexdigest() if lines else GENESIS
-    except (FileNotFoundError, IndexError):
+            size = f.seek(0, 2)
+            back, end = 8192, b""
+            while b"\n" not in end:  # until the whole last line is in view
+                f.seek(max(0, size - back))
+                end = f.read().rstrip(b"\r\n")
+                if back >= size:
+                    break
+                back *= 4
+        last = end.rpartition(b"\n")[2]
+        return hashlib.sha256(last).hexdigest() if last else GENESIS
+    except FileNotFoundError:
         return GENESIS
 
 
@@ -54,11 +66,11 @@ def record(client: str, tool: str, outcome: str, reason: str = "",
            args: dict[str, Any] | None = None, **extra: Any) -> dict:
     entry = {
         "ts": datetime.now(timezone.utc).isoformat(),
-        "client": client,
-        "tool": tool,
+        "client": clean(client)[:100],
+        "tool": clean(tool)[:100],
         "outcome": outcome,
-        "reason": reason,
-        "args": summarize_args(args),
+        "reason": clean(reason)[:MAX_REASON],
+        "args": {clean(k): clean(v) for k, v in summarize_args(args).items()},
         **extra,
     }
     path = audit_file()

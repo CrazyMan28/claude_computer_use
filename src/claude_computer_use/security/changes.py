@@ -71,11 +71,18 @@ def _client_add(pol, name, token_sha256, preset="ask", ttl_days=30, loopback_onl
     }
 
 
+def _drop_pairs(pol, name, side: int) -> None:
+    """A new one with the same name must not inherit what the old one was allowed."""
+    pairs = pol["hub"]["pairs"]
+    pol["hub"]["pairs"] = {k: v for k, v in pairs.items() if k.split(">")[side] != name}
+
+
 def _client_remove(pol, name) -> None:
     if name == LOCAL_CLIENT:
         raise ValueError("claude-code is built in; turn it off instead")
     if pol["clients"].pop(name, None) is None:
         raise ValueError("no such client")
+    _drop_pairs(pol, name, 0)
 
 
 def _client_rules(pol, name, tiers=None, tools=None, enabled=None) -> None:
@@ -121,7 +128,7 @@ def _agent_set(pol, name, kind=None, label=None, enabled=None) -> None:
         a["kind"] = kind
     if a.get("kind") not in KINDS:
         raise ValueError(f"an agent is one of {', '.join(KINDS)}")
-    a["label"] = str(label or a.get("label") or name)[:40]
+    a["label"] = "".join(c for c in str(label or "") if c.isprintable())[:40] or a.get("label") or name
     if enabled is not None:
         a["enabled"] = _bool(enabled)
 
@@ -129,13 +136,14 @@ def _agent_set(pol, name, kind=None, label=None, enabled=None) -> None:
 def _agent_remove(pol, name) -> None:
     if pol["hub"]["agents"].pop(name, None) is None:
         raise ValueError("no such agent")
+    _drop_pairs(pol, name, 1)
 
 
 def _project_set(pol, name, path=None, tests=None, enabled=None) -> None:
     p = pol["hub"]["projects"].setdefault(_name(name), {"enabled": False, "tests": []})
     if path is not None:
         # A drive or root path. No network shares: they can move under us.
-        if not isinstance(path, str) or not re.match(r"([A-Za-z]:[\\/]|/(?!/))", path):
+        if not isinstance(path, str) or not path.isprintable() or not re.match(r"([A-Za-z]:[\\/]|/(?!/))", path):
             raise ValueError("use the full path of a folder on this computer")
         p["path"] = path
     if not p.get("path"):
@@ -242,6 +250,11 @@ def _client(name: str, old: dict | None, new: dict) -> list[str]:
     return out
 
 
+def _pair(pair: str, mode: str) -> str:
+    a, b = pair.split(">")
+    return f"Let {a} start and text {b} " + ("after you approve each time" if mode == "ask" else "WITHOUT asking you")
+
+
 def _hub(old: dict, new: dict) -> list[str]:
     out = []
     if new.get("enabled") and not old.get("enabled"):
@@ -257,13 +270,13 @@ def _hub(old: dict, new: dict) -> list[str]:
         b = old["projects"].get(n) or {}
         if p.get("enabled") and (not b.get("enabled") or p.get("path") != b.get("path")):
             out.append(f"Let agents work on copies of {p.get('path')} (project {n})")
-        added = [t for t in p.get("tests") or [] if t not in (b.get("tests") or [])]
-        out += [f"{n}: let agents run this without asking: {t}" for t in added if p.get("enabled")]
+        # Tests can be edited freely while a project is off, so turning it on shows all of them.
+        known = b.get("tests") or [] if b.get("enabled") else []
+        out += [f"{n}: let agents run this without asking: {t}" for t in p.get("tests") or []
+                if t not in known and p.get("enabled")]
     for pair, mode in new["pairs"].items():
         if MODES.index(mode) > MODES.index(old["pairs"].get(pair, "off")):
-            a, b = pair.split(">")
-            how = "after you approve each time" if mode == "ask" else "WITHOUT asking you"
-            out.append(f"Let {a} start and text {b} {how}")
+            out.append(_pair(pair, mode))
     for k, what in (("runs", "Allow {} runs at the same time"), ("minutes", "Let each run last {} minutes")):
         if new["limits"][k] > old["limits"][k]:
             out.append(what.format(new["limits"][k]))
@@ -277,7 +290,11 @@ def loosenings(old: dict, new: dict) -> list[str]:
     if old.get("kill_switch") and not new.get("kill_switch"):
         out.append("Unlock: let agents work again")
     for name, c in (new.get("clients") or {}).items():
-        out += _client(name, (old.get("clients") or {}).get(name), c)
+        before = (old.get("clients") or {}).get(name)
+        out += _client(name, before, c)
+        if before is None:  # pairs that were waiting for it
+            out += [_pair(p, m) for p, m in new["hub"]["pairs"].items()
+                    if p.startswith(f"{name}>") and old["hub"]["pairs"].get(p) == m]
     for key, what in (("allowed_networks", "Accept connections from"),
                       ("allowed_hosts", "Accept the host name")):
         out += [f"{what} {v}" for v in (new.get(key) or []) if v not in (old.get(key) or [])]
