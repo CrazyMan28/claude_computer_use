@@ -283,7 +283,9 @@ class Link:
     def poll(self, alive):
         if self.down:
             raise ConnectionError
-        out, self.queue = self.queue, []
+        out = []
+        while self.queue:  # always the same list: whoever is adding to it may already have it in hand
+            out.append(self.queue.pop(0))
         return out
 
     def events(self, events):
