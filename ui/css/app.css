@@ -190,7 +190,7 @@ main { flex: 1 1 0; display: flex; flex-direction: column; }
 .gate span { font-size: 13px; color: var(--dim); }
 .gr { position: absolute; left: 9px; right: 9px; height: 30px; }
 .gr:hover { filter: brightness(1.12); }
-.gr.idle { opacity: .6; }
+.gr.idle { opacity: .68; }
 .pic svg.ln { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; stroke-width: 2; stroke-linecap: butt; pointer-events: none; }
 .ln.ask { color: var(--you); stroke-dasharray: 7 5; }
 .ln.allow { color: var(--ink); }
@@ -222,8 +222,7 @@ main { flex: 1 1 0; display: flex; flex-direction: column; }
 .gd .m[aria-pressed=true] { outline: 2px solid #fff; outline-offset: 2px; }
 .gd .m:focus-visible { outline: 3px solid var(--you); outline-offset: 2px; }
 .gd .m.wt { border: 2.5px dotted var(--you); }
-.gd .na { height: 46px; padding: 0 8px; font-size: 14.5px; color: var(--dim); }
-.gd .na .btn { margin-left: 12px; }
+.gd .na { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 46px; padding: 0 8px; font-size: 14.5px; color: var(--dim); }
 .insp + .ab { margin-top: 12px; }
 .insp { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 10px; padding: 13px 14px 13px 18px; border-radius: 14px; background: var(--up); }
 .insp .tx { flex: 1 1 280px; }
@@ -292,8 +291,9 @@ main { flex: 1 1 0; display: flex; flex-direction: column; }
 .diff .file, .diff .hunk { color: var(--faint); }
 
 /* ---- the phone */
-.ph .head { align-items: center; padding: 20px 12px 8px 20px; gap: 6px; }
-.ph .head h1 { font: 400 29px/1.2 var(--serif); letter-spacing: -.012em; }
+.ph .head { flex-wrap: wrap; align-items: center; overflow-wrap: break-word; padding: 20px 12px 8px 20px; gap: 6px; }
+.ph .head > div { min-width: min-content; }
+.ph .head h1 { font: 400 clamp(24px, 8vw, 29px)/1.2 var(--serif); letter-spacing: -.012em; }
 .ph .pg { padding: 10px 20px 28px; gap: 26px; }
 .ph .cl { gap: 28px; }
 .ic { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 12px; border-radius: 12px; color: var(--red); font-weight: 500; }

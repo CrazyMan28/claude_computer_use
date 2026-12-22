@@ -235,7 +235,7 @@
   const scale = Number(q.get('text')) || 1;
   if (scale !== 1) {
     addEventListener('load', () => {
-      const grow = (rules) => { for (const r of rules) { const size = r.style?.fontSize; if (size && !/inherit|em$|%$/.test(size)) r.style.fontSize = `calc((${size}) * ${scale})`; if (r.cssRules?.length) grow(r.cssRules); } };
+      const grow = (rules) => { for (const r of rules) { const size = r.style?.fontSize; if (size && !/inherit|em$|%$/.test(size)) r.style.fontSize = `calc((${size}) * ${scale})`; else if (!size && r.style?.font) r.style.font = r.style.font.replace(/clamp\([^)]*\)|[\d.]+px/, (n) => `calc(${n} * ${scale})`); if (r.cssRules?.length) grow(r.cssRules); } };
       for (const sheet of document.styleSheets) grow(sheet.cssRules);
     });
   }

@@ -62,6 +62,6 @@ export function hookDialog(c) {
       h('p', {}, repair ? "ccu's lines in this file are not what they should be now, so this hook may not work. ccu puts these in their place:" : `ccu adds this to ${name}'s own file:`),
       h('code', {}, text(file)), h('pre', { tabindex: '0', 'aria-label': 'What is added' }, text(entry)),
       h('p', {}, `The rest of the file stays as it is. Your phone asks for your fingerprint first.${app === 'codex' ? ' After that, type /hooks in Codex and trust it, or Codex won\'t run it.' : ''}`)],
-    h('div', { class: 'acts' }, h('button', { class: 'btn', mount: (el) => el.focus(), on: { click: close } }, problem ? 'Close' : 'Cancel'),
+    h('div', { class: 'acts' }, h('button', { class: 'btn', autofocus: true, on: { click: close } }, problem ? 'Close' : 'Cancel'),
       file && !problem && h('button', { class: 'btn w', disabled: c.offline, on: { click: () => { close(); c.s.ask(key, 'POST', '/v1/hooks', { app, hook: v.id, on: true }); } } }, v.act)));
 }

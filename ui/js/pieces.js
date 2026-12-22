@@ -175,7 +175,7 @@ function projectForm(c) {
 const LIMITS = [['runs', 'Working at the same time', [1, 2, 4, 6], String], ['minutes', 'Time for each', [15, 30, 60, 120], (n) => hm(n * 60)], ['messages', 'Messages each may send', [5, 20, 50, 100], String]];
 export function limits(c) {
   if (!c.st.hub) return null;
-  return group('limits', 'Limits', 'An agent stops by itself when its time is up. A window you have open takes this many messages before you type in it again.', LIMITS.filter(([id]) => Number.isFinite(c.st.hub.limits[id])).map(([id, title, list, say]) => {
+  return group('limits', 'Limits', `An agent stops by itself when its time is up.${c.st.hub.limits.messages ? ' A window you have open takes this many messages before you type in it again.' : ''}`, LIMITS.filter(([id]) => Number.isFinite(c.st.hub.limits[id])).map(([id, title, list, say]) => {
     const now = c.st.hub.limits[id], key = `limit:${id}`, p = c.pending(key);
     return row({ key: id, title, wrap: true, sub: p && Number.isFinite(p.mode) && `${say(p.mode)} is waiting for your phone`, under: !p && status(c, key) },
       seg({ label: title, value: now, options: [...new Set([...list, now])].sort((a, b) => a - b).map((n) => [n, say(n)]), disabled: c.offline || Boolean(p), pick: (n) => c.s.change(key, { op: 'limits', [id]: n }) }));

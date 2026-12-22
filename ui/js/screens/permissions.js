@@ -19,7 +19,7 @@ function grid(c, { id, title, about, corner, cols, rows, foot, warn, strip }) {
     h('div', { class: 'gdw' }, h('table', { class: 'gd', 'aria-labelledby': `h-${id}`, box: cols.length > 5 ? { 'min-width': wide } : {} },
       h('thead', {}, h('tr', {}, h('td', { class: 'c0' }, h('span', { class: 'sb' }, corner)), cols.map((x, i) => h('th', { class: 'ct', scope: 'col', key: i }, x)))),
       h('tbody', {}, rows.map((r) => h('tr', { key: r.id }, h('th', { class: 'c0', scope: 'row' }, r.name, r.sub && h('span', { class: 'sb' }, r.sub)),
-        r.na ? h('td', { class: 'na', colspan: cols.length }, r.na) : r.cells.map((x) => h('td', { key: x.key }, h('button', {
+        r.na ? h('td', { colspan: cols.length }, h('div', { class: 'na' }, r.na)) : r.cells.map((x) => h('td', { key: x.key }, h('button', {
           id: `cell-${x.key}`, class: `m on ${x.mode}${c.pending(x.key) ? ' wt' : ''}`, 'aria-pressed': String(x === picked), 'aria-label': `${x.name}: ${WORD[x.mode]}${c.pending(x.key) ? ', a change is waiting' : ''}`, on: { click: () => c.set({ sel: { ...c.ui.sel, [id]: x.key } }) },
         }, glyph(x.mode), WORD[x.mode])))))))),
     picked && h('div', { class: 'insp', key: 'strip' }, h('div', { class: 'tx', 'aria-live': 'polite' }, h('b', {}, picked.name), h('p', { class: 'sb' }, picked.says), status(c, picked.key)), strip(picked)),

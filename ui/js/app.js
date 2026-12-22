@@ -262,5 +262,5 @@ function stopDialog(c) {
     h('p', {}, "This stops every agent that ccu started, closes Grok bot's access and locks ccu. Only your phone can unlock it."),
     problem && h('p', { class: 'note bad', role: 'alert' }, text(problem)),
     h('div', { class: 'acts' }, h('button', { class: 'btn', on: { click: close } }, 'Keep going'),
-      h('button', { class: 'btn r2', disabled: going, mount: (el) => el.focus(), on: { click: go } }, going ? 'Stopping' : 'Stop everything now')));
+      h('button', { class: 'btn r2', disabled: going, autofocus: true, on: { click: go } }, going ? 'Stopping' : 'Stop everything now')));
 }

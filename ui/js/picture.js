@@ -24,7 +24,7 @@ export function picture(s, now, thin) {
   });
   if (from.length < 2) { wall = y + 8; y += 46; }
 
-  const top = wall + 38, end = Math.max(y - 16, top + all.length * TO + (all.length - 1) * 10), gap = all.length > 1 ? (end - top - all.length * TO) / (all.length - 1) : 0;
+  const top = wall + 38, end = Math.max(y - 16, top + (all.length ? all.length * TO + (all.length - 1) * 10 : CARD)), gap = all.length > 1 ? (end - top - all.length * TO) / (all.length - 1) : 0;
   const to = all.map((id, i) => {
     const a = s.hub.agents[id], run = s.runs.find((r) => r.target === id && ['starting', 'working'].includes(r.status)), left = run && toSeconds(run.ends);
     const words = s.locked ? 'Stopped' : !a?.enabled ? 'Turned off' : run ? `Working${left ? `, ${hm(left - now)} left` : ''}` : a.kind === 'forge' ? 'Uses the real folder' : 'Uses its own copy';
