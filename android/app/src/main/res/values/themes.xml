@@ -1,0 +1,6 @@
+<resources>
+    <!-- AppCompat, because the fingerprint prompt falls back to an AppCompat dialog on old phones. -->
+    <style name="Theme.Ccu" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/wall</item>
+    </style>
+</resources>

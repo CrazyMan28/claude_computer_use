@@ -1,0 +1,6 @@
+<!-- No plain http, and no certificate authorities at all: the app pins one certificate per computer. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors />
+    </base-config>
+</network-security-config>

@@ -37,8 +37,11 @@ base64 of DER ECDSA with SHA-256. Check that `computer` equals the paired one.
 | `GET /v1/requests/{id}` | `{status: awaiting_approval, approved, denied, voided or expired}` |
 | `POST /v1/stop` | Emergency stop. No fingerprint |
 | `GET /v1/runs/{id}/output?after=<cursor>` | `{items:[{n, kind, text}], next, done}`. Untrusted text |
+| `GET /v1/runs/{id}/patch` | The run's changes as plain text, to apply yourself. Untrusted |
 | `POST /v1/runs/{id}/stop` | `{status:"done"}` |
 | `POST /v1/remote {on, minutes}` | Public access for Grok. On needs approval, max 480 minutes |
+| `POST /v1/remote/pairing` | Lets a new Grok sign-in start for 10 minutes. Only while remote access is on |
+| `POST /v1/remote/disconnect` | Signs Grok out everywhere. No approval needed |
 | `POST /v1/screen {on, level, minutes}` | `level` is `look` or `control`. On needs approval, max 15 minutes |
 
 Desktop only: `POST /v1/requests/{id}/deny`; `POST /v1/pair/start` -> `{code, expires, computer,
@@ -69,15 +72,19 @@ Approve uses the approval key, deny the session key.
     "agents": {"claude": {"kind": "claude", "label": "Claude Code", "enabled": true, "can": ["Edit files in its own copy", "..."]},
                "codex-1": {"kind": "codex", "label": "Codex (work)", "enabled": false, "can": []}},
     "projects": {"music-app": {"path": "C:\\code\\music-app", "tests": ["npm test"], "enabled": true}},
-    "pairs": {"grok>claude": "ask", "claude>codex-1": "allow"},
+    "pairs": {"grok>claude": "ask", "claude-code>codex-1": "allow"},
     "limits": {"runs": 2, "minutes": 30}
   },
   "runs": [{"id": "run_x", "caller": "grok", "target": "claude", "project": "music-app", "status": "working",
             "started": 1790000000.0, "ends": 1790001800.0, "last": "Reading tests"}],
-  "remote": {"on": false, "until": null, "url": null, "connected": false, "blocked": "Needs the separate account. Run ccu isolate"},
-  "screen": {"on": false, "level": null, "until": null, "blocked": null}
+  "remote": {"on": false, "until": null, "url": null, "pairing_until": null, "connected": false,
+             "blocked": "Needs the separate account. Run ccu isolate", "problem": null},
+  "screen": {"on": false, "level": null, "until": null, "blocked": null, "problem": null}
 }
 ```
+
+`blocked` is why it can't be turned on; `problem` is why it last closed by itself.
+Limits go up to 6 runs and 120 minutes. A pair whose caller is `grok` can be `off` or `ask`, never `allow`.
 
 Request `raw` is UTF-8 JSON: `{v, computer, id, nonce, policy_revision, kind, actor, target, project,
 message, limits, created, expires}`. Kinds: `tool`, `change`, `agent_start`, `agent_send`,

@@ -1,0 +1,89 @@
+package dev.ccu.phone.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ApprovalRequestTest {
+    private val good = linkedMapOf<String, Any?>(
+        "v" to 1, "computer" to "pc_x", "id" to "req_1", "nonce" to "n0", "policy_revision" to "ab12",
+        "kind" to "agent_start", "actor" to "grok", "target" to "claude", "project" to "music-app",
+        "message" to "Fix the build", "limits" to mapOf("minutes" to 30), "created" to 1000.0, "expires" to 1600.0)
+
+    private fun raw(vararg change: Pair<String, Any?>, drop: String? = null) =
+        Json.write(good + change - setOfNotNull(drop)).toByteArray()
+
+    private fun parse(raw: ByteArray, now: Double = 1100.0) = ApprovalRequest.parse(raw, "pc_x", "req_1", now)
+
+    private fun refused(raw: ByteArray, says: String = "", now: Double = 1100.0) {
+        val e = assertThrows("accepted ${raw.decodeToString()}", BadRequest::class.java) { parse(raw, now) }
+        assertTrue("${e.message} should mention $says", e.message!!.contains(says))
+    }
+
+    @Test fun `reads every field`() {
+        val r = parse(raw())
+        assertEquals(Kind.AGENT_START, r.kind)
+        assertEquals("grok|claude|music-app|Fix the build", "${r.actor}|${r.target}|${r.project}|${r.message}")
+        assertEquals(mapOf("minutes" to 30L), r.limits)
+        assertEquals(1600.0, r.expires, 0.0)
+    }
+
+    @Test fun `every kind in the contract is known`() {
+        for (k in listOf("tool", "change", "agent_start", "agent_send", "agent_ask", "pair_phone", "remove_phone",
+            "remote_on", "screen_on", "grok_sign_in")) assertEquals(k, parse(raw("kind" to k)).kind.wire)
+    }
+
+    @Test fun `each field must be there`() = good.keys.forEach { refused(raw(drop = it)) }
+
+    @Test fun `unknown fields, kinds and versions are refused`() {
+        refused(raw("extra" to 1), "extra")
+        refused(raw("kind" to "brand_new"))
+        refused(raw("v" to 2))
+        refused(raw("v" to "1"))
+        refused(raw("v" to true))
+        refused(raw("v" to 1.0))
+    }
+
+    @Test fun `wrong types are refused`() {
+        for (k in listOf("computer", "id", "nonce", "policy_revision", "kind", "actor", "target", "project", "message"))
+            for (v in listOf(null, 5, listOf("x"), mapOf("a" to 1), true)) refused(raw(k to v))
+        for (v in listOf(null, 5, "x", emptyList<Int>())) refused(raw("limits" to v))
+        for (k in listOf("created", "expires")) for (v in listOf(null, "1100", true)) refused(raw(k to v))
+    }
+
+    @Test fun `duplicate keys are refused`() =
+        refused(raw().decodeToString().dropLast(1).plus(",\"message\":\"harmless\"}").toByteArray())
+
+    @Test fun `another computer or another request is refused`() {
+        refused(raw("computer" to "pc_y"), "computer")
+        refused(raw("id" to "req_2"), "request")
+    }
+
+    @Test fun `expired or impossible times are refused`() {
+        refused(raw(), "expired", now = 1600.0)
+        refused(raw("created" to 2000.0))
+        refused(raw("created" to 1599.0), "clock", now = 1000.0)
+    }
+
+    @Test fun `too long or not an object is refused`() {
+        assertEquals(8000, parse(raw("message" to "😀".repeat(8000))).message.length / 2)
+        refused(raw("message" to "x".repeat(8001)))
+        refused("[]".toByteArray())
+        refused("nope".toByteArray())
+        refused(raw() + 0)
+    }
+
+    @Test fun `the dangerous kinds warn`() {
+        fun w(vararg c: Pair<String, Any?>) = parse(raw(*c)).warning
+        assertEquals(Warning.REMOTE, w("kind" to "remote_on"))
+        assertEquals(Warning.PHONE, w("kind" to "pair_phone"))
+        assertEquals(Warning.SCREEN_CONTROL, w("kind" to "screen_on", "limits" to mapOf("level" to "control")))
+        assertNull(w("kind" to "screen_on", "limits" to mapOf("level" to "look")))
+        // Anything that does not clearly say "look" gets the warning.
+        assertEquals(Warning.SCREEN_CONTROL, w("kind" to "screen_on", "limits" to emptyMap<String, Any>()))
+        assertEquals(Warning.SCREEN_CONTROL, w("kind" to "screen_on", "target" to "control", "limits" to mapOf("level" to "look")))
+        assertNull(w())
+    }
+}
