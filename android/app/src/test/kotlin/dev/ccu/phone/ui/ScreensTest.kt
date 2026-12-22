@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.hasSetTextAction
@@ -33,6 +35,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -425,14 +428,20 @@ class ScreensTest {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, font)) { CcuTheme { key(at) { at.second() } } }
         }
+        fun check(name: String, buttons: SemanticsMatcher = hasClickAction()) {
+            compose.waitForIdle()
+            val pressed = compose.onAllNodes(buttons).fetchSemanticsNodes()
+            assertTrue(name, pressed.isNotEmpty())
+            for (n in pressed) assertTrue("$name: ${n.config} is ${n.size}", minOf(n.size.width, n.size.height) >= 48 * compose.density.density - 1)
+        }
         for (f in listOf(0.85f, 1f)) for (s in screens) {
             font = f
             at = s
-            compose.waitForIdle()
-            val pressed = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()
-            assertTrue(s.first, pressed.isNotEmpty())
-            for (n in pressed) assertTrue("${s.first}: ${n.config} is ${n.size}", minOf(n.size.width, n.size.height) >= 48 * compose.density.density - 1)
+            check(s.first)
         }
+        at = screens.first { it.first == "computers" }
+        compose.onAllNodesWithText("Remove")[0].performClick()
+        for (t in listOf("Remove", "Keep it")) check("removing, $t", hasText(t) and hasClickAction() and hasAnyAncestor(isDialog()))
     }
 
     private val hook = "Add this to C:\\Users\\you\\.claude\\settings.json, under hooks:\n\n\"PreToolUse\": [\n  {\"hooks\": [{\"type\": \"command\", \"command\": \"ccu hook check\"}]}\n]"
