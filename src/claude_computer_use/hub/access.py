@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import contextvars
 import hmac
 import subprocess
 import sys
@@ -108,6 +110,21 @@ def _window_at(x: float, y: float) -> Window:
     return window_at_pixel(*screen.map_to_desktop(x, y, "image", "active"))
 
 
+def _here() -> Window:
+    """The window under the mouse right now."""
+    from claude_computer_use.win import backend_windows
+
+    at = backend_windows._cursor_pos()
+    return window_at_pixel(*at) if at else None
+
+
+def _bounds() -> tuple[int, int, int, int]:
+    from claude_computer_use import screen
+
+    b = screen.get_session("active").bbox
+    return b["x"], b["y"], b["w"], b["h"]
+
+
 class Banner:
     """A bar on top of everything while Grok has the screen. No bar, no access."""
 
@@ -142,10 +159,23 @@ def _release() -> None:
         backend_windows.release_all()
 
 
-async def _run(tool: str, args: dict) -> dict:
+_hands = concurrent.futures.ThreadPoolExecutor(1, "ccu-grok-screen")
+
+
+async def _run(tool: str, args: dict, guard) -> dict:
+    """In a thread of its own, so a stop gets through while a tool is typing."""
     from mcp.server.fastmcp import FastMCP
 
-    got = await FastMCP.call_tool(service.mcp_server(), tool, args)  # past the client policy: Screen has decided
+    def work():
+        if sys.platform == "win32":
+            from claude_computer_use.win import backend_windows
+
+            backend_windows.GUARD.set(guard)
+        # Past the client policy: Screen has decided.
+        return asyncio.run(FastMCP.call_tool(service.mcp_server(), tool, args))
+
+    got = await asyncio.get_running_loop().run_in_executor(
+        _hands, lambda: contextvars.copy_context().run(work))
     if isinstance(got, tuple):
         got = got[0]
     return {"content": [c.model_dump(mode="json", exclude_none=True) for c in got]}
@@ -159,7 +189,8 @@ def get_remote() -> Remote:
     if _remote is None or _remote.core is not core:
         _remote = Remote(core, lambda: service.isolated(), _tailscale, _spawn,
                          later=lambda fn: threading.Thread(target=fn, daemon=True).start())
-        _remote.screen = Screen(_remote, _run, foreground, _window_at, Banner(), _release)
+        _remote.screen = Screen(_remote, _run, foreground, _window_at, _here, _bounds, Banner(), _release,
+                                can_control=sys.platform == "win32")
         core.state_parts["remote"] = lambda: get_remote().state()
         core.state_parts["screen"] = lambda: get_remote().screen.state()
     return _remote
@@ -190,7 +221,7 @@ async def supervise() -> None:
 def _tools(grant: str) -> list[dict]:
     """What Grok sees. Short, because every word costs it tokens."""
     remote = get_remote()
-    if not remote.on:
+    if not remote.on or not remote.signed_in(grant):
         return []
     known = {t.name: t for t in service.mcp_server()._tool_manager.list_tools()}
     hub = service.TOOLS if service.get_broker().profiles("grok")["agents"] else {}
@@ -216,11 +247,11 @@ def hub_routes() -> APIRouter:
     @r.post("/signin")
     async def signin(request: Request):
         b = await api.json_body(request)
-        return {"id": get_remote().signin(*(str(b.get(k, "")) for k in ("code", "client", "callback")))}
+        return {"id": get_remote().signin(*(str(b.get(k, "")) for k in ("code", "client", "callback", "peer")))}
 
     @r.post("/signin/status")
     async def status(request: Request):
-        return {"status": get_remote().signin_status(str((await api.json_body(request)).get("id", "")))}
+        return get_remote().signin_status(str((await api.json_body(request)).get("id", "")))
 
     @r.post("/tools")
     async def tools(request: Request):
@@ -236,6 +267,11 @@ def hub_routes() -> APIRouter:
         if tool in service.TOOLS:
             return remote.call(grant, tool, args)
         return await remote.screen.call(grant, tool, args)
+
+    @r.post("/warn")
+    async def warn(request: Request):
+        get_remote().warn(str((await api.json_body(request)).get("what", "")))
+        return {}
 
     @r.post("/alarm")
     async def alarm(request: Request):

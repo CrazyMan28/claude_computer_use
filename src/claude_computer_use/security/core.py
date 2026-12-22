@@ -134,6 +134,15 @@ class Core:
             self._finish(rid, "denied")
         self.notify()
 
+    def withdraw(self, rid: str) -> None:
+        """Take a request back. Nothing happens if it is already gone."""
+        with self.lock:
+            if rid not in self._info:
+                return
+            self._store.discard(rid)
+            self._finish(rid, "voided")
+        self.notify()
+
     def void_all(self) -> int:
         with self.lock:
             self._store.void_all()

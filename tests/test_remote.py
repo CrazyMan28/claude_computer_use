@@ -25,8 +25,10 @@ class Tail:
 
     def run(self, *args):
         if args[0] == "status":
-            return json.dumps({"BackendState": "Running", "Self": {"DNSName": "pc.tail.ts.net.",
-                                                                  "CapMap": {"funnel": None}}})
+            return json.dumps({"BackendState": "Running", "Self": {
+                "DNSName": "pc.tail.ts.net.", "UserID": 1, "Addrs": ["203.0.113.7:41641", "[2001:db8:1:2::9]:41641"]},
+                "Peer": {"phone": {"UserID": 1, "CurAddr": "198.51.100.9:5555"},
+                         "stranger": {"UserID": 2, "CurAddr": "192.0.2.1:5555"}}})
         if args[:2] == ("serve", "status"):
             return json.dumps(self.serve)
         if args[0] == "funnel" and args[-1] == "off":
@@ -86,6 +88,13 @@ def approve(r, answer):
 
 def on(r, minutes=60):
     approve(r, r.turn_on("desktop", minutes))
+
+
+def connect(r, client="Grok", peer="203.0.113.7", code="BCDFGHJK"):
+    """Sign Grok in, and return what core calls that sign-in."""
+    sid = r.signin(code, client, "https://grok.example/cb", peer)
+    r.phone.approve(r.core, r.lookup(code)["request"])
+    return r.signin_status(sid)["grant"]
 
 
 # ---- the switch
@@ -162,6 +171,71 @@ def test_a_tunnel_that_will_not_close_is_forced_shut_and_reported(rig):
     assert rig.tail.offs == 1 and rig.tail.serve == {}
 
 
+def test_only_one_request_to_open_can_wait_and_off_withdraws_it(rig):
+    a, b = rig.turn_on("desktop", 60), rig.turn_on("desktop", 30)
+    assert [w["id"] for w in rig.core.waiting()] == [b["id"]] and a["id"] != b["id"]
+    rig.turn_off("desktop")
+    assert rig.core.waiting() == [] and rig.tail.started == 0
+
+
+def test_opening_twice_at_once_leaves_one_tunnel(rig):
+    """The tunnel takes a moment to show up, and only one program can hold it."""
+    import threading
+    import time
+
+    children, public = [], rig.tail.public(rm.TARGET, "sess")
+
+    class P:
+        def __init__(self):
+            self.dead = any(not c.dead for c in children)  # taken by the first one
+            self.up = time.monotonic() + 0.4
+
+        def alive(self):
+            return not self.dead
+
+        def kill(self):
+            self.dead = True
+
+    def run(*args):
+        if args[:2] == ("serve", "status"):
+            up = any(not c.dead and time.monotonic() > c.up for c in children)
+            return json.dumps(public if up else {})
+        return rig.tail.run(*args)
+
+    rig._tailscale, rig._settle = run, 1.5
+    rig._spawn = lambda argv: children.append(P()) or children[-1]
+    ts = [threading.Thread(target=rig._open, args=(m,)) for m in (60, 30)]
+    for t in ts:
+        t.start()
+        time.sleep(0.1)
+    [t.join() for t in ts]
+    assert rig.on and [c.dead for c in children].count(False) == 1
+    rig.turn_off("desktop")
+    assert all(c.dead for c in children)
+
+
+def test_damaged_settings_count_as_off_and_signed_out(rig):
+    on(rig)
+    g = connect(rig)
+    (cfg.config_dir() / "remote.json").write_text('{"epoch": ', encoding="utf-8")
+    again = rm.Remote(rig.core, isolated=lambda: True, tailscale=rig.tail.run, spawn=rig.tail.spawn)
+    assert not again.state()["on"] and not again.state()["connected"] and not again.signed_in(g)
+    assert again.config()["epoch"] != rig.config()["epoch"]
+
+
+def test_refused_while_other_accounts_can_read_our_keys(rig, monkeypatch):
+    monkeypatch.setattr(rm.files, "others", lambda p: ["S-1-1-0"])
+    rig._files = None
+    with pytest.raises(coremod.CoreError, match="ccu setup"):
+        rig.turn_on("desktop", 60)
+
+
+def test_a_warning_shows_without_closing(rig):
+    on(rig)
+    rig.warn("Many bad requests\nfrom the internet")
+    assert rig.state()["on"] and "Many bad requests" in rig.state()["problem"]
+
+
 def test_every_kind_of_stop_closes_it(rig):
     for stop in (lambda: rig.core.stop_everything("phone"), lambda: rig.alarm("replayed token"),
                  lambda: (edit("hub", enabled=False), rig.tick())):
@@ -180,13 +254,72 @@ def test_every_kind_of_stop_closes_it(rig):
 def test_code_typed_on_the_phone_becomes_a_request_to_sign(rig):
     on(rig)
     sid = rig.signin("BCDFGHJK", "Grok", "https://grok.example/cb")
-    assert rig.core.waiting() == [] and rig.signin_status(sid) == "waiting"
+    assert rig.core.waiting() == [] and rig.signin_status(sid) == {"status": "waiting"}
     r = rig.lookup("bcdf-ghjk")["request"]
     msg = json.loads(rig.core.raw(r))
     assert msg["kind"] == "grok_sign_in" and "https://grok.example/cb" in msg["message"]
     assert "BCDF" not in rig.core.raw(r).decode()
     rig.phone.approve(rig.core, r)
-    assert rig.signin_status(sid) == "approved" and rig.state()["connected"]
+    assert rig.signin_status(sid)["status"] == "approved" and rig.state()["connected"]
+
+
+@pytest.mark.parametrize("peer,says", [
+    ("203.0.113.7", "same internet connection as this computer"),
+    ("2001:db8:1:2:aaaa::1", "same internet connection as this computer"),
+    ("198.51.100.9", "same internet connection as one of your other devices"),
+    ("192.0.2.1", "NOT"), ("2001:db8:1:3::1", "NOT"), ("", "NOT"), ("x\ny", "NOT"),
+])
+def test_the_phone_says_where_the_sign_in_was_started(rig, peer, says):
+    on(rig)
+    rig.signin("BCDFGHJK", "Grok", "https://grok.example/cb", peer)
+    msg = json.loads(rig.core.raw(rig.lookup("BCDFGHJK")["request"]))["message"]
+    assert says in msg and (peer in msg or "\n" in peer)
+    assert ("Don't approve" in msg) == (says == "NOT")
+
+
+def test_core_names_the_sign_in_and_only_that_one_works(rig, monkeypatch):
+    monkeypatch.setattr(service, "call_remote", lambda tool, args: {"ok": 1})
+    on(rig)
+    with pytest.raises(coremod.CoreError, match="signed in"):
+        rig.call("made-up", "agent_list", {})
+    first = connect(rig)
+    assert len(first) > 20 and rig.config()["grant"] == first
+    rig.call(first, "agent_list", {})
+    rig.open_pairing()
+    second = connect(rig, code="LMNPQRST")  # a new sign-in replaces the old one
+    assert second != first
+    rig.call(second, "agent_list", {})
+    with pytest.raises(coremod.CoreError, match="signed in"):
+        rig.call(first, "agent_list", {})
+    rig.now += 31 * 86400
+    rig.tick()
+    rig.config()
+    on(rig)
+    with pytest.raises(coremod.CoreError, match="signed in"):
+        rig.call(second, "agent_list", {})
+
+
+def test_no_new_apps_once_grok_is_signed_in(rig):
+    on(rig)
+    connect(rig)
+    assert rig.config()["pairing_until"] <= rig.now
+
+
+@pytest.mark.parametrize("end", ["stop", "disconnect"])
+def test_emergency_stop_and_disconnect_sign_grok_out(rig, end):
+    on(rig)
+    g, before = connect(rig), rig.config()["epoch"]
+    rig.core.stop_everything("phone") if end == "stop" else rig.disconnect("phone")
+    assert not rig.signed_in(g) and not rig.state()["connected"] and rig.config()["epoch"] > before
+
+
+def test_one_address_cannot_use_up_every_sign_in(rig):
+    on(rig)
+    mine = rig.signin("BCDFGHJK", "Grok", "https://grok.example/cb", "203.0.113.7")
+    for i in range(300):
+        rig.signin(f"ZZZZ{i:04}", "x", "https://x.example/cb", f"2001:db8:9:9::{i:x}")
+    assert rig.signin_status(mine) == {"status": "waiting"} and len(rig._signins) <= 11
+    rig.lookup("BCDFGHJK")
 
 
 def test_wrong_old_and_reused_codes(rig):
@@ -198,7 +331,7 @@ def test_wrong_old_and_reused_codes(rig):
     with pytest.raises(coremod.CoreError):
         rig.lookup("BCDFGHJK")
     rig.phone.deny(rig.core, r)
-    assert rig.signin_status(sid) == "denied"
+    assert rig.signin_status(sid) == {"status": "denied"}
     rig.signin("LMNPQRST", "Grok", "https://grok.example/cb")
     rig.now += 301
     with pytest.raises(coremod.CoreError):
@@ -237,24 +370,31 @@ def test_grok_gets_hub_tools_with_its_own_name_and_never_more(rig, monkeypatch):
     seen = []
     monkeypatch.setattr(service, "call_remote", lambda tool, args: seen.append((tool, args)) or {"ok": 1})
     on(rig)
-    assert json.loads(rig.call("g1", "agent_list", {})["content"][0]["text"]) == {"ok": 1}
+    g = connect(rig)
+    assert json.loads(rig.call(g, "agent_list", {})["content"][0]["text"]) == {"ok": 1}
     assert seen == [("agent_list", {})]
     for tool in ("desktop_screenshot", "type_text", "browser_eval", "nope"):
         with pytest.raises(coremod.CoreError):
-            rig.call("g1", tool, {})
+            rig.call(g, tool, {})
     rig.turn_off("phone")
     with pytest.raises(coremod.CoreError, match="off"):
-        rig.call("g1", "agent_list", {})
+        rig.call(g, "agent_list", {})
 
 
 # ---- the screen
 
+CHROME = ("chrome.exe", "Chrome_WidgetWin_1")
+TERMINAL = ("WindowsTerminal.exe", "")
+
+
 class Desk:
     def __init__(self):
-        self.ran, self.front, self.at, self.banner = [], ("chrome.exe", "Chrome_WidgetWin_1"), None, True
+        self.ran, self.front, self.at, self.banner, self.during = [], CHROME, None, True, None
 
-    async def run(self, tool, args):
-        self.ran.append(tool)
+    async def run(self, tool, args, guard):
+        if self.during:
+            self.during(guard)
+        self.ran.append((tool, args))
         return {"content": [{"type": "text", "text": "done"}]}
 
 
@@ -262,11 +402,12 @@ class Desk:
 def screen(rig):
     d = Desk()
     s = sc.Screen(rig, run=d.run, foreground=lambda: d.front, window_at=lambda x, y: d.at or d.front,
+                  here=lambda: d.at or d.front, bounds=lambda: (0, 0, 1920, 1080),
                   banner=lambda on, text: d.banner)
     s.desk = d
     rig.screen = s
     on(rig)
-    rig.call("g1", "agent_list", {}) if False else None
+    s.who = connect(rig)
     return s
 
 
@@ -274,9 +415,9 @@ def grant(s, level="look", minutes=10):
     s.remote.phone.approve(s.remote.core, s.turn_on("desktop", level, minutes)["id"])
 
 
-def use(s, tool, args=None, who="g1"):
+def use(s, tool, args=None, who=None):
     import asyncio
-    return asyncio.run(s.call(who, tool, args or {}))
+    return asyncio.run(s.call(who or s.who, tool, args or {}))
 
 
 def test_screen_is_off_until_signed_and_then_look_only(screen):
@@ -286,8 +427,8 @@ def test_screen_is_off_until_signed_and_then_look_only(screen):
     use(screen, "desktop_screenshot")
     with pytest.raises(coremod.CoreError):
         use(screen, "type_text", {"text": "x"})
-    assert screen.desk.ran == ["desktop_screenshot"]
-    assert "type_text" not in screen.tools("g1") and "desktop_screenshot" in screen.tools("g1")
+    assert [t for t, _ in screen.desk.ran] == ["desktop_screenshot"]
+    assert "type_text" not in screen.tools(screen.who) and "desktop_screenshot" in screen.tools(screen.who)
 
 
 def test_control_warns_plainly_and_blocks_the_dangerous_tools(screen):
@@ -296,7 +437,7 @@ def test_control_warns_plainly_and_blocks_the_dangerous_tools(screen):
     assert "full control" in msg["message"] and msg["kind"] == "screen_on"
     screen.remote.phone.approve(screen.remote.core, a["id"])
     use(screen, "type_text", {"text": "hello"})
-    for tool in ("browser_eval", "browser_cdp", "app_launch", "clipboard_get", "excel_run", "window_close"):
+    for tool in ("browser_eval", "browser_cdp", "app_launch", "clipboard_get", "excel_run", "window_close", "key_down"):
         with pytest.raises(coremod.CoreError):
             use(screen, tool)
 
@@ -313,18 +454,41 @@ def test_screen_limits(screen):
         use(screen, "desktop_screenshot")
 
 
-def test_screen_belongs_to_one_sign_in(screen):
+def test_screen_belongs_to_the_sign_in_that_was_there_when_it_was_signed(screen):
     grant(screen)
-    use(screen, "desktop_screenshot", who="g1")
     with pytest.raises(coremod.CoreError):
         use(screen, "desktop_screenshot", who="g2")
     assert screen.tools("g2") == []
+    use(screen, "desktop_screenshot")
+    screen.remote.open_pairing()
+    new = connect(screen.remote, code="LMNPQRST")
+    assert not screen.on and screen.tools(new) == []
+
+
+def test_no_screen_without_a_signed_in_grok(screen):
+    a = screen.turn_on("desktop", "look", 5)
+    screen.remote.disconnect("phone")
+    with pytest.raises(coremod.CoreError):  # the request went with the sign-in
+        screen.remote.core.raw(a["id"])
+    with pytest.raises(coremod.CoreError, match="Connect Grok"):
+        screen.turn_on("desktop", "look", 5)
+    assert "Connect Grok" in screen.state()["blocked"]
+
+
+def test_only_looking_where_windows_cannot_be_recognised(screen):
+    screen.can_control = False
+    with pytest.raises(coremod.CoreError, match="only look"):
+        screen.turn_on("desktop", "control", 5)
+    grant(screen, "look")
+    assert screen.on and screen.state()["can_control"] is False
 
 
 @pytest.mark.parametrize("front", [
-    ("WindowsTerminal.exe", ""), ("powershell.exe", ""), ("CMD.EXE", ""), ("explorer.exe", "#32770"),
+    TERMINAL, ("powershell.exe", ""), ("CMD.EXE", ""), ("explorer.exe", "#32770"),
     ("1Password.exe", ""), ("KeePassXC.exe", ""), ("tailscale-ipn.exe", ""), ("ccu.exe", ""),
     ("SearchHost.exe", ""), ("Code.exe", ""), ("regedit.exe", ""), ("", ""), None,
+    ("anything.exe", "ConsoleWindowClass"), ("anything.exe", "CASCADIA_HOSTING_WINDOW_CLASS"),
+    ("anything.exe", "VirtualConsoleClass"), ("anything.exe", "PseudoConsoleWindow"), ("anything.exe", "mintty"),
 ])
 def test_control_refuses_sensitive_or_unknown_windows(screen, front):
     grant(screen, "control")
@@ -334,19 +498,79 @@ def test_control_refuses_sensitive_or_unknown_windows(screen, front):
     assert screen.desk.ran == []
 
 
-def test_a_click_is_checked_where_it_lands(screen):
+@pytest.mark.parametrize("tool,args", [
+    ("mouse_click", {"x": 5, "y": 5}), ("scroll", {"x": 5, "y": 5}), ("scroll", {}),
+    ("mouse_drag", {"x1": 1, "y1": 1, "x2": 5, "y2": 5}),
+])
+def test_the_mouse_is_checked_where_it_lands(screen, tool, args):
     grant(screen, "control")
-    screen.desk.at = ("WindowsTerminal.exe", "")
+    use(screen, tool, args)
+    screen.desk.at = TERMINAL
     with pytest.raises(coremod.CoreError, match="window"):
-        use(screen, "mouse_click", {"x": 5, "y": 5})
+        use(screen, tool, args)
 
 
-@pytest.mark.parametrize("keys", ["win+r", "Super_L", "ctrl+alt+Delete", "ctrl+shift+Escape", "meta", "LWin+x"])
+@pytest.mark.parametrize("change,kind", [
+    (lambda s: setattr(s.desk, "front", TERMINAL), "key"), (lambda s: setattr(s.desk, "at", TERMINAL), "mouse"),
+    (lambda s: s.off(), "key"), (lambda s: s.off(), "mouse"), (lambda s: s.off(), "move"),
+    (lambda s: s.remote.core.stop_everything("phone"), "move"),
+])
+def test_every_key_and_click_is_checked_again_as_it_happens(screen, change, kind):
+    grant(screen, "control")
+
+    def during(guard):
+        guard(kind)
+        change(screen)
+        guard(kind)
+
+    screen.desk.during = during
+    with pytest.raises(coremod.CoreError) as e:
+        use(screen, "type_text", {"text": "x"})
+    assert screen.desk.ran == [] and e.value.no_retry
+
+
+@pytest.mark.parametrize("keys", [
+    "win+r", "Super_L", "ctrl+alt+Delete", "ctrl+shift+Escape", "meta", "LWin+x", "rightmeta+r", "rightmeta",
+    "rightctrl+rightshift+escape", "rightalt+f4", "altgr+f4", "alt+tab", "ctrl+escape", "ctrl + esc", "f12", "menu",
+    "shift+f10", "ctrl+shift+i", "ctrl+shift+c", "ctrl+rightshift+j", "a+b", "ctrl", "", "printscreen", "alt+space",
+    5, None, ["win", "r"], "ctrl+shift+delete", "kpenter+ctrl+alt",
+])
 def test_system_shortcuts_are_refused(screen, keys):
     grant(screen, "control")
-    for tool, args in (("key_press", {"keys": keys}), ("key_down", {"key": keys}), ("browser_key_press", {"x": [keys]})):
-        with pytest.raises(coremod.CoreError, match="shortcut"):
-            use(screen, tool, args)
+    with pytest.raises(coremod.CoreError, match="shortcut"):
+        use(screen, "key_press", {"combo": keys})
+
+
+@pytest.mark.parametrize("keys", ["enter", "Return", "tab", "shift+tab", "ctrl+c", "rightctrl+v", "control+a", "a", "7",
+                                  "shift+A", "ctrl+shift+t", "f5", "alt+left", "ctrl+right", "escape", "del", "slash",
+                                  "ctrl+shift+end", "pgdn"])
+def test_ordinary_keys_work(screen, keys):
+    grant(screen, "control")
+    use(screen, "key_press", {"combo": keys, "repeat": 3})
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("key_press", {"combo": "a", "repeat": 21}), ("key_press", {"combo": "a", "repeat": 0}),
+    ("key_press", {"combo": "a", "repeat": "9"}), ("scroll", {"amount": 10**9}), ("scroll", {"amount": True}),
+    ("type_text", {"text": "x" * 2001}), ("type_text", {"text": 5}),
+    ("desktop_screenshot", {"max_width": 0}), ("desktop_screenshot", {"max_width": 5000}),
+    ("desktop_screenshot", {"region_x": 0, "region_y": 0, "region_w": 5}),
+    ("desktop_screenshot", {"region_x": 5000, "region_y": 0, "region_w": 5, "region_h": 5}),
+    ("screen_find_text", {"text": "a", "region_x": 0, "region_y": 0, "region_w": -1, "region_h": 5}),
+    ("mouse_click", {"x": float("nan"), "y": 1}), ("mouse_move", {"x": 1e30, "y": 1}),
+])
+def test_amounts_are_limited(screen, tool, args):
+    grant(screen, "control")
+    with pytest.raises(coremod.CoreError):
+        use(screen, tool, args)
+    assert screen.desk.ran == []
+
+
+def test_a_region_is_cut_to_the_screen(screen):
+    grant(screen)
+    use(screen, "desktop_screenshot", {"region_x": -100, "region_y": 1000, "region_w": 10**9, "region_h": 10**9})
+    assert screen.desk.ran == [("desktop_screenshot", {"region_x": 0, "region_y": 1000, "region_w": 1920,
+                                                       "region_h": 80})]
 
 
 def test_no_banner_no_screen(screen):
@@ -360,10 +584,62 @@ def test_no_banner_no_screen(screen):
     assert not screen.state()["on"]
 
 
+def test_stopping_while_the_banner_starts_keeps_the_screen_off(screen):
+    seen = []
+
+    def banner(on, text):
+        seen.append(on)
+        if seen == [True]:
+            screen.off()  # the owner pressed stop while it was starting
+        return on
+
+    screen._banner = banner
+    grant(screen)
+    assert not screen.on and seen[-1] is False
+
+
+def test_approving_does_not_wait_for_the_banner(screen):
+    waiting = []
+    screen.remote._later = waiting.append
+    grant(screen)
+    assert not screen.on and len(waiting) == 1
+    waiting[0]()
+    assert screen.on
+
+
 def test_screen_ends_with_remote_access_and_releases_held_input(screen):
     grant(screen, "control")
     screen.remote.turn_off("phone")
     assert not screen.state()["on"] and screen.released
+
+
+def test_a_slow_screen_tool_does_not_hold_up_the_stop(monkeypatch):
+    import asyncio
+    import time
+
+    from mcp.server.fastmcp import FastMCP
+
+    from claude_computer_use.hub import access
+
+    m = FastMCP("t")
+
+    @m.tool()
+    def slow() -> str:
+        time.sleep(0.6)
+        return "ok"
+
+    monkeypatch.setattr(service, "mcp_server", lambda: m)
+
+    async def go():
+        t = asyncio.create_task(access._run("slow", {}, lambda kind: None))
+        ticks = 0
+        while not t.done():
+            await asyncio.sleep(0.02)
+            ticks += 1
+        return ticks, (await t)["content"][0]["text"]
+
+    ticks, text = asyncio.run(go())
+    assert text == "ok" and ticks > 10
 
 
 # ---- the wiring

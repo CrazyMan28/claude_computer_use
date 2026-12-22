@@ -40,6 +40,7 @@ Windows v2 -- the isolated "beside-you" agent desktop (see windows/isolation/):
 
 from __future__ import annotations
 
+import contextvars
 import io
 import os
 import random
@@ -313,11 +314,32 @@ def _key_input(vk: int, *, up: bool = False, extended: bool = False,
     return inp
 
 
+# Set while someone else's agent uses the screen: called with "key", "mouse" or
+# "move" right before it happens, and raises to stop it. Letting go is always allowed.
+GUARD: contextvars.ContextVar = contextvars.ContextVar("ccu_input_guard", default=None)
+
+
+def _ask_guard(w, inputs) -> None:
+    guard = GUARD.get()
+    if guard is None:
+        return
+    ups = w.MOUSEEVENTF_LEFTUP | w.MOUSEEVENTF_RIGHTUP | w.MOUSEEVENTF_MIDDLEUP
+    kinds = set()
+    for i in inputs:
+        if i.type == w.INPUT_KEYBOARD:
+            kinds |= set() if i.u.ki.dwFlags & w.KEYEVENTF_KEYUP else {"key"}
+        elif not i.u.mi.dwFlags & ups:
+            kinds.add("move" if i.u.mi.dwFlags & w.MOUSEEVENTF_MOVE else "mouse")
+    for kind in kinds:
+        guard(kind)
+
+
 def _send(*inputs) -> None:
     w = _winapi()
     n = len(inputs)
     if n == 0:
         return
+    _ask_guard(w, inputs)
     arr = (w.INPUT * n)(*inputs)
     sent = w.user32.SendInput(n, arr, w.ctypes.sizeof(w.INPUT))
     if sent != n:
@@ -538,9 +560,13 @@ def type_text(text: str, method: str = "auto") -> dict:
         for unit in _utf16_units(ch):
             events.append(_key_input(0, scan=unit, unicode=True))
             events.append(_key_input(0, scan=unit, up=True, unicode=True))
-    if events:
-        # One SendInput call keeps the keystrokes atomic / in order.
-        _send(*events)
+    # One SendInput call keeps the keystrokes atomic / in order. With a guard they go
+    # out in pieces, because it has to be asked again while the text is typed.
+    size = 64 if GUARD.get() else max(1, len(events))
+    for i in range(0, len(events), size):
+        if i:
+            time.sleep(0.02)
+        _send(*events[i:i + size])
     # method is accepted for API parity; Windows always uses Unicode injection
     # (no clipboard-paste fallback is needed -- KEYEVENTF_UNICODE is full Unicode).
     return {"typed_chars": len(text), "method": "unicode"}
