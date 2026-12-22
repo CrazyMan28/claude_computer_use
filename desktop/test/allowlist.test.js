@@ -6,7 +6,10 @@ const yes = [
   ['GET', '/v1/state'], ['GET', '/v1/audit?limit=200'], ['GET', '/v1/audit'], ['GET', '/v1/requests/req_x-1'],
   ['GET', '/v1/runs/run_x/output'], ['GET', '/v1/runs/run_x/output?after=abc%3D1'], ['GET', '/v1/setup'],
   ['POST', '/v1/stop'], ['POST', '/v1/runs/run_x/stop'], ['POST', '/v1/requests/req_x/deny'],
-  ['POST', '/v1/pair/start'], ['POST', '/v1/devices/dev_x/remove'], ['POST', '/v1/setup/install-codex'],
+  ['POST', '/v1/pair/start'], ['POST', '/v1/devices/dev_x/remove'], ['POST', '/v1/setup/install_codex'],
+  ['POST', '/v1/setup/signin_codex:codex-1'], ['POST', '/v1/setup/signin_codex%3Acodex-1'],
+  ['POST', '/v1/change', { changes: [{ op: 'hub', enabled: true }, { op: 'agent_set', name: 'claude' }] }],
+  ['POST', '/v1/connect', { name: 'codex' }], ['POST', '/v1/connect', { name: 'forge', on: false }],
   ['POST', '/v1/change', { op: 'lock' }], ['POST', '/v1/remote', { on: true, minutes: 60 }],
   ['POST', '/v1/screen', { on: true, level: 'look', minutes: 5 }],
   ['POST', '/v1/remote/pairing', {}], ['POST', '/v1/remote/disconnect', {}],
@@ -20,6 +23,12 @@ const no = [
   ['POST', '/v1/change', { op: 'client_add', name: 'x' }], ['POST', '/v1/change', {}], ['POST', '/v1/change'], ['POST', '/v1/change', []],
   ['POST', '/v1/change', { op: 'constructor' }], ['POST', '/v1/remote', 'on'], ['POST', '/v1/remote/other', {}], ['GET', '/v1/requests/' + 'a'.repeat(200)],
   ['POST', '/v1/change', { op: 'limits', pad: 'x'.repeat(70000) }],
+  ['POST', '/v1/setup/a:b:c'], ['POST', '/v1/setup/a%2Fb'], ['POST', '/v1/setup/:'], ['POST', '/v1/devices/a:b/remove'], ['GET', '/v1/requests/a%3Ab'],
+  ['POST', '/v1/change', { changes: [] }], ['POST', '/v1/change', { changes: [{ op: 'hub' }, { op: 'client_add', name: 'x' }] }], ['POST', '/v1/change', { changes: 'hub' }],
+  ['POST', '/v1/change', { op: 'hub', changes: [{ op: 'client_add' }] }], ['POST', '/v1/change', { changes: Array(21).fill({ op: 'lock' }) }], ['POST', '/v1/change', { changes: [null] }],
+  ['POST', '/v1/connect', { name: 'evil' }], ['POST', '/v1/connect'], ['POST', '/v1/connect', { name: 'codex', path: 'x' }], ['POST', '/v1/connect', { name: 'codex', on: 'no' }],
+  // The page gets a run's changes from the app, which shows or saves them, never from the server itself.
+  ['GET', '/v1/runs/run_x/patch'],
 ];
 for (const c of yes) test(`allows ${c[0]} ${c[1]}`, () => assert.equal(allowed(...c), true));
 for (const c of no) test(`refuses ${c[0]} ${JSON.stringify(c[1])?.slice(0, 50)} ${JSON.stringify(c[2])?.slice(0, 40) ?? ''}`, () => assert.equal(allowed(...c), false));

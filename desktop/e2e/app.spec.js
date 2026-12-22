@@ -1,4 +1,6 @@
 import { test, expect, _electron } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fakeServer } from './fakeserver.js';
 
 test.describe.configure({ mode: 'serial' });
@@ -52,4 +54,43 @@ test('with no server it says so, and a missing ccu is explained', async () => {
     await page.getByRole('button', { name: 'Start ccu' }).click();
     await expect(page.getByText("ccu isn't installed where this app looks for it")).toBeVisible();
   } finally { await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {}); }
+});
+
+test("a run's changes are saved byte for byte where the owner says, and only plain text is copied", async () => {
+  const s = await fakeServer();
+  s.state.runs = [{ id: 'run_1', run: 'run_1', caller: 'claude-code', target: 'codex-1', project: 'home lab', status: 'done', started: 5, changes: 2 }];
+  const app = await open(s), file = join(s.data, 'my.patch');
+  try {
+    const page = await app.firstWindow();
+    // Stand-ins, so a test never opens a dialog or touches the real clipboard.
+    expect(await app.evaluate(({ dialog, clipboard }, to) => {
+      globalThis.asked = []; globalThis.copied = []; globalThis.answer = { canceled: true, filePath: '' };
+      dialog.showSaveDialog = async (_w, o) => { globalThis.asked.push(o.defaultPath); return globalThis.answer; };
+      const copy = (t) => { globalThis.copied.push(t); };
+      clipboard.writeText = copy;
+      globalThis.to = to;
+      return clipboard.writeText === copy;
+    }, file)).toBe(true);
+    await page.getByRole('navigation').getByRole('link', { name: 'Runs' }).click();
+    await page.getByRole('link', { name: /home lab/ }).click();
+    await page.getByRole('button', { name: 'See the changes' }).click();
+    await expect(page.getByRole('region', { name: 'Changes' })).toContainText('diff --git a/x b/x');
+    const save = page.getByRole('button', { name: 'Save the changes' });
+    await save.click();
+    await expect.poll(() => app.evaluate(() => globalThis.asked.length)).toBe(1);
+    await expect(save).toBeEnabled();
+    await expect(page.getByText('git apply')).toHaveCount(0);
+    await app.evaluate(() => { globalThis.answer = { canceled: false, filePath: globalThis.to }; });
+    await save.click();
+    await expect(page.getByText(/git apply/)).toBeVisible();
+    expect(s.patch.equals(readFileSync(file))).toBe(true);
+    expect(await app.evaluate(() => globalThis.asked[1])).toMatch(/home-lab-run_1\.patch$/);
+    await page.getByRole('button', { name: 'Copy the command' }).click();
+    await expect(page.getByText('Copied')).toBeVisible();
+    const call = (path, body) => page.evaluate(([p, b]) => ccu.call('POST', p, b).then((r) => r.status), [path, body]);
+    for (const text of ['', 'a\nb', 'a\rb', 'a\u0000b', 'x'.repeat(5000), 5, null]) expect(await call('/host/copy', { text })).toBe(400);
+    expect((await app.evaluate(() => globalThis.copied)).map((t) => t.startsWith('git apply '))).toEqual([true]);
+    for (const run of ['../state', 'a/b', null]) expect(await call('/host/patch/save', { run })).toBe(403);
+    expect(await page.evaluate(() => ccu.call('GET', '/v1/runs/run_1/patch').then((r) => r.status))).toBe(403);
+  } finally { await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {}); s.close(); }
 });
