@@ -5,15 +5,15 @@ class BadRequest(message: String) : Exception(message)
 
 enum class Warning { SCREEN_CONTROL, REMOTE, PHONE, REDUCED, WITHOUT_ASKING, YOUR_WINDOW, SETTINGS_FILE }
 
-/** [does] completes "Grok bot wants to ...", and [label] is the small line above it. */
+/** [does] completes "Grok bot wants to ...", and [label] is the small line above it, the same as in ui/js/view.js. */
 enum class Kind(val wire: String, val does: String, val label: String) {
     TOOL("tool", "use a tool", "Use this computer"),
     CHANGE("change", "change permissions", "Permission change"),
-    AGENT_START("agent_start", "start an agent", "New run"),
+    AGENT_START("agent_start", "start an agent", "Message"),
     AGENT_SEND("agent_send", "text an agent", "Message"),
-    AGENT_ASK("agent_ask", "do something that needs your OK", "Question"),
+    AGENT_ASK("agent_ask", "do something that needs your OK", "Needs your OK"),
     AGENT_MESSAGE("agent_message", "send a message", "Message"),
-    WINDOW_TOOL("window_tool", "use a tool in a window you opened", "Your window"),
+    WINDOW_TOOL("window_tool", "use a tool in a window you opened", "Your own window"),
     HOOK_ON("hook_on", "add a hook to a settings file", "Hook"),
     HOOK_OFF("hook_off", "take a hook out of a settings file", "Hook"),
     PAIR_PHONE("pair_phone", "add another phone", "New phone"),
