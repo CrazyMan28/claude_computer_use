@@ -199,6 +199,30 @@ def wait_healthy(port: int, seconds: float = 25.0) -> dict | None:
     return None
 
 
+def server_problem(port: int, token: str) -> str | None:
+    """Why the server isn't usable, or None. Makes one real, harmless tool call."""
+    h = health(port) or {}
+    if h.get("version") != __version__:
+        return f"ccu {h.get('version', '(unknown)')} is answering on port {port}, not {__version__}"
+    import asyncio
+
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamablehttp_client
+
+    async def call() -> bool:
+        async with streamablehttp_client(f"http://127.0.0.1:{port}/mcp",
+                                         headers={"Authorization": f"Bearer {token}"}) as (read, write, _):
+            async with ClientSession(read, write) as s:
+                await s.initialize()
+                return not (await s.call_tool("session_info", {})).isError
+
+    try:
+        ok = asyncio.run(asyncio.wait_for(call(), 20))
+    except Exception:  # noqa: BLE001 - any failure means the same to the owner
+        ok = False
+    return None if ok else "the server is up, but a test call failed"
+
+
 def _script(name: str) -> str:
     """Path of one of our installed entry-point executables."""
     exe = name + (".exe" if IS_WIN else "")
@@ -242,9 +266,27 @@ def pid_file() -> Path:
     return cfgmod.data_dir() / "server.pid"
 
 
+def _user_unit() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME")
+    return (Path(base) if base else Path.home() / ".config") / "systemd" / "user" / "ccu.service"
+
+
 def install_autostart() -> None:
     if not IS_WIN:
-        _warn("autostart is Windows-only for now; run `ccu serve` yourself on Linux")
+        if not shutil.which("systemctl"):
+            _warn("no systemd here, so ccu can't start at login; run `ccu serve` yourself")
+            return
+        unit = _user_unit()
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        unit.write_text("[Unit]\nDescription=ccu server\nAfter=graphical-session.target\n\n"
+                        f"[Service]\nExecStart=\"{_script('ccu')}\" serve\nRestart=on-failure\nRestartSec=5\n\n"
+                        "[Install]\nWantedBy=default.target\n", encoding="utf-8")
+        _run(["systemctl", "--user", "daemon-reload"])
+        r = _run(["systemctl", "--user", "enable", "ccu.service"])
+        if r.returncode:
+            _warn(f"couldn't turn on start at login: {r.stderr.strip()}")
+        else:
+            _ok("autostart at login (systemd user service ccu)")
         return
     import winreg
 
@@ -257,6 +299,9 @@ def install_autostart() -> None:
 
 def remove_autostart() -> None:
     if not IS_WIN:
+        if _user_unit().exists():
+            _run(["systemctl", "--user", "disable", "ccu.service"])
+            _user_unit().unlink()
         return
     import winreg
 
@@ -450,9 +495,13 @@ def cmd_setup(args) -> int:
     if stop_server():
         time.sleep(1.0)
     if start_server(port):
-        _ok(f"server running on http://127.0.0.1:{port}")
+        problem = server_problem(port, token)
     else:
-        _fail(f"server did not come up — see {cfgmod.data_dir() / 'server.log'}")
+        problem = f"server did not come up. See {cfgmod.data_dir() / 'server.log'}"
+    if problem:
+        _fail(problem)
+    else:
+        _ok(f"server running on http://127.0.0.1:{port}, and a test call worked")
 
     if not args.no_claude:
         register_claude(port, token)
@@ -468,6 +517,9 @@ def cmd_setup(args) -> int:
         print_extension_steps(open_browser=not args.no_open)
 
     print()
+    if problem:
+        print("Setup did not finish. Fix the [FAIL] line above, then run `ccu setup` again.")
+        return 1
     print("Done. Start `claude` and run /mcp: you should see `ccu` connected.")
     return 0
 

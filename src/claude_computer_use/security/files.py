@@ -40,10 +40,20 @@ def close(path: Path) -> None:
         for p in [path, *path.rglob("*")]:
             os.chmod(p, 0o700 if p.is_dir() else 0o600)
         return
-    who = others(path)
-    icacls(path, "/inheritance:d")
-    for sid in who:
-        icacls(path, "/remove", f"*{sid}", "/T", "/C")
+    import win32security as w
+
+    # Set in one go, not taken away one by one: icacls can't remove an account Windows no longer knows.
+    below = 3 if path.is_dir() else 0  # files and folders inside inherit it
+    dacl = w.ACL()
+    for sid in (_me(), SYSTEM, ADMINS):
+        dacl.AddAccessAllowedAceEx(w.ACL_REVISION_DS, below, 0x1F01FF, w.ConvertStringSidToSid(sid))
+    try:
+        w.SetNamedSecurityInfo(str(path), w.SE_FILE_OBJECT, w.DACL_SECURITY_INFORMATION
+                               | w.PROTECTED_DACL_SECURITY_INFORMATION, None, None, dacl, None)
+    except w.error as exc:
+        raise OSError(f"could not change who may open {path}") from exc
+    if path.is_dir() and any(path.iterdir()):
+        icacls(path / "*", "/reset", "/T", "/C")
 
 
 def icacls(path: Path, *args: str) -> None:

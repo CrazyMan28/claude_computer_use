@@ -173,3 +173,33 @@ def test_setup_says_how_to_sign_in_when_isolated(monkeypatch):
     assert len(mine) == 2
     for i in mine:
         assert i["signed_in"] is None and not i["actions"] and "ccu isolate --sign-in" in i["detail"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows permissions")
+def test_accounts_windows_no_longer_knows_are_shut_out_too(tmp_path):
+    import win32security as w
+
+    gone = w.ConvertStringSidToSid("S-1-5-21-1111111111-2222222222-3333333333-1001")
+
+    def let_in(path):
+        dacl = w.GetFileSecurity(str(path), w.DACL_SECURITY_INFORMATION).GetSecurityDescriptorDacl()
+        dacl.AddAccessAllowedAceEx(w.ACL_REVISION_DS, 3 if path.is_dir() else 0, 0x1301BF, gone)
+        w.SetNamedSecurityInfo(str(path), w.SE_FILE_OBJECT, w.DACL_SECURITY_INFORMATION, None, None, dacl, None)
+
+    home = tmp_path / "home"
+    (home / "sub").mkdir(parents=True)
+    nested = home / "sub" / "key.pem"
+    nested.write_text("secret")
+    let_in(home)
+    let_in(nested)  # given access directly, not by its folder
+    files.close(home)
+    for p in (home, home / "sub", nested):
+        assert files.others(p) == []
+    assert nested.read_text() == "secret"
+    (home / "later.txt").write_text("x")
+    assert files.others(home / "later.txt") == []
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    let_in(empty)
+    files.close(empty)
+    assert files.others(empty) == []
