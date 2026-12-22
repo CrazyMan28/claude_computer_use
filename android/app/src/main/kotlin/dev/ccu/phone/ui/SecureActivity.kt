@@ -15,15 +15,19 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.fragment.app.FragmentActivity
 
-/** A screen other apps can't see, cover or tap through. */
-abstract class SecureActivity : FragmentActivity() {
+/**
+ * A screen that other apps can't see. From Android 12 on, what they draw over it is hidden too. Before that,
+ * [ignoreCovered] drops every touch while something is on top, so nobody can be tricked into tapping. It is off where a tap
+ * can only stop, deny or ask for something: a screen dimmer must never keep the owner from stopping everything.
+ */
+abstract class SecureActivity(private val ignoreCovered: Boolean = true) : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         // The app is dark, also on a phone that is set to light, so the system's icons have to be light.
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) window.setHideOverlayWindows(true)
-        window.decorView.filterTouchesWhenObscured = true
+        window.decorView.filterTouchesWhenObscured = ignoreCovered
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             // Real accessibility tools such as TalkBack still work; other services see nothing here.
             window.decorView.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
@@ -33,7 +37,7 @@ abstract class SecureActivity : FragmentActivity() {
     /** The system filter only covers touches that are fully obscured. This also drops partly covered ones. */
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         val covered = MotionEvent.FLAG_WINDOW_IS_OBSCURED or 0x2 // FLAG_WINDOW_IS_PARTIALLY_OBSCURED, Android 10+
-        if (event.flags and covered == 0) return super.dispatchTouchEvent(event)
+        if (!ignoreCovered || event.flags and covered == 0) return super.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             Toast.makeText(this, "Another app is drawing over this screen. Close it first.", Toast.LENGTH_LONG).show()
         }

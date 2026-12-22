@@ -53,7 +53,7 @@ import dev.ccu.phone.data.Computer
 import dev.ccu.phone.web.UiBridge
 import dev.ccu.phone.web.WebUi
 
-class MainActivity : SecureActivity() {
+class MainActivity : SecureActivity(ignoreCovered = false) {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent { CcuTheme { Main() } }

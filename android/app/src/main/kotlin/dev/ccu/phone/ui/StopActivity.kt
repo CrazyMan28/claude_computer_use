@@ -39,7 +39,7 @@ class StopModel(application: Application) : AndroidViewModel(application) {
     }
 }
 
-class StopActivity : SecureActivity() {
+class StopActivity : SecureActivity(ignoreCovered = false) {
     private val model: StopModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
