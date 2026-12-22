@@ -169,7 +169,7 @@ class Claude(Adapter):
 
         def answer(ok: bool) -> None:
             body = {"behavior": "allow", "updatedInput": args} if ok else {
-                "behavior": "deny", "message": "The owner said no. Carry on without it."}
+                "behavior": "deny", "message": "The owner did not allow this. Carry on without it."}
             self.write({"type": "control_response", "response": {
                 "subtype": "success", "request_id": rid, "response": body}})
 

@@ -251,9 +251,15 @@ def change(core: Core, actor: str, app, hook, on) -> dict:
     return {"status": "awaiting_approval", "id": rid}
 
 
-def remove_all() -> None:
-    """For uninstalling: the apps must not look for a program that is gone."""
+def remove_all() -> list[str]:
+    """For uninstalling: an app that looks for a check that is gone refuses every tool.
+    Returns what went wrong, for the owner to finish by hand."""
+    problems = []
     for app in APPS:
-        if file_of(app).exists():
-            for hook in EVENTS:
-                _write(app, hook, False)
+        try:
+            if file_of(app).exists():
+                for hook in EVENTS:
+                    _write(app, hook, False)
+        except CoreError as exc:
+            problems.append(str(exc))
+    return problems

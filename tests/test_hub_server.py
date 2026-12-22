@@ -142,6 +142,10 @@ def test_message_tools_appear_only_when_a_rule_lets_an_app_write(web, hub):
     edit("talk_set", sender="@claude-code", receiver="@codex", mode="off")
 
 
+def test_a_run_that_changed_nothing_says_so(web, hub):
+    assert tool("agent_diff", run=begin())["text"] == "No changes so far."
+
+
 def test_grok_cannot_say_which_window_it_is(web, hub):
     with pytest.raises(service.HubError, match="takes: to, message, key"):
         service.call_remote("message_send", {"to": "win_x", "message": "hi", "key": "k", "window": "win_y"})

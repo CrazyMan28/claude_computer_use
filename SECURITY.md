@@ -79,8 +79,9 @@ a separate account.
 Agents started through the hub are held in four ways:
 
 - **Who:** every caller and agent pair is off, ask or allow. Grok can only be off
-  or ask. An agent that the hub started gets no hub access of its own, so chains
-  can't grow. (Forge is the exception, see the limits below.)
+  or ask. An agent that the hub started can't start, text or stop others, so chains
+  can't grow. (Forge is the exception, see the limits below.) At most it can send
+  messages, where you allow that (see below).
 - **What:** agents get a copy of the project, never your folder. You see the
   changes and decide whether to apply them. Tests you listed for a project run
   without asking; the phone shows each one when you allow it.
@@ -92,9 +93,49 @@ Agents started through the hub are held in four ways:
   answers Grok, and can connect to nothing but this computer. Both run from a
   copy that only administrators can change, and each can read only its own token.
 
+When an agent needs your OK and no phone is paired, the answer is no, at once.
+
 **Reduced protection** lets agents run as you, without `ccu isolate`. An agent, or
 a project it works on, can then read your files and ccu's own keys. Use it only
 with agents and projects you trust. Remote access stays off while you use it.
+
+### Messages between agents
+
+Who may write to whom is its own set of rules, each off, ask or allow, and all off
+at first. Names in it are agents, your own Claude Code and Codex windows, and Grok.
+
+- **Who can meet:** agents that ccu started reach only others that the same app
+  started. Nobody can write to Grok, and Grok's messages always ask you. So do an
+  agent's messages into one of your windows.
+- **The key:** an agent that may write gets a key that only finds and messages
+  agents. It works on this computer only and ends with the run. It isn't on a
+  command line, but programs the agent runs can use it too.
+- **What arrives** is marked as written by an agent, not by you, with a mark that
+  the sender can't guess and so can't fake. ccu masks keys and passwords it
+  recognises. An agent can still be talked into something by what it reads: rules,
+  not good sense, are what hold it.
+- **How much:** a run may send as many messages as you set (20 at first), and a
+  window takes that many before you type in it again. So two agents can't keep each
+  other going forever.
+- Every message is in the log. When you end a rule, messages on their way are held
+  back.
+
+### Your own Claude Code and Codex windows
+
+ccu can add **hooks**, small commands that these apps run at set moments. Nothing is
+added until you approve the exact text with your fingerprint. ccu keeps a copy of the
+settings file, adds its own lines and leaves the rest alone.
+
+- **Incoming messages** shows messages from other agents, and wakes a Claude Code
+  window that waits. Codex shows them when it ends a turn or you type. ccu is told that you
+  typed, never what.
+- **Permission check** asks ccu before each tool: read files, change files, and run
+  commands and everything else are each allow, ask or deny. **Ask** goes to your
+  phone. If ccu isn't running, only what is set to allow goes on.
+
+This guides an agent that plays fair. A window runs as you, so a program in it could
+take the hooks out again. Codex runs hooks only after you trust them there with
+`/hooks`, and what it does when one fails isn't documented.
 
 ## Grok and the internet
 
@@ -200,13 +241,14 @@ Presets: `ask` (default), `watch`, `readonly`, `trusted`, `deny`.
 
 | File | What |
 |---|---|
-| `~/.ccu/config.yaml` | port, host, one token each for Claude Code, the extension and the desktop app |
+| `~/.ccu/config.yaml` | port, host, one token each for Claude Code, the extension, the hooks and the desktop app |
 | `~/.ccu/devices.json` | paired phones (public keys only) |
 | `~/.ccu/tls/` | this computer's certificate and key for the phone listener |
 | `~/.ccu/policy.yaml` | clients (token hashes only), rules, kill switch |
 | `~/.ccu/remote.json` | the name of Grok's sign-in, not its tokens |
 | `C:\Program Files\ccu` (`/opt/ccu`) | with `ccu isolate`: the copy, and for each account its settings and folder |
 | `%LOCALAPPDATA%\ccu\audit.jsonl` | audit log |
+| `~/.claude/settings.json`, `~/.codex/hooks.json` | ccu's hooks, if you added them, beside a `.ccu-backup-` copy of the file as it was |
 
 ## Moving an existing agent over
 

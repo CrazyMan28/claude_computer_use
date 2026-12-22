@@ -70,6 +70,8 @@ Open the **ccu** app. The checklist at the top of **Setup** walks through it:
 3. **Add agents.** ccu finds Claude Code, the Claude app, Codex, the Codex app and Forge, and can install what's missing. Every Codex account you add signs in separately. With separate accounts, sign in with `ccu isolate --sign-in <agent>`.
 4. **Add projects.** Agents work on a copy and never change your folder. You look at the changes and save them as a patch.
 5. **Choose who may start whom**, each as off, ask me, or allow.
+6. **Let them talk, if you like.** Under **Permissions**, choose which agents may message which. They find each other through ccu and get answers by themselves.
+7. **Add hooks for your own windows, if you like.** Under **Hooks**, ccu can show messages in the Claude Code and Codex windows you have open, and check what they may do. It shows the exact text first, and adds it only after your fingerprint.
 
 Each run has a time limit and a limit on how many can run at once. **Stop everything** stops all agents, locks ccu and signs Grok out.
 
@@ -77,7 +79,7 @@ Each run has a time limit and a limit on how many can run at once. **Stop everyt
 
 Grok reaches ccu through Tailscale Funnel, which puts one small server on the internet. It is off until you turn it on, and always turns itself off again:
 
-1. In **Access**, turn on remote access and pick how long (at most 8 hours). Approve it on your phone.
+1. In **Connections**, turn on remote access and pick how long (at most 8 hours). Approve it on your phone.
 2. Copy the address into Grok as a custom connector.
 3. Grok's page shows a code. In the phone app, choose **Enter Grok's code**, type it, check where the sign-in came from, and approve.
 

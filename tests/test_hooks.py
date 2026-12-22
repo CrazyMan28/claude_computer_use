@@ -295,3 +295,30 @@ def test_the_command_that_is_installed_really_runs(desk):
     r = subprocess.run([*argv, "claude-code", "PreToolUse"], input=json.dumps({"session_id": "s", "tool_name": "Read"}).encode(),
                        capture_output=True, timeout=30)
     assert (r.returncode, r.stdout) == (0, b""), r.stderr  # ccu isn't running for this home, and reading is allowed
+
+
+# ---- uninstalling
+
+def test_uninstall_takes_our_hooks_out_and_says_what_it_could_not_edit(tmp_path, monkeypatch, capsys):
+    from claude_computer_use import cli
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    for name in ("unregister_claude", "stop_server", "remove_autostart", "unregister_native_host"):
+        monkeypatch.setattr(cli, name, lambda: None)
+    monkeypatch.setattr(cli, "extension_dir", lambda: tmp_path / "extension")
+    theirs = {"model": "opus", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine.sh"}]}]}}
+    file = hooks.file_of("claude-code")
+    file.parent.mkdir()
+    file.write_text(json.dumps(theirs))
+    for hook in hooks.EVENTS:
+        hooks._write("claude-code", hook, True)
+    hooks.file_of("codex").parent.mkdir()
+    hooks.file_of("codex").write_text("not json, but names ccu-hook")
+    args = cli.build_parser().parse_args(["uninstall"])
+    assert args.fn(args) == 1  # something is left for the owner to do
+    assert json.loads(file.read_text()) == theirs
+    out = capsys.readouterr().out
+    assert str(hooks.file_of("codex")) in out and "removed ccu's hooks" not in out
+    hooks.file_of("codex").write_text("{}")
+    assert args.fn(args) == 0

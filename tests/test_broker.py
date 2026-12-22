@@ -261,6 +261,22 @@ def test_unshowable_question_is_answered_no(broker):
     assert commands(broker)[0]["allow"] is False
 
 
+def test_without_a_phone_a_question_is_refused_at_once_and_the_run_says_why(core, broker, phone):
+    r = running(broker)
+    core.registry.list = lambda: []  # the phone was removed
+    broker.events([{"run": r, "type": "ask", "ask": "q1", "what": "Run: curl example.com"}])
+    assert core.waiting() == [] and commands(broker)[0]["allow"] is False
+    (item,) = broker.output("claude-code", r)["items"]
+    assert "no phone is paired" in item["text"] and "curl example.com" in item["text"]
+
+
+def test_a_question_the_owner_refused_shows_in_the_output(core, broker, phone):
+    r = running(broker)
+    broker.events([{"run": r, "type": "ask", "ask": "q1", "what": "Run: curl example.com"}])
+    core.dismiss(core.waiting()[0]["id"], "desktop")
+    assert "the owner said no" in broker.output("claude-code", r)["items"][0]["text"]
+
+
 def test_time_limit_starts_at_launch_and_stops_the_run(broker):
     r = running(broker)
     ends = broker.status("claude-code", r)["ends"]

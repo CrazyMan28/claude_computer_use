@@ -174,7 +174,7 @@ Optional fields: `why` (how it ended, or why the last text was refused; an agent
 `changes` is how many files it changed so far. `POST /v1/stop` answers `{status:"done", failed}`; `failed` counts the
 parts that reported a problem. ccu is locked in any case.
 
-Known limits: a run that ccu starts gets no token for ccu, but Forge works as the owner with its own settings. If the
+Known limits: the only key a run gets for ccu sends messages and nothing else, but Forge works as the owner with its own settings. If the
 owner connected Forge to ccu, a Forge run started by another agent can use ccu's tools as `forge`. On Linux without
 separate accounts, a program that clears its own environment and leaves its process group can outlive its run.
 

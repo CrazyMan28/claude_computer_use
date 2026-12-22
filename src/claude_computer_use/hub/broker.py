@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from claude_computer_use.hub.common import HubError, Unreadable, redact
-from claude_computer_use.hub.talk import Talk
+from claude_computer_use.hub.talk import WHY, Talk
 from claude_computer_use.hub.windows import Windows
 from claude_computer_use.security import audit, files, policy
 from claude_computer_use.security.core import Core
@@ -195,7 +195,7 @@ class Broker:
                 self._push({"cmd": "start", "run": run.id, "agent": target, "kind": run.kind, "path": run.path,
                             "tests": tests, "minutes": minutes, "message": message, **({"talk": token} if token else {})})
 
-            may = "Edit files in its own copy of the project" + (
+            may = "Read and edit files in its own copy of the project" + (
                 " and run: " + "; ".join(tests) if tests else "") + ". Anything else asks you."
             if run.kind == "forge":
                 may = "Work in the real folder, not a copy, as Forge's own settings allow. Forge's questions come to you."
@@ -452,13 +452,13 @@ class Broker:
             done("approved")
             self.core.notify()
             return
-        if not self.core.registry.list():
-            done("no phone is paired")
-            return
         self._ask(run, done, kind=kind, actor=run.caller, target=run.target, message=message, limits=limits)
 
     def _ask(self, run: Run, done: Callable[[str], None], limits: dict, **what) -> None:
         """Ask the phone about a run. Withdrawn when the run ends first."""
+        if not self.core.registry.list():
+            return done("no phone is paired")
+
         def answered(outcome: str) -> None:
             run.asks.discard(rid)
             done(outcome)
@@ -477,6 +477,8 @@ class Broker:
         def done(outcome: str) -> None:
             if run.status in ACTIVE:
                 run.touched = time.time()
+                if outcome != "approved":
+                    self._say(run, "tool", f"Not allowed, {WHY.get(outcome, outcome)}: {what}")
                 self._push({"cmd": "answer", "run": run.id, "ask": ask, "allow": outcome == "approved"})
 
         if len(run.asks) >= MAX_QUESTIONS:

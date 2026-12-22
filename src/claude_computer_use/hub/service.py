@@ -108,7 +108,8 @@ def agent_output(caller, run: Run, after: int = 0):
 
 def agent_diff(caller, run: Run):
     """The file changes a run made so far."""
-    return get_broker().diff(caller, run)
+    got = get_broker().diff(caller, run)
+    return got if got["text"] or "error" in got else {"text": "No changes so far."}
 
 
 def agent_stop(caller, run: Run):

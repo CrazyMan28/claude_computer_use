@@ -688,11 +688,18 @@ def cmd_uninstall(args) -> int:
     _ok("removed native pairing host")
     shutil.rmtree(extension_dir(), ignore_errors=True)
     _ok("removed extension files (also click 'Remove' on CCU Bridge in chrome://extensions)")
+    from claude_computer_use.hub import hooks
+
+    problems = hooks.remove_all()
+    for p in problems:
+        _fail(f"{p}. If that file names ccu-hook, delete those entries yourself, or the app may refuse every tool")
+    if not problems:
+        _ok("removed ccu's hooks from Claude Code and Codex")
     if args.purge:
         shutil.rmtree(cfgmod.config_dir(), ignore_errors=True)
         shutil.rmtree(cfgmod.data_dir(), ignore_errors=True)
         _ok("deleted config, token and logs")
-    return 0
+    return 1 if problems else 0
 
 
 # ----------------------------------------------------------------- security
