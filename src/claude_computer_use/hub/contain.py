@@ -2,15 +2,19 @@
 
 Windows: a job object that dies with us. The process starts suspended and joins
 the job before its first instruction, so nothing can slip out in between.
-Linux: its own process group, killed as a whole.
+Linux: its own process group, killed as a whole, and then whatever left the group,
+found by a mark in its environment. A program that wipes its environment on purpose
+gets away from that; only a separate account stops it.
 """
 
 from __future__ import annotations
 
 import os
+import secrets
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Mapping, Optional, Sequence
 
@@ -66,11 +70,28 @@ if sys.platform == "win32":
         return job
 
 
+MARK = "AGENT_RUN_ID"
+
+
+def marked(mark: str, proc: Path = Path("/proc")) -> list[int]:
+    """Processes started, directly or not, by the one with this mark."""
+    want, found = f"{MARK}={mark}".encode(), []
+    for d in proc.iterdir():
+        try:
+            env = (d / "environ").read_bytes().split(b"\0") if d.name.isdigit() else []
+        except OSError:
+            continue
+        if any(v == want or v.startswith(want + b"/") for v in env):
+            found.append(int(d.name))
+    return found
+
+
 class Contained:
     def __init__(self, argv: Sequence[str], cwd: Path | str, env: Mapping[str, str],
-                 stderr=subprocess.DEVNULL) -> None:
-        kw: dict = dict(cwd=str(cwd), env=dict(env), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                        stderr=stderr, text=True, encoding="utf-8", errors="replace", bufsize=1)
+                 stderr=subprocess.DEVNULL, binary: bool = False) -> None:
+        kw: dict = dict(cwd=str(cwd), env=dict(env), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr)
+        if not binary:
+            kw |= dict(text=True, encoding="utf-8", errors="replace", bufsize=1)
         self._job = None
         if sys.platform == "win32":
             self._job = _new_job()
@@ -85,6 +106,9 @@ class Contained:
                 self.kill()
                 raise OSError("could not contain the process")
         else:
+            # Our own mark comes first, so killing the runner also finds the agents it started.
+            self._mark = f"{os.environ.get(MARK, '')}/{secrets.token_hex(8)}"
+            kw["env"][MARK] = self._mark
             self.proc = subprocess.Popen(argv, start_new_session=True, **kw)
         self.stdin, self.stdout = self.proc.stdin, self.proc.stdout
 
@@ -99,6 +123,16 @@ class Contained:
                 os.killpg(self.proc.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
+            for _ in range(5):  # one that was just being started shows up on the next look
+                left = marked(self._mark)
+                for pid in left:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):
+                        pass
+                if not left:
+                    break
+                time.sleep(0.02)
 
     def wait(self, timeout: float) -> Optional[int]:
         try:

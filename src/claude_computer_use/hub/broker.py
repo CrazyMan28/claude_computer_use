@@ -7,18 +7,21 @@ says is kept as untrusted text.
 
 from __future__ import annotations
 
+import base64
 import re
 import secrets
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
-from claude_computer_use.security import audit, policy
+from claude_computer_use.security import audit, files, policy
 from claude_computer_use.security.core import Core
 from claude_computer_use.security.signing import MAX_MESSAGE, ApprovalError
 
 ASK_TTL = 600
+MAX_ASKS, ASKS_TIME = 20, 600  # how often one caller may ring the phone, and in how many seconds
+MAX_QUESTIONS = 20
 START_TIMEOUT = 120
 IDLE_TIMEOUT = 600
 KEEP_RUNS = 50
@@ -61,7 +64,10 @@ class Run:
     why: str = ""
     items: list = field(default_factory=list)
     dropped: int = 0
-    diff: str = ""
+    diff: bytes = b""
+    diff_error: str = ""
+    changes: int = 0
+    asks: set = field(default_factory=set)  # its requests that wait on the phone
     sends: dict = field(default_factory=dict)
     texting: bool = False
     path: str = ""
@@ -78,6 +84,7 @@ class Broker:
         self._runs: OrderedDict[str, Run] = OrderedDict()
         self._starts: OrderedDict[tuple[str, str], tuple[tuple, str]] = OrderedDict()
         self._queue: list[dict] = []
+        self._rang: dict[str, deque] = {}
         self.wake: Callable[[], None] = lambda: None
         self.bridges: dict = {}  # kind -> what runs it, for agents the runner doesn't
         core.on_stop(self.stop_all)
@@ -91,15 +98,21 @@ class Broker:
         return hub["pairs"].get(f"{caller}>{target}", "off") if agent.get("enabled") else "off"
 
     def _check(self, caller: str, target: str, project: str) -> dict:
-        pol = policy.load_policy()
+        try:
+            pol = policy.load_policy()
+        except Exception:  # noqa: BLE001
+            raise HubError("ccu's settings could not be read") from None
         hub = pol["hub"]
         if pol.get("kill_switch"):
             raise HubError("ccu is locked")
-        client = pol["clients"].get(caller)
-        if client is not None and not client.get("enabled", True):
-            raise HubError(f"{caller} is turned off")
+        # Grok signs in on the internet side and has no token here.
+        why = None if caller == "grok" and caller not in pol["clients"] else policy.blocked(caller, pol)
+        if why:
+            raise HubError(f"{caller} can't do this ({why})")
         if not hub["enabled"]:
             raise HubError("the hub is off")
+        if why := files.exposed():
+            raise HubError(why)
         if not (hub["reduced_protection"] or self.isolated()):
             raise HubError("agents need a separate account first (or the owner's OK to run without one)")
         if self._mode(caller, target) == "off":
@@ -115,6 +128,17 @@ class Broker:
             raise HubError(f"the message must be 1 to {MAX_MESSAGE} characters")
         if not isinstance(key, str) or not 0 < len(key) <= 80:
             raise HubError("key must be 1 to 80 characters; use a new one for each new request")
+
+    def _ring(self, caller: str, target: str) -> None:
+        """Refuse a caller that keeps asking the owner."""
+        if self._mode(caller, target) != "ask":
+            return
+        now, rang = time.time(), self._rang.setdefault(caller, deque())
+        while rang and rang[0] < now - ASKS_TIME:
+            rang.popleft()
+        if len(rang) >= MAX_ASKS:
+            raise HubError("you asked the owner too often; try again in a few minutes")
+        rang.append(now)
 
     def _own(self, caller: str, run_id: str) -> Run:
         run = self._runs.get(run_id)
@@ -136,6 +160,7 @@ class Broker:
     def start(self, caller: str, target: str, project: str, message: str, key: str) -> dict:
         with self._lock:
             self._text(message, key)
+            message = audit.clean(message)
             p = self._check(caller, target, project)
             what = (target, project, message)
             seen = self._starts.get((caller, key))
@@ -147,6 +172,7 @@ class Broker:
             hub = policy.load_policy()["hub"]
             if sum(r.status in ACTIVE for r in self._runs.values()) >= hub["limits"]["runs"]:
                 raise HubError(f"{hub['limits']['runs']} runs are already going; wait or stop one")
+            self._ring(caller, target)
             run = Run(id="run_" + secrets.token_urlsafe(9), caller=caller, target=target, project=project,
                       kind=hub["agents"][target]["kind"], created=time.time(), touched=time.time())
             self._runs[run.id] = run
@@ -173,6 +199,7 @@ class Broker:
         with self._lock:
             run = self._own(caller, run_id)
             self._text(message, key)
+            message = audit.clean(message)
             if key in run.sends:
                 if run.sends[key] != message:
                     raise HubError("that key was already used for a different message")
@@ -181,6 +208,7 @@ class Broker:
             if run.status != "waiting" or run.texting:
                 raise HubError(f"the run is {'busy' if run.status in ACTIVE else run.status}; "
                                "text it when its status is waiting")
+            self._ring(caller, run.target)
             run.sends[key] = message
             run.texting = True
 
@@ -188,7 +216,7 @@ class Broker:
                 self._check(caller, run.target, run.project)
                 if run.status != "waiting":
                     raise HubError("the run ended")
-                run.status, run.texting, run.touched = "working", False, time.time()
+                run.status, run.texting, run.why, run.touched = "working", False, "", time.time()
                 self._push({"cmd": "send", "run": run.id, "message": message})
 
             self._gate(run, "agent_send", message, deliver, {})
@@ -220,12 +248,17 @@ class Broker:
     def diff(self, caller: Optional[str], run_id: str) -> dict:
         with self._lock:
             run = self._own(caller, run_id) if caller else self._any(run_id)
-            return {"note": NOTE, "text": redact(run.diff)[:DIFF_CHARS], "cut": len(run.diff) > DIFF_CHARS}
+            text = redact(run.diff.decode("utf-8", "replace"))
+            out = {"note": NOTE, "text": text[:DIFF_CHARS], "cut": len(text) > DIFF_CHARS}
+            return {**out, "error": run.diff_error} if run.diff_error else out
 
-    def patch(self, run_id: str) -> str:
+    def patch(self, run_id: str) -> bytes:
         """The owner's copy: whole and unredacted, ready for `git apply`."""
         with self._lock:
-            return self._any(run_id).diff
+            run = self._any(run_id)
+            if run.diff_error:
+                raise HubError(run.diff_error)
+            return run.diff
 
     def stop(self, caller: Optional[str], run_id: str) -> dict:
         with self._lock:
@@ -238,7 +271,8 @@ class Broker:
 
     def poll(self, alive: list[str]) -> list[dict]:
         """``alive`` is what the runner has. A run missing twice in a row is gone;
-        once can mean its last report is still on the way."""
+        once can mean its last report is still on the way. Anything it has that
+        should not run is told to stop, every time, so a lost reply doesn't matter."""
         with self._lock:
             for run in list(self._runs.values()):
                 if run.kind in self.bridges:
@@ -249,7 +283,10 @@ class Broker:
                         self._end(run, "failed", "the runner lost it", tell=False)
                 else:
                     run.missing = 0
-            return self.take()
+            out = self.take()
+            told = {c["run"] for c in out if c["cmd"] == "stop"}
+            return out + [{"cmd": "stop", "run": r} for r in alive if r not in told
+                          and (r not in self._runs or self._runs[r].status not in ACTIVE)]
 
     def take(self) -> list[dict]:
         with self._lock:
@@ -271,11 +308,25 @@ class Broker:
                 run = self._runs.get(e.get("run")) if isinstance(e, dict) else None
                 if run is None:
                     continue
-                if e.get("type") == "diff":  # also accepted just after the end
-                    run.diff = str(e.get("text", ""))
-                elif run.status in ACTIVE:
-                    self._event(run, e)
+                try:
+                    if e.get("type") == "diff":  # also accepted just after the end
+                        self._changes(run, e)
+                    elif e.get("type") == "not_stopped":
+                        run.status, run.why = "failed", audit.clean(e["why"])[:300]
+                        audit.record(run.caller, "agent_run", "failed", run.why, run=run.id, target=run.target)
+                    elif run.status in ACTIVE:
+                        self._event(run, e)
+                except Exception as exc:  # noqa: BLE001 - or the runner would send all of them again, forever
+                    print(f"ccu: a {type(exc).__name__} in an event from an agent", flush=True)
         self.core.notify()
+
+    @staticmethod
+    def _changes(run: Run, e: dict) -> None:
+        if e.get("error"):
+            run.diff_error = audit.clean(e["error"])[:600]
+            return
+        run.diff, run.diff_error = base64.b64decode(e["b64"], validate=True), ""
+        run.changes = (b"\n" + run.diff).count(b"\ndiff --git ")
 
     def _event(self, run: Run, e: dict) -> None:
         kind, now = e.get("type"), time.time()
@@ -292,7 +343,7 @@ class Broker:
         elif kind == "ask":
             self._question(run, str(e.get("ask", "")), str(e.get("what", "")))
         elif kind == "exited":
-            self._end(run, "done" if e.get("ok") else "failed", str(e.get("why", ""))[:300], tell=False)
+            self._end(run, "done" if e.get("ok") else "failed", str(e.get("why", "")), tell=False)
 
     def runner_lost(self) -> None:
         with self._lock:
@@ -305,8 +356,12 @@ class Broker:
     # ---- time and stopping
 
     def tick(self, now: Optional[float] = None) -> None:
+        """Call about once a second: ends what ran out, whether or not anyone looks."""
         now = time.time() if now is None else now
+        self.core.sweep()
+        self._recheck()
         with self._lock:
+            before = [r.status for r in self._runs.values()]
             for run in list(self._runs.values()):
                 if run.ends and now >= run.ends and run.status in ACTIVE:
                     self._end(run, "stopped", "time limit reached")
@@ -314,6 +369,9 @@ class Broker:
                     self._end(run, "failed", "it did not start in time")
                 elif run.status == "waiting" and not run.texting and now - run.touched > IDLE_TIMEOUT:
                     self._end(run, "done", "nothing more to do")
+            changed = before != [r.status for r in self._runs.values()]
+        if changed:
+            self.core.notify()
 
     def stop_all(self) -> None:
         with self._lock:
@@ -334,7 +392,10 @@ class Broker:
         if run.status not in ACTIVE:
             return
         launched = run.status != "awaiting_approval"
+        why = audit.clean(redact(why))[:300]
         run.status, run.why, run.texting = status, why, False
+        for rid in list(run.asks):  # nobody needs to answer these any more
+            self.core.withdraw(rid)
         self._queue = [c for c in self._queue if c["run"] != run.id]
         if launched and tell:
             self._push({"cmd": "stop", "run": run.id})
@@ -346,6 +407,7 @@ class Broker:
         def done(outcome: str) -> None:
             if run.status not in ACTIVE:
                 return
+            run.touched = time.time()
             if outcome == "approved":
                 try:
                     return go()
@@ -364,11 +426,23 @@ class Broker:
         if not self.core.registry.list():
             done("no phone is paired")
             return
+        self._ask(run, done, kind=kind, actor=run.caller, target=run.target, message=message, limits=limits)
+
+    def _ask(self, run: Run, done: Callable[[str], None], limits: dict, **what) -> None:
+        """Ask the phone about a run. Withdrawn when the run ends first."""
+        def answered(outcome: str) -> None:
+            run.asks.discard(rid)
+            done(outcome)
+
+        rid = ""
         try:
-            self.core.request(kind=kind, actor=run.caller, target=run.target, project=run.project,
-                              message=message, limits={**limits, "run": run.id}, ttl=ASK_TTL, on_done=done)
-        except ApprovalError as exc:
-            done(str(exc))
+            rid = self.core.request(project=run.project, limits={**limits, "run": run.id}, ttl=ASK_TTL,
+                                    on_done=answered, **what)
+            run.asks.add(rid)
+            if run.status not in ACTIVE:  # it ended while asking
+                self.core.withdraw(rid)
+        except Exception as exc:  # noqa: BLE001 - whatever went wrong, it was not approved
+            done(str(exc) if isinstance(exc, ApprovalError) else "it could not be shown on the phone")
 
     def _question(self, run: Run, ask: str, what: str) -> None:
         def done(outcome: str) -> None:
@@ -376,15 +450,13 @@ class Broker:
                 run.touched = time.time()
                 self._push({"cmd": "answer", "run": run.id, "ask": ask, "allow": outcome == "approved"})
 
-        try:
-            self.core.request(kind="agent_ask", actor=run.target, target=run.project, project=run.project,
-                              message=what, limits={"run": run.id, "started_by": run.caller},
-                              ttl=ASK_TTL, on_done=done)
-        except ApprovalError:
-            done("too long to show")
+        if len(run.asks) >= MAX_QUESTIONS:
+            return done("too many questions at once")
+        self._ask(run, done, kind="agent_ask", actor=run.target, target=run.project, message=audit.clean(what),
+                  limits={"started_by": run.caller})
 
     def _say(self, run: Run, kind: str, text: str) -> None:
-        text = redact(text)
+        text = redact(audit.clean(text))
         if len(text) > ITEM_CHARS:
             text = text[:ITEM_CHARS] + f"… ({len(text)} characters)"
         run.items.append({"n": run.dropped + len(run.items), "kind": kind, "text": text})
@@ -417,7 +489,8 @@ class Broker:
     @staticmethod
     def _brief(run: Run) -> dict:
         out = {"run": run.id, "id": run.id, "status": run.status, "caller": run.caller, "target": run.target,
-               "project": run.project, "started": run.started, "ends": run.ends, "last": run.last}
+               "project": run.project, "started": run.started, "ends": run.ends, "last": run.last,
+               "changes": run.changes}
         if run.why:
             out["why"] = run.why
         if run.texting:

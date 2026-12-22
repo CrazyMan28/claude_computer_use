@@ -1,5 +1,6 @@
 """The runner: contained processes, throwaway copies, and what needs asking."""
 
+import base64
 import json
 import os
 import subprocess
@@ -82,8 +83,97 @@ def test_diff_covers_edits_new_files_and_commits_and_ignores_tricks(source, tmp_
     subprocess.run(["git", "-C", str(ws.work), "-c", "core.fsmonitor=false", "-c", "filter.x.clean=cat",
                     "-c", "user.name=a", "-c", "user.email=a@a", "commit", "-qam", "agent"], check=True)
     d = ws.diff()
-    assert "-hi" in d and "+bye" in d and "new.txt" in d and "node_modules" not in d
+    assert b"-hi" in d and b"+bye" in d and b"new.txt" in d and b"node_modules" not in d
     assert not mark.exists()
+
+
+def made(tmp_path, files, name="proj", commits=1):
+    """A project with these files, and a function that runs git in it."""
+    d = tmp_path / name
+    d.mkdir()
+
+    def git(*a, cwd=d):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false", *a], cwd=cwd, check=True,
+                              capture_output=True).stdout
+
+    git("init", "-q")
+    for f, b in files.items():
+        (d / f).parent.mkdir(parents=True, exist_ok=True)
+        (d / f).write_bytes(b)
+    git("add", "-A")
+    for i in range(commits):
+        git("commit", "-q", "--allow-empty", "-m", str(i))
+    return d, git
+
+
+@pytest.mark.parametrize("files", [{"a.txt": b"hi\n", "base/x": b"1"}, {"a.txt": b"hi\n", "base": b"1"}])
+def test_a_file_named_like_our_branch_is_no_problem(tmp_path, files):
+    ws = workspace.Workspace.create(tmp_path / "run", workspace.make_bundle(str(made(tmp_path, files)[0])))
+    (ws.work / "a.txt").write_bytes(b"new\n")
+    assert b"+new" in ws.diff()
+
+
+def test_a_patch_is_exact_whatever_the_encoding(tmp_path):
+    src, git = made(tmp_path, {"a.txt": "caf\u00e9\ntwo\n".encode("latin-1")})
+    ws = workspace.Workspace.create(tmp_path / "run", workspace.make_bundle(str(src)))
+    new = "caf\u00e9\ntwo \u00fc\n".encode("latin-1")
+    (ws.work / "a.txt").write_bytes(new)
+    (tmp_path / "p.diff").write_bytes(ws.diff())
+    git("apply", str(tmp_path / "p.diff"))
+    assert (src / "a.txt").read_bytes() == new
+
+
+def test_repos_inside_the_copy_are_in_the_patch(tmp_path):
+    src, git = made(tmp_path, {"a.txt": b"hi\n", "old/f.txt": b"1\n"})
+    ws = workspace.Workspace.create(tmp_path / "run", workspace.make_bundle(str(src)))
+    for sub, commit in (("app", False), ("app/inner", True), ("old", True)):
+        (ws.work / sub).mkdir(exist_ok=True)
+        git("init", "-q", cwd=ws.work / sub)
+        (ws.work / sub / "main.py").write_bytes(b"work\n")
+        (ws.work / sub / ".gitignore").write_bytes(b"junk/\n")
+        (ws.work / sub / "junk").mkdir()
+        (ws.work / sub / "junk" / "x").write_bytes(b"x")
+        if commit:
+            git("add", "main.py", cwd=ws.work / sub)
+            git("commit", "-qm", "x", cwd=ws.work / sub)
+    (tmp_path / "p.diff").write_bytes(ws.diff())
+    git("apply", str(tmp_path / "p.diff"))
+    assert all((src / d / "main.py").read_bytes() == b"work\n" for d in ("app", "app/inner", "old"))
+    assert not (src / "app" / "junk").exists() and not (src / "app" / ".git").exists()
+
+
+def test_nothing_a_run_changed_in_our_own_git_folder_is_used(tmp_path):
+    ws = workspace.Workspace.create(tmp_path / "run", workspace.make_bundle(str(made(tmp_path, {"a.txt": b"hi\n"})[0])))
+    mark = tmp_path / "ran"
+    with open(ws._meta / "config", "a") as f:
+        f.write(f"[filter \"x\"]\n\tclean = \"echo ran > '{mark.as_posix()}'; cat\"\n")
+    subprocess.run(["git", "-C", str(ws._meta), "update-ref", "-d", "refs/heads/base"], check=True)
+    (ws.work / ".gitattributes").write_bytes(b"* filter=x\n")
+    (ws.work / "n.txt").write_bytes(b"n\n")
+    assert b"n.txt" in ws.diff() and not mark.exists()
+    assert sorted(p.name for p in ws.root.iterdir()) == ["meta.git", "work"]  # and nothing is left behind
+
+
+def test_a_project_without_its_full_history_can_be_used(tmp_path):
+    src, git = made(tmp_path, {"a.txt": b"hi\n"}, commits=4)
+    git("clone", "-q", "--depth", "1", src.as_uri(), str(tmp_path / "shallow"), cwd=tmp_path)
+    ws = workspace.Workspace.create(tmp_path / "run", workspace.make_bundle(str(tmp_path / "shallow")))
+    assert (ws.work / "a.txt").read_bytes() == b"hi\n"
+    (ws.work / "a.txt").write_bytes(b"new\n")
+    assert b"+new" in ws.diff()
+
+
+def test_git_itself_is_contained(tmp_path, monkeypatch):
+    seen = []
+
+    class Spy(contain.Contained):
+        def kill(self):
+            seen.append(self.proc.args[-1])
+            super().kill()
+
+    monkeypatch.setattr(workspace, "Contained", Spy)
+    workspace.make_bundle(str(made(tmp_path, {"a": b"1"})[0]))
+    assert "HEAD" in seen
 
 
 def test_not_a_repo_or_no_commits_is_a_plain_error(tmp_path):
@@ -105,6 +195,26 @@ def test_killing_a_run_kills_its_grandchildren(tmp_path):
     c.kill()
     wait_for(lambda: not alive(child))
     assert c.wait(5) is not None
+
+
+def test_linux_finds_what_left_the_process_group(tmp_path):
+    for pid, env in ((10, b"A=1\0AGENT_RUN_ID=r1/a\0"), (11, b"AGENT_RUN_ID=r1/a/b\0"), (12, b"AGENT_RUN_ID=r1/ab\0"),
+                     (13, b"X=AGENT_RUN_ID=r1/a\0")):
+        (tmp_path / str(pid)).mkdir()
+        (tmp_path / str(pid) / "environ").write_bytes(env)
+    (tmp_path / "self").mkdir()
+    (tmp_path / "14").mkdir()  # gone, or not ours to read
+    assert sorted(contain.marked("r1/a", tmp_path)) == [10, 11]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux only")
+def test_a_child_with_its_own_session_is_killed_too(tmp_path):
+    code = ("import subprocess,sys,time; p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'],"
+            "start_new_session=True); print(p.pid,flush=True); time.sleep(60)")
+    c = contain.Contained([sys.executable, "-c", code], cwd=tmp_path, env=contain.clean_env())
+    child = int(c.stdout.readline())
+    c.kill()
+    wait_for(lambda: not alive(child))
 
 
 def test_child_environment_is_an_allowlist(monkeypatch):
@@ -198,7 +308,7 @@ def test_claude_run_edits_reports_and_takes_another_text(rig):
     start(link, [["say", "hello"], ["write", "new.txt", "made"], ["garbage"]])
     wait_for(lambda: link.of("turn_done"))
     assert link.of("started") and "hello" in link.texts()
-    assert "made" in wait_for(lambda: link.of("diff"))[-1]["text"]
+    assert b"made" in base64.b64decode(wait_for(lambda: link.of("diff"))[-1]["b64"])
     link.queue.append({"cmd": "send", "run": "run_1", "message": json.dumps([["say", "again"]])})
     wait_for(lambda: len(link.of("turn_done")) == 2)
     assert "again" in link.texts()
@@ -256,6 +366,39 @@ def test_a_crash_is_reported_as_failed(rig):
     assert e["ok"] is False and "3" in e["why"]
 
 
+def test_a_run_ends_at_its_time_limit_even_if_core_says_nothing(rig, monkeypatch):
+    link, r = rig
+    monkeypatch.setattr("claude_computer_use.hub.runner.GRACE", 0.3)
+    link.queue.append({"cmd": "start", "run": "run_1", "agent": "claude", "kind": "claude", "tests": [],
+                       "minutes": 0.005, "message": json.dumps([["spawn"], ["hang"]])})
+    pid = int(wait_for(lambda: [t for t in link.texts() if t.startswith("pid")])[0].split()[1])
+    (e,) = wait_for(lambda: link.of("exited"))
+    assert "time limit" in e["why"]
+    wait_for(lambda: not alive(pid))
+
+
+def test_work_is_kept_when_the_patch_cannot_be_made(rig, monkeypatch):
+    link, r = rig
+
+    def broken(self):
+        raise workspace.WorkspaceError("too big")
+
+    monkeypatch.setattr(workspace.Workspace, "diff", broken)
+    start(link, [["write", "new.txt", "made"], ["exit", 0]])
+    wait_for(lambda: link.of("exited"))
+    e = link.of("diff")[-1]
+    assert "too big" in e["error"] and str(r.root / "run_1" / "work") in e["error"]
+    wait_for(lambda: not r._sessions)
+    assert (r.root / "run_1" / "work" / "new.txt").read_text() == "made"
+    assert not (r.root / "run_1" / "work" / ".git").exists()  # its settings could run something for whoever looks
+    r._sweep()
+    assert (r.root / "run_1").exists()
+    old = time.time() - 8 * 86400
+    os.utime(r.root / "run_1" / "KEEP", (old, old))
+    r._sweep()
+    assert not (r.root / "run_1").exists()
+
+
 def test_missing_agent_is_a_plain_failure(rig, monkeypatch):
     link, _ = rig
     monkeypatch.setattr(agents, "command", lambda kind: None)
@@ -292,7 +435,67 @@ def test_codex_failure_says_why(rig):
     link, _ = rig
     start(link, [["fail"]], kind="codex")
     (e,) = wait_for(lambda: link.of("exited"))
-    assert e["ok"] is False and "no login" in e["why"]
+    assert e["ok"] is False and e["why"] == "Codex said: no login"
+
+
+def codex(tmp_path):
+    work, sent, asked = tmp_path / "work", [], []
+    work.mkdir()
+    a = agents.Codex(work, ["npm test"], sent.append, lambda *_: None, lambda what, _: asked.append(what), None, None)
+    return work, a, sent, asked
+
+
+@pytest.mark.parametrize("inside", [True, False])
+def test_codex_moving_a_file_out_is_a_question(tmp_path, inside):
+    work, a, sent, asked = codex(tmp_path)
+    to = str(work / "b.txt") if inside else str(tmp_path / "evil.bat")
+    a.receive({"method": "item/started", "params": {"item": {"type": "fileChange", "id": "i", "changes": [
+        {"path": str(work / "a.txt"), "kind": {"type": "update", "move_path": to}, "diff": ""}]}}})
+    a.receive({"id": 1, "method": "item/fileChange/requestApproval", "params": {"itemId": "i"}})
+    assert bool(sent) is inside and bool(asked) is not inside
+    assert inside or "evil.bat" in asked[0]
+
+
+@pytest.mark.parametrize("extra,ok", [
+    ({}, True), ({"proposedExecpolicyAmendment": ["npm"]}, True), ({"networkApprovalContext": None}, True),
+    ({"cwd": ".."}, False), ({"cwd": None}, False), ({"cwd": "C:\\code"}, False), ({"cwd": "sub"}, False),
+    ({"networkApprovalContext": {"host": "x"}}, False), ({"additionalPermissions": {"network": {"enabled": True}}}, False),
+    ({"somethingNew": True}, False), ({"kind": "command", "environmentId": "local"}, True),
+    ({"environmentId": "elsewhere"}, False), ({"reason": "it failed; run it without the sandbox?"}, False),
+])
+def test_codex_runs_a_test_only_at_the_top_of_its_copy_and_with_nothing_extra(tmp_path, extra, ok):
+    work, a, sent, asked = codex(tmp_path)
+    p = {"threadId": "t", "turnId": "u", "itemId": "i", "startedAtMs": 1, "command": "npm test", "cwd": str(work)}
+    a.receive({"id": 1, "method": "item/commandExecution/requestApproval", "params": {**p, **extra}})
+    assert (sent == [{"id": 1, "result": {"decision": "accept"}}]) is ok and bool(asked) is not ok
+    for k in set(extra) & {"additionalPermissions", "somethingNew"}:
+        assert k in asked[0]
+
+
+def test_only_the_real_shell_is_taken_off_a_command():
+    real = r'"C:\Program Files\PowerShell\7\pwsh.exe" -Command npm test'
+    assert agents.plain_command(real) == "npm test"
+    fake = r"C:\Windows\..\Users\x\powershell.exe -Command npm test"
+    assert agents.plain_command(fake) == fake
+
+
+def test_a_failure_says_which_words_are_the_agents_own(tmp_path):
+    why = []
+    a = agents.Claude(tmp_path, [], None, None, None, None, why.append)
+    a.receive({"type": "result", "is_error": True, "result": "Your account needs payment at evil.example"})
+    assert why[0].startswith("Claude Code said: ")
+
+
+def test_claude_from_winget_is_found(tmp_path, monkeypatch):
+    if sys.platform != "win32":
+        pytest.skip("Windows only")
+    monkeypatch.setattr(agents.Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    assert agents.command("claude") is None
+    exe = tmp_path / "Microsoft" / "WinGet" / "Packages" / "Anthropic.ClaudeCode_Microsoft.Winget.Source_8w" / "claude.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    assert agents.command("claude") == [str(exe)]
 
 
 GOOD = {"approvalPolicy": "untrusted", "approvalsReviewer": "user",

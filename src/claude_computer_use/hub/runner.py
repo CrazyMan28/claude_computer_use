@@ -6,7 +6,9 @@ core goes quiet, every run is killed.
 
 from __future__ import annotations
 
+import base64
 import json
+import os
 import re
 import secrets
 import sys
@@ -22,6 +24,7 @@ from claude_computer_use.hub.contain import Contained, clean_env
 from claude_computer_use.hub.workspace import Workspace, WorkspaceError
 
 MAX_LINE = 8 * 1024 * 1024
+GRACE = 30  # core ends a run at its time limit; this is for when core's order never comes
 
 
 class Session:
@@ -32,7 +35,8 @@ class Session:
         self.adapter: agents.Adapter | None = None
         self._asks: dict[str, Callable[[bool], None]] = {}
         self._write_lock = threading.Lock()
-        self._stopping = False
+        self._stopping = self._kept = False
+        self.ends: float | None = None
         self._why = ""
         self.thread = threading.Thread(target=self._run, daemon=True)
 
@@ -51,9 +55,9 @@ class Session:
         finally:
             if self.proc:
                 self.proc.kill()
-            self._diff()
+                self._diff(last=True)
             self.emit("exited", ok=ok, why=self._why)
-            if self.ws:
+            if self.ws and not self._kept:
                 self.ws.remove()
             self.runner.forget(self.id)
 
@@ -72,6 +76,7 @@ class Session:
                            self._ask, self._turn_done, self._fail)
         if self._stopping:  # stop() may have looked before there was a process
             self.proc.kill()
+        self.ends = time.monotonic() + 60 * self.cmd["minutes"] + GRACE
         self.emit("started")
         self.adapter.begin(self.cmd["message"])
 
@@ -101,12 +106,16 @@ class Session:
         self._asks[key] = answer
         self.emit("ask", ask=key, what=what)
 
-    def _diff(self) -> None:
+    def _diff(self, last: bool = False) -> None:
         try:
-            if self.ws:
-                self.emit("diff", text=self.ws.diff())
-        except WorkspaceError as exc:
-            self.emit("diff", text=f"(The changes could not be read: {exc})")
+            self.emit("diff", b64=base64.b64encode(self.ws.diff()).decode())
+        except (WorkspaceError, OSError) as exc:
+            why = f"The changes could not be made into a patch ({exc})."
+            if last:
+                self.ws.keep()
+                self._kept = True
+                why += f" The files stay in {self.ws.work} for a week"
+            self.emit("diff", error=why)
 
     def _turn_done(self) -> None:
         self._diff()
@@ -125,7 +134,8 @@ class Session:
         if fn:
             fn(allow)
 
-    def stop(self) -> None:
+    def stop(self, why: str = "") -> None:
+        self._why = self._why or why
         self._stopping = True
         if self.proc:
             self.proc.kill()
@@ -177,6 +187,9 @@ class Runner:
         self._sweep()
         heard = time.monotonic()
         while not self._closed.is_set():
+            for s in list(self._sessions.values()):
+                if s.ends and time.monotonic() > s.ends:
+                    s.stop("time limit reached")
             try:
                 self._flush()
                 for cmd in self.link.poll(list(self._sessions)):
@@ -192,7 +205,7 @@ class Runner:
     def _sweep(self) -> None:
         """Copies left behind by a crash."""
         for d in self.root.glob("run_*") if self.root.exists() else []:
-            Workspace(d).remove()
+            Workspace(d).sweep()
 
     def kill_all(self) -> None:
         for s in list(self._sessions.values()):
@@ -253,6 +266,7 @@ def main() -> None:
     def parent_gone() -> None:
         sys.stdin.read()
         runner.close()
+        os._exit(0)
 
     if not service:
         threading.Thread(target=parent_gone, daemon=True).start()

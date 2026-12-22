@@ -40,7 +40,8 @@ def paired() -> bool:
 def _post(host: str, port: int, path: str, body: dict, token: str = "") -> dict:
     if not allowed_host(host):
         raise HubError("Forge must be on your Tailscale network")
-    req = urllib.request.Request(f"http://{host}:{port}{path}", data=json.dumps(body).encode(), headers={
+    at = f"[{host}]" if ":" in host else host
+    req = urllib.request.Request(f"http://{at}:{port}{path}", data=json.dumps(body).encode(), headers={
         "Content-Type": "application/json", **({"Authorization": f"Bearer {token}"} if token else {})})
 
     class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -95,73 +96,103 @@ def _rpc(method: str, *args):
     return got.get("result")
 
 
+class _Stopped(Exception):
+    pass
+
+
+class _Job:
+    def __init__(self) -> None:
+        self.orders: queue.Queue = queue.Queue()
+        self.stop = threading.Event()
+        self.sid = None
+        self.busy = False  # Forge may be doing something
+
+    def rpc(self, method: str, *args):
+        """Every call but the stop itself: nothing more goes out once the run was stopped."""
+        if self.stop.is_set():
+            raise _Stopped
+        return _rpc(method, *args)
+
+    def halt(self, tries: int = 1, wait: float = 1.0) -> bool:
+        for i in range(tries):
+            try:
+                _rpc("agent:stop", self.sid)
+                return True
+            except HubError:
+                if i + 1 < tries:
+                    time.sleep(wait)
+        return False
+
+
 class Bridge:
     """Does for Forge runs what the runner does for the others."""
 
     def __init__(self, broker, every: float = 1.0) -> None:
         self.broker, self.every = broker, every
-        self._runs: dict[str, queue.Queue] = {}
+        self._runs: dict[str, _Job] = {}
 
     def handle(self, cmd: dict) -> None:
         """Never blocks: the broker calls this while holding its lock."""
         run = cmd["run"]
         if cmd["cmd"] == "start":
-            q = self._runs[run] = queue.Queue()
-            threading.Thread(target=self._run, args=(run, cmd, q), daemon=True).start()
-        elif run in self._runs:
-            self._runs[run].put(cmd)
+            job = self._runs[run] = _Job()
+            threading.Thread(target=self._run, args=(run, cmd, job), daemon=True).start()
+        elif job := self._runs.get(run):
+            job.orders.put(cmd)
+            if cmd["cmd"] == "stop":
+                job.stop.set()
+                if job.sid:  # at once, because the run's own thread may be waiting for a slow answer
+                    threading.Thread(target=job.halt, daemon=True).start()
 
-    def _run(self, run: str, start: dict, q: queue.Queue) -> None:
+    def _run(self, run: str, start: dict, job: _Job) -> None:
         def emit(type_: str, **kw) -> None:
             self.broker.events([{"run": run, "type": type_, **kw}])
 
-        sid = None
         try:
-            sid = _rpc("sessions:create", {"projectDir": start["path"]})["id"]
+            job.sid = job.rpc("sessions:create", {"projectDir": start["path"]})["id"]
             emit("started")
-            self._talk(sid, start["message"], q, emit)
+            self._talk(job, start["message"], emit)
+        except _Stopped:
+            pass
         except (HubError, KeyError, TypeError, AttributeError) as exc:
             emit("exited", ok=False, why=str(exc) if isinstance(exc, HubError) else "Forge sent something unexpected")
         finally:
             self._runs.pop(run, None)
-            if sid:
-                try:
-                    _rpc("agent:stop", sid)
-                except HubError:
-                    pass
+            if job.sid and not job.halt(3, self.every) and job.busy:
+                emit("not_stopped", why="Forge did not confirm the stop, so it may still be running. Look in Forge")
 
-    def _talk(self, sid: str, message: str, q: queue.Queue, emit) -> None:
-        seen, asked = 0, set()
-        busy, ran, sent = True, False, time.monotonic()
-        _rpc("agent:send", sid, message)
+    def _talk(self, job: _Job, message: str, emit) -> None:
+        seen, asked, sid = 0, set(), job.sid
+        ran, sent, job.busy = False, time.monotonic(), True
+        job.rpc("agent:send", sid, message)
         while True:
             try:
-                cmd = q.get(timeout=self.every)
+                cmd = job.orders.get(timeout=self.every)
             except queue.Empty:
                 cmd = None
             if cmd:
-                if cmd["cmd"] == "stop":
-                    return
                 if cmd["cmd"] == "send":
-                    _rpc("agent:send", sid, cmd["message"])
-                    busy, ran, sent = True, False, time.monotonic()
+                    ran, sent, job.busy = False, time.monotonic(), True
+                    job.rpc("agent:send", sid, cmd["message"])
                 elif cmd["cmd"] == "answer":
-                    _rpc("agent:approval", cmd["ask"], "approve" if cmd["allow"] else "deny")
-            if not busy:
+                    job.rpc("agent:approval", cmd["ask"], "approve" if cmd["allow"] else "deny")
+            if job.stop.is_set():
+                raise _Stopped
+            if not job.busy:
                 continue
-            for a in _rpc("agent:pendingApprovals") or []:
+            for a in job.rpc("agent:pendingApprovals") or []:
                 if a.get("sessionId") == sid and a["requestId"] not in asked:
                     asked.add(a["requestId"])
                     emit("ask", ask=a["requestId"], what=f"{a.get('tool')}: {a.get('summary')}")
-            running = bool(_rpc("agent:running", sid))
+            running = bool(job.rpc("agent:running", sid))
             ran = ran or running
-            messages = _rpc("sessions:get", sid)["messages"]
+            messages = job.rpc("sessions:get", sid)["messages"]
             if not running:
                 seen = self._say(messages, seen, len(messages), emit)
             else:  # the last one may still be growing
                 seen = self._say(messages, seen, len(messages) - 1, emit)
             if not running and (ran or time.monotonic() - sent > 3):
-                busy = False
+                job.busy = False
                 emit("turn_done")
 
     @staticmethod

@@ -31,7 +31,9 @@ def command(kind: str) -> Optional[list[str]]:
         p = isolation.ROOT / "agents" / kind / f"{kind}{exe}"
         return [str(p)] if kind in ("claude", "codex") and p.is_file() else None
     if kind == "claude":
-        found = [home / ".local" / "bin" / f"claude{exe}", Path("/usr/local/bin/claude"), Path("/usr/bin/claude")]
+        winget = Path(os.environ.get("LOCALAPPDATA") or home) / "Microsoft" / "WinGet"
+        found = [home / ".local" / "bin" / f"claude{exe}", Path("/usr/local/bin/claude"), Path("/usr/bin/claude"),
+                 winget / "Links" / "claude.exe", *winget.glob("Packages/Anthropic.ClaudeCode_*/claude.exe")]
         extra: list[str] = []
     elif kind == "codex":
         base = Path(os.environ.get("LOCALAPPDATA") or home) / "OpenAI" / "Codex" / "bin"
@@ -83,7 +85,7 @@ _SHELL = re.compile(
 def plain_command(raw: str) -> str:
     """Take off the shell that Codex wraps around a command."""
     m = _SHELL.fullmatch(raw or "")
-    if not m:
+    if not m or ".." in raw[:m.start(1)]:
         return raw or ""
     inner = m[1]
     if len(inner) > 1 and inner[0] == inner[-1] and inner[0] in "'\"" and inner[0] not in inner[1:-1]:
@@ -148,7 +150,7 @@ class Claude(Adapter):
             self._permission(m)
         elif kind == "result":
             if m.get("is_error"):
-                self.fail(_short(m.get("result") or m.get("subtype") or "it reported an error"))
+                self.fail(f"Claude Code said: {_short(m.get('result') or m.get('subtype') or 'it failed')}")
             else:
                 self.turn_done()
 
@@ -244,7 +246,7 @@ class Codex(Adapter):
         if method is None:
             then = self._waiting.pop(m.get("id"), None)
             if "error" in m:
-                self.fail(_short((m["error"] or {}).get("message", "Codex refused")))
+                self.fail(f"Codex said: {_short((m['error'] or {}).get('message', 'no'))}")
             elif then:
                 then(m.get("result") or {})
         elif "id" in m:
@@ -255,14 +257,20 @@ class Codex(Adapter):
             t = p.get("turn") or {}
             if t.get("status") == "failed":
                 why = str((t.get("error") or {}).get("message", "the turn failed"))
-                self.fail("this Codex account is not signed in. Sign in under Setup" if "401" in why else _short(why))
+                self.fail("this Codex account is not signed in. Sign in under Setup" if "401" in why
+                          else f"Codex said: {_short(why)}")
             else:
                 self.turn_done()
 
     def _item(self, method: str, item: dict) -> None:
         kind = item.get("type")
         if kind == "fileChange":
-            self._changes[item.get("id", "")] = [str(c.get("path")) for c in item.get("changes") or []]
+            paths = []
+            for c in item.get("changes") or []:
+                how = c.get("kind") if isinstance(c.get("kind"), dict) else {}
+                to = c.get("move_path") or how.get("move_path")
+                paths += [str(c.get("path")), *([str(to)] if to else [])]
+            self._changes[item.get("id", "")] = paths
         if method == "item/completed":
             if kind == "agentMessage":
                 self.say("text", item.get("text", ""))
@@ -271,17 +279,32 @@ class Codex(Adapter):
             elif kind == "fileChange":
                 self.say("tool", "Changed " + _short(", ".join(self._changes[item.get("id", "")])))
 
+    def _at_top(self, cwd) -> bool:
+        try:
+            return isinstance(cwd, str) and Path(cwd).is_absolute() and Path(cwd).resolve() == self.work.resolve()
+        except (OSError, ValueError):
+            return False
+
+    @staticmethod
+    def _extra(p: dict) -> str:
+        """Whatever a command wants besides running: the network, more folders, or something newer than ccu."""
+        plain = {"threadId", "turnId", "itemId", "approvalId", "startedAtMs", "command", "commandActions", "cwd",
+                 "reason", "proposedExecpolicyAmendment", "proposedNetworkPolicyAmendments", "availableDecisions"}
+        usual = {"kind": "command", "environmentId": "local"}
+        return "".join(f"\n{k}: {_short(v)}" for k, v in p.items()
+                       if v and k not in plain and usual.get(k) != v)
+
     def _question(self, rid, method: str, p: dict) -> None:
         def answer(ok: bool) -> None:
             self.write({"id": rid, "result": {"decision": "accept" if ok else "decline"}})
 
         if method == "item/commandExecution/requestApproval":
-            raw = p.get("command") or ""
-            if plain_command(raw) in self.tests and not p.get("networkApprovalContext"):
+            raw, extra = p.get("command") or "", self._extra(p)
+            if plain_command(raw) in self.tests and not extra and not p.get("reason") and self._at_top(p.get("cwd")):
                 answer(True)
             else:
-                extra = f"\nNetwork: {json.dumps(p['networkApprovalContext'])}" if p.get("networkApprovalContext") else ""
-                self.ask(f"Run in {p.get('cwd') or 'its copy'}:\n{raw}{extra}\n{p.get('reason') or ''}".strip(), answer)
+                self.ask(f"Run in {p.get('cwd') or 'a folder it did not name'}:\n{raw}{extra}\n"
+                         f"{p.get('reason') or ''}".strip(), answer)
         elif method == "item/fileChange/requestApproval":
             paths = self._changes.get(p.get("itemId", ""), [])
             if paths and not p.get("grantRoot") and all(_inside(x, self.work, write=True) for x in paths):

@@ -5,7 +5,11 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
+from typing import Optional
+
+from claude_computer_use.config import config_dir
 
 SYSTEM, ADMINS = "S-1-5-18", "S-1-5-32-544"
 _INSTALLER = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
@@ -17,6 +21,24 @@ def _me() -> str:
 
     token = w.OpenProcessToken(win32api.GetCurrentProcess(), 0x8)
     return w.ConvertSidToStringSid(w.GetTokenInformation(token, w.TokenUser)[0])
+
+
+SECRETS = ("config.yaml", "policy.yaml", "devices.json", "forge.json", "tls/key.pem")
+_seen: tuple[float, str, Optional[str]] | None = None
+
+
+def exposed() -> Optional[str]:
+    """Why another account could read ccu's keys or change its rules, or None. Looked up every few seconds."""
+    global _seen
+    here = str(config_dir())
+    if _seen is None or _seen[1] != here or time.monotonic() - _seen[0] > 5:
+        try:
+            open_ = [n for n in SECRETS if (Path(here) / n).exists() and others(Path(here) / n)]
+            why = f"Other accounts on this computer can open ccu's {', '.join(open_)}. Run ccu setup" if open_ else None
+        except Exception:  # noqa: BLE001 - not knowing is not safe
+            why = "ccu could not check who can open its files"
+        _seen = (time.monotonic(), here, why)
+    return _seen[2]
 
 
 def others(path: Path) -> list[str]:

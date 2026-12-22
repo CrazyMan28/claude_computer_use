@@ -60,7 +60,8 @@ def certificate() -> Certificate:
 
 def is_tailscale(host: str) -> bool:
     try:
-        return any(ipaddress.ip_address(host) in n for n in _NETS)
+        # Python takes anything at all after a %, and a link would read some of it as another host.
+        return "%" not in host and any(ipaddress.ip_address(host) in n for n in _NETS)
     except ValueError:
         return False
 

@@ -148,7 +148,7 @@ def test_owner_sees_and_stops_every_run_without_a_signature(web, hub):
 def test_finished_patch_is_saved_for_the_owner(web, hub):
     run = begin()
     hub.poll([])
-    hub.events([{"run": run, "type": "started"}, {"run": run, "type": "diff", "text": "diff --git a/x b/x\n"}])
+    hub.events([{"run": run, "type": "started"}, {"run": run, "type": "diff", "b64": "ZGlmZiAtLWdpdCBhL3ggYi94Cg=="}])
     r = web.get(f"/v1/runs/{run}/patch", headers=auth("desktop"))
     assert r.text == "diff --git a/x b/x\n"
 
