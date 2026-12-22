@@ -4,6 +4,11 @@ ccu-hub answers the internet and can reach nothing but this computer's loopback.
 ccu-agents runs the agents. Both run a copy of ccu that only administrators can
 change, and each can read only its own token. Core trusts none of this by word:
 it looks for a marker that only an administrator can have written.
+
+Each account can write only inside its own folder under ``state``. Nothing here
+that runs as administrator opens, changes or follows anything in there, because
+the account could have put a link in its place. Its token is in ``settings``,
+where it can only read it.
 """
 
 from __future__ import annotations
@@ -26,6 +31,11 @@ WIN = sys.platform == "win32"
 ROOT = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "ccu" if WIN else Path("/opt/ccu")
 SCRIPT = Path(__file__).with_name("isolate.ps1")
 HUB, AGENTS = "ccu-hub", "ccu-agents"
+USERS = "S-1-5-32-545"
+FULL = [f"*{s}:(OI)(CI)F" for s in (files.SYSTEM, files.ADMINS)]
+# Where agents and what they run may not connect to: this home network and Tailscale.
+PRIVATE = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10",
+           "fc00::/7", "fe80::/10", "ff00::/8")
 _cached: tuple[float, Optional[str]] | None = None
 _admin_owned = files.admin_owned
 
@@ -119,25 +129,56 @@ def settings(port: int) -> dict[str, dict]:
                        "homes": str(ag / "homes")}}
 
 
-def _write_settings(port: int) -> None:
-    for name, s in settings(port).items():
-        d = ROOT / "state" / name
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "settings.json").write_text(json.dumps(s), encoding="utf-8")
-
-
 def _own(path: Path, *flags: str) -> None:
     files.icacls(path, "/setowner", f"*{files.ADMINS}", *flags)
 
 
+def _folders() -> None:
+    """Closed before anything is put in them. Only the folders themselves are changed, never what is inside."""
+    state = ROOT / "state"
+    # Each account may add things to its folder and do anything to those, but not delete or replace the folder.
+    grants = {ROOT: [f"*{USERS}:(OI)(CI)RX"], ROOT / "settings": [f"*{USERS}:RX"], state: [f"*{USERS}:RX"],
+              state / "hub": [f"{HUB}:(RX,WD,AD)"], state / "agents": [f"{AGENTS}:(RX,WD,AD)"]}
+    for path, who in grants.items():
+        if path.is_symlink() or path.is_junction():
+            raise OSError(f"{path} was replaced by a link. Find out why, delete the link and run ccu isolate again")
+        path.mkdir(parents=True, exist_ok=True)
+        inside = path.parent == state
+        if WIN:
+            _own(path, "/L")
+            files.icacls(path, "/L", "/inheritance:r", "/grant:r", *FULL, *who)
+            if inside:
+                files.icacls(path, "/L", "/grant", f"{who[0].partition(':')[0]}:(OI)(CI)(IO)M")
+        else:
+            account = {"hub": HUB, "agents": AGENTS}[path.name] if inside else "root"
+            _sh("chown", "-h", f"{account}:{account}", str(path))
+            _sh("chmod", "700" if inside else "755", str(path))
+
+
+def _write_settings(port: int) -> None:
+    for name, s in settings(port).items():
+        path, who = ROOT / "settings" / f"{name}.json", {"hub": HUB, "agents": AGENTS}[name]
+        path.unlink(missing_ok=True)
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+            json.dump(s, f)
+        if WIN:
+            _own(path)
+            files.icacls(path, "/grant:r", f"{who}:R")
+        else:
+            _sh("chown", f"root:{who}", str(path))
+            _sh("chmod", "640", str(path))
+
+
 def _protect() -> None:
-    """Everyone may run the copy, only administrators may change it, and each state folder has one reader."""
-    full = [f"*{s}:(OI)(CI)F" for s in (files.SYSTEM, files.ADMINS)]
-    _own(ROOT, "/T", "/C")
-    files.icacls(ROOT, "/inheritance:r", "/grant:r", *full, "*S-1-5-32-545:(OI)(CI)RX")
-    files.icacls(ROOT / "state", "/inheritance:r", "/grant:r", *full, "*S-1-5-32-545:RX")
-    for name, who in (("hub", HUB), ("agents", AGENTS)):
-        files.icacls(ROOT / "state" / name, "/inheritance:r", "/grant:r", *full, f"{who}:(OI)(CI)M")
+    """Everyone may run the copies, and only administrators may change them."""
+    for path in (ROOT / "python", ROOT / "agents"):
+        if not path.exists():
+            continue
+        if WIN:
+            _own(path, "/T", "/C")
+        else:
+            _sh("chown", "-R", "root:root", str(path))
+            _sh("chmod", "-R", "u=rwX,go=rX", str(path))
 
 
 # ------------------------------------------------------------------ Windows
@@ -178,7 +219,7 @@ After=network.target
 
 [Service]
 User={name}
-ExecStart={python().as_posix()} -I -m claude_computer_use.hub.{module} --settings {d}/settings.json
+ExecStart={python().as_posix()} -I -m claude_computer_use.hub.{module} --settings {ROOT.as_posix()}/settings/{state}.json
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes
@@ -197,8 +238,7 @@ WantedBy=multi-user.target
 """
     return {f"{HUB}.service": unit(HUB, "public_main", "hub", "IPAddressDeny=any\nIPAddressAllow=localhost\n"),
             f"{AGENTS}.service": unit(AGENTS, "runner", "agents",
-                                      "IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 "
-                                      f"100.64.0.0/10\nEnvironment=HOME={ROOT.as_posix()}/state/agents/home\n")}
+                                      f"IPAddressDeny={' '.join(PRIVATE)}\nEnvironment=HOME={ROOT.as_posix()}/state/agents/home\n")}
 
 
 def _sh(*argv: str, check: bool = True) -> None:
@@ -210,17 +250,16 @@ def _linux(port: int, copy: bool) -> None:
         if subprocess.run(["id", n], capture_output=True).returncode:
             _sh("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", n)
         _sh("systemctl", "stop", n, check=False)
+    _folders()
     if copy:
         copy_runtime()
         copy_agents()
     _write_settings(port)
-    (ROOT / "state" / "agents" / "home").mkdir(exist_ok=True)
-    _sh("chown", "-R", "root:root", str(ROOT))
-    _sh("chmod", "-R", "u=rwX,go=rX", str(ROOT))
-    for name, who in (("hub", HUB), ("agents", AGENTS)):
-        d = str(ROOT / "state" / name)
-        _sh("chown", "-R", f"{who}:{who}", d)
-        _sh("chmod", "-R", "u=rwX,go=", d)
+    _protect()
+    home = ROOT / "state" / "agents" / "home"
+    if not home.exists() and not home.is_symlink():
+        home.mkdir()
+        _sh("chown", "-h", f"{AGENTS}:{AGENTS}", str(home))
     for name, text in linux_units().items():
         Path("/etc/systemd/system", name).write_text(text, encoding="utf-8")
     _sh("systemctl", "daemon-reload")
@@ -240,6 +279,7 @@ def isolate(port: int, copy: bool = True) -> dict[str, str]:
         _powershell("accounts", _script_data(passwords))
         for n in passwords:
             _grant_logon(n)
+        _folders()
         if copy:
             copy_runtime()
             copy_agents()
@@ -275,7 +315,6 @@ def sign_in(passwords: dict[str, str], agent: str, kind: str) -> None:
                                "args": subprocess.list2cmdline(argv[1:]) if kind == "claude" else f"/c {argv[2]}"})
     else:
         d = ROOT / "state" / "agents"
-        _sh("chown", "-R", f"{AGENTS}:{AGENTS}", str(d))
         _sh("runuser", "-u", AGENTS, "--", "env", f"HOME={d.as_posix()}/home", *argv)
 
 
@@ -290,6 +329,6 @@ def undo() -> None:
             Path("/etc/systemd/system", f"{n}.service").unlink(missing_ok=True)
             _sh("userdel", n, check=False)
         _sh("systemctl", "daemon-reload")
-    for part in ("python", "agents", "state"):
+    for part in ("python", "agents", "settings", "state"):
         shutil.rmtree(ROOT / part, ignore_errors=True)
     _cached = None

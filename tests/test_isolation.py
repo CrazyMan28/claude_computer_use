@@ -111,12 +111,14 @@ def test_steps_run_in_order_and_passwords_are_not_kept(monkeypatch):
     monkeypatch.setattr(isolation, "_grant_logon", lambda name: seen.append(("rights", name)))
     monkeypatch.setattr(isolation, "copy_runtime", lambda: seen.append(("copy", None)))
     monkeypatch.setattr(isolation, "_protect", lambda: seen.append(("protect", None)))
+    monkeypatch.setattr(isolation, "_folders", lambda: isolation.ROOT.mkdir() or seen.append(("folders", None)))
+    monkeypatch.setattr(isolation, "_write_settings", lambda port: None)
     monkeypatch.setattr(isolation, "copy_agents", lambda: None)
     monkeypatch.setattr(isolation, "_own", lambda *a: None)
     if WIN:
         isolation.isolate(8830)
         steps = [s for s, _ in seen]
-        assert steps == ["accounts", "rights", "rights", "copy", "protect", "services"]
+        assert steps == ["accounts", "rights", "rights", "folders", "copy", "protect", "services"]
         pw = seen[0][1]["passwords"]
         assert len(set(pw.values())) == 2 and all(len(p) >= 40 for p in pw.values())
         m = json.loads((isolation.ROOT / "isolated.json").read_text())
@@ -203,3 +205,117 @@ def test_accounts_windows_no_longer_knows_are_shut_out_too(tmp_path):
     let_in(empty)
     files.close(empty)
     assert files.others(empty) == []
+
+
+# ---- folders the two accounts can write to are never trusted by an administrator
+
+GUESTS, POWER = "S-1-5-32-546", "S-1-5-32-547"  # stand in for ccu-hub and ccu-agents
+
+
+@pytest.fixture
+def folders(monkeypatch):
+    """The real icacls on a temporary folder. We keep access, so the test can look and clean up."""
+    if not WIN:
+        pytest.skip("Windows permissions")
+    monkeypatch.setattr(isolation, "HUB", f"*{GUESTS}")
+    monkeypatch.setattr(isolation, "AGENTS", f"*{POWER}")
+    monkeypatch.setattr(isolation, "FULL", [*isolation.FULL, f"*{files._me()}:(OI)(CI)F"])
+    monkeypatch.setattr(isolation, "_own", lambda *a: None)  # needs an administrator
+    return isolation.ROOT
+
+
+def rights(path, sid):
+    """(what it may do here, what it may do to things made inside)"""
+    import win32security as w
+
+    dacl = w.GetFileSecurity(str(path), w.DACL_SECURITY_INFORMATION).GetSecurityDescriptorDacl()
+    here = below = 0
+    for i in range(dacl.GetAceCount()):
+        (kind, flags), mask, who = dacl.GetAce(i)
+        if w.ConvertSidToStringSid(who) == sid and kind == 0:
+            here |= 0 if flags & 8 else mask  # 8: only for things inside
+            below |= mask if flags & 3 else 0
+    return here, below
+
+
+WRITE, DELETE, WRITE_DAC, OWNER, DELETE_CHILD = 0x2, 0x10000, 0x40000, 0x80000, 0x40
+
+
+def test_each_token_is_in_a_file_its_account_can_only_read(folders):
+    isolation._folders()
+    isolation._write_settings(8830)
+    assert not list((folders / "state").rglob("*.json"))
+    for name, mine, other in (("hub", GUESTS, POWER), ("agents", POWER, GUESTS)):
+        f = folders / "settings" / f"{name}.json"
+        assert json.loads(f.read_text())["token"]
+        assert rights(f, mine)[0] & 1 and not rights(f, mine)[0] & (WRITE | DELETE | WRITE_DAC | OWNER)
+        assert rights(f, other) == (0, 0) and rights(f, "S-1-5-32-545") == (0, 0)
+        assert not rights(folders / "settings", mine)[0] & (WRITE | DELETE_CHILD | DELETE)
+
+
+def test_an_account_can_use_its_folder_but_not_swap_it_for_another(folders):
+    isolation._folders()
+    d = folders / "state" / "agents"
+    here, below = rights(d, POWER)
+    assert here & WRITE and not here & (DELETE | WRITE_DAC | OWNER | DELETE_CHILD)
+    assert below & DELETE and below & WRITE and not below & (WRITE_DAC | OWNER)
+    assert not rights(folders / "state", POWER)[0] & (WRITE | DELETE_CHILD)
+    assert rights(d, GUESTS) == (0, 0) and rights(d, "S-1-5-32-545") == (0, 0)
+
+
+@pytest.mark.parametrize("name", ["hub", "agents"])
+def test_a_folder_replaced_by_a_link_is_refused_and_its_target_left_alone(folders, tmp_path, name):
+    target = tmp_path / "system"
+    target.mkdir()
+    (target / "keep.txt").write_text("x")
+    (folders / "state").mkdir(parents=True)
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(folders / "state" / name), str(target)], check=True,
+                   capture_output=True)
+    before = subprocess.run(["icacls", str(target), "/T"], capture_output=True, text=True).stdout
+    with pytest.raises(OSError, match="link"):
+        isolation._folders()
+    assert subprocess.run(["icacls", str(target), "/T"], capture_output=True, text=True).stdout == before
+    assert [p.name for p in target.iterdir()] == ["keep.txt"]
+
+
+def test_nothing_is_changed_inside_the_folders_the_accounts_own(monkeypatch):
+    seen = []
+    monkeypatch.setattr(isolation, "_own", lambda path, *flags: seen.append((path, flags)))
+    monkeypatch.setattr(isolation.files, "icacls", lambda path, *a: seen.append((path, a)))
+    monkeypatch.setattr(isolation, "_sh", lambda *a, **k: seen.append((Path(a[-1]), a[:-1])))
+    for part in ("python", "agents"):
+        (isolation.ROOT / part).mkdir(parents=True)
+    isolation._folders()
+    isolation._protect()
+    deep = [p for p, args in seen if {"/T", "-R"} & set(args)]
+    assert deep and all(p in (isolation.ROOT / "python", isolation.ROOT / "agents") for p in deep)
+
+
+def test_tokens_are_written_only_after_their_folder_is_closed(monkeypatch):
+    order = []
+    monkeypatch.setattr(isolation, "_powershell", lambda step, data: order.append(step))
+    monkeypatch.setattr(isolation, "_grant_logon", lambda name: None)
+    monkeypatch.setattr(isolation, "_sh", lambda *a, **k: None)
+    monkeypatch.setattr(isolation, "_own", lambda *a: None)
+    monkeypatch.setattr(isolation, "linux_units", dict)
+    for f in ("copy_runtime", "copy_agents", "_folders", "_write_settings", "_protect"):
+        monkeypatch.setattr(isolation, f, lambda *a, f=f: order.append(f))
+    isolation.ROOT.mkdir()
+    isolation.isolate(8830)
+    assert order.index("_folders") < order.index("copy_runtime") < order.index("_protect")
+    assert order.index("_folders") < order.index("_write_settings")
+
+
+def test_agents_cannot_reach_the_home_network_over_ipv6_either():
+    script = isolation.SCRIPT.read_text(encoding="utf-8")
+    unit = isolation.linux_units()["ccu-agents.service"]
+    for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "fc00::/7",
+                "fe80::/10", "ff00::/8"):
+        assert net in script and net in unit
+
+
+def test_both_services_read_their_settings_from_the_closed_folder():
+    script = isolation.SCRIPT.read_text(encoding="utf-8")
+    assert "\\settings\\$state.json" in script and "$state\\settings.json" not in script
+    for name, text in isolation.linux_units().items():
+        assert f"/settings/{name[4:-8]}.json" in text
