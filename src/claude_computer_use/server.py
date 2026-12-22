@@ -163,8 +163,8 @@ class HostGuard:
     @staticmethod
     def _ok(scope) -> bool:
         host = next((v.decode("latin-1") for k, v in scope["headers"] if k == b"host"), "")
-        name, port = api.split_host(host)
-        return any(host == h or h.endswith(":*") and name == h[:-2] and port is not None for h in _allowed_hosts())
+        name, _port = api.split_host(host)
+        return any(host == h or (h.endswith(":*") and name == h[:-2]) for h in _allowed_hosts())
 
 
 app = FastAPI(title="Claude Computer Use", lifespan=lifespan)
