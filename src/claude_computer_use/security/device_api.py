@@ -11,11 +11,12 @@ import hashlib
 import hmac
 import secrets
 import time
+from typing import Callable
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from claude_computer_use.security import api, audit, policy
+from claude_computer_use.security import api, audit, devices, policy
 from claude_computer_use.security.api import event_stream  # noqa: F401 - part of this module's surface
 from claude_computer_use.security.core import Core, CoreError
 from claude_computer_use.security.devices import load_public_key
@@ -39,6 +40,7 @@ class Pairing:
         self.core = core
         self._hash, self._expires, self._guesses = "", 0.0, 0
         self._pending: dict[str, dict] = {}
+        self.check: Callable[[], None] = lambda: None  # raises while phones may not be paired
 
     def start(self) -> dict:
         code = secrets.token_urlsafe(24)
@@ -57,8 +59,9 @@ class Pairing:
         self._hash = ""
 
     def finish(self, body: dict) -> tuple[int, dict]:
+        self.check()
         self._use(str(body.get("code", "")))
-        name = str(body.get("name") or "Phone")[:60]
+        name = "".join(c for c in str(body.get("name")) if c.isprintable())[:60] if body.get("name") else "Phone"
         keys = str(body.get("approval_key", "")), str(body.get("session_key", ""))
         try:
             for k in keys:
@@ -76,9 +79,10 @@ class Pairing:
 
         def done(outcome: str) -> None:
             if outcome == "approved":
+                self.check()
                 slot["device"] = self._add(name, keys)
 
-        mark = hashlib.sha256(keys[0].encode()).hexdigest()[:8]
+        mark = devices.mark(keys[0])
         rid = self.core.request(
             kind="pair_phone", actor="desktop", target=name, ttl=CODE_TTL, on_done=done,
             message=f"Add another phone, {name} (key {mark}). It will be able to approve everything, like this one.")
@@ -150,7 +154,9 @@ def build_app(core: Core, tools=lambda: []) -> FastAPI:
         peer = request.client.host if request.client else None
         if not policy.peer_allowed(peer) or policy.proxied(request.headers) or "origin" in request.headers:
             return JSONResponse({"error": "forbidden"}, status_code=403)
-        if request.url.path not in OPEN:
+        if not api.is_address(request.headers.get("host", "")):  # a name could be pointed here by someone else
+            return JSONResponse({"error": "wrong host"}, status_code=421)
+        if request.scope["path"] not in OPEN:
             auth = request.headers.get("Authorization", "")
             device = sessions.device(auth[7:]) if auth.startswith("Bearer ") else None
             if device is None:

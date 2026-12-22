@@ -16,11 +16,11 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import Field
 
 from claude_computer_use import config as cfgmod
-from claude_computer_use.hub import forge
+from claude_computer_use.hub import connect, forge
 from claude_computer_use.hub.broker import Broker, HubError
 from claude_computer_use.hub.contain import Contained, clean_env
 from claude_computer_use.hub.workspace import WorkspaceError, make_bundle
-from claude_computer_use.security import api, policy
+from claude_computer_use.security import api, files, policy
 from claude_computer_use.security.core import Core, CoreError, get_core
 
 CAN = {
@@ -35,6 +35,14 @@ CAN = {
 _broker: Broker | None = None
 
 
+def release_input() -> None:
+    """Let go of any mouse button or key an agent is still holding."""
+    if sys.platform == "win32":
+        from claude_computer_use.win import backend_windows
+
+        backend_windows.release_all()
+
+
 def isolated() -> bool:
     from claude_computer_use.hub import isolation
 
@@ -47,7 +55,9 @@ def get_broker() -> Broker:
     if _broker is None or _broker.core is not core:
         _broker = Broker(core, make_bundle, isolated)
         _broker.bridges["forge"] = forge.Bridge(_broker)
+        core.on_stop(lambda: release_input())
         core.state_parts["hub"] = lambda: hub_state(core)
+        core.state_parts["connect"] = lambda: connect.state(core)
         core.state_parts["runs"] = lambda: get_broker().list(None)["runs"]
     return _broker
 
@@ -55,7 +65,8 @@ def get_broker() -> Broker:
 def hub_state(core: Core) -> dict:
     hub = policy.load_policy()["hub"]
     agents = {n: {**a, "can": CAN.get(a.get("kind"), [])} for n, a in hub["agents"].items()}
-    return {**hub, "agents": agents, "isolated": isolated(), "running": time.time() - _seen["runner"] < 20}
+    return {**hub, "agents": agents, "isolated": isolated(), "running": time.time() - _seen["runner"] < 20,
+            "problem": files.exposed()}
 
 
 _seen = {"runner": 0.0}
@@ -184,10 +195,6 @@ def owner_routes() -> APIRouter:
     async def output(run: str, after: int = 0):
         return get_broker().output(None, run, after)
 
-    @r.get("/{run}/patch")
-    async def patch(run: str):
-        return Response(get_broker().patch(run), media_type="text/plain; charset=utf-8")
-
     @r.post("/{run}/stop")
     async def stop(run: str):
         get_broker().stop(None, run)
@@ -237,7 +244,13 @@ def runner_token_ok(token: str) -> bool:
 
 
 def install(app) -> None:
+    """For the server on this computer. The phone gets only ``install_owner``."""
     app.include_router(runner_routes())
+
+    @app.get("/v1/runs/{run}/patch")
+    async def patch(run: str):  # the exact bytes, whatever the project's encoding
+        return Response(get_broker().patch(run), headers={"Content-Type": "text/plain"})
+
     install_owner(app)
 
 

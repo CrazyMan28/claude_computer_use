@@ -40,7 +40,8 @@ for line in sys.stdin:
                 say(json.dumps(started))
             elif step[0] == "command":
                 say("command: " + ask("item/commandExecution/requestApproval",
-                                      {"command": step[1]})["result"]["decision"])
+                                      {"command": step[1], "cwd": started["cwd"], **(step[2] if len(step) > 2 else {})}
+                                      )["result"]["decision"])
             elif step[0] == "files":
                 out({"method": "item/started", "params": {"threadId": "th", "turnId": "tu", "item": {
                     "type": "fileChange", "id": "i1", "status": "inProgress",

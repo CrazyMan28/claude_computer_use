@@ -28,6 +28,7 @@ import json
 import os
 import secrets
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -92,6 +93,8 @@ def _now() -> datetime:
 
 _lock = threading.RLock()
 _cache: tuple[str, float, dict] | None = None
+SAVE_TRIES = 5
+_forced = ""  # the policy file that is locked in memory, whatever the file itself says
 
 
 def _merged(raw: dict) -> dict:
@@ -107,7 +110,32 @@ def _merged(raw: dict) -> dict:
     return pol
 
 
+def force_lock() -> None:
+    """Locked from now on, before and even without saving it."""
+    global _forced
+    _forced = str(policy_file())
+
+
+def forced() -> bool:
+    return bool(_forced) and _forced == str(policy_file())
+
+
+def locked() -> bool:
+    return forced() or bool(load_policy().get("kill_switch"))
+
+
 def load_policy() -> dict:
+    if not forced():
+        return _load()
+    try:
+        pol = _load()
+    except (OSError, yaml.YAMLError):
+        pol = _merged({})
+    pol["kill_switch"] = True
+    return pol
+
+
+def _load() -> dict:
     global _cache
     path = policy_file()
     with _lock:
@@ -124,8 +152,24 @@ def load_policy() -> dict:
         return copy.deepcopy(pol)
 
 
+def _replace(tmp: Path, path: Path) -> None:
+    """On Windows a program that is reading the file blocks this for a moment."""
+    for left in reversed(range(SAVE_TRIES)):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.05)
+
+
+def save_lock() -> None:
+    """Write a forced lock to the file. Raises if the file can't be read or written."""
+    save_policy({**_load(), "kill_switch": True})
+
+
 def save_policy(pol: dict) -> dict:
-    global _cache
+    global _cache, _forced
     path = policy_file()
     with _lock:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -136,8 +180,8 @@ def save_policy(pol: dict) -> dict:
             os.chmod(tmp, 0o600)
         except OSError:
             pass
-        os.replace(tmp, path)
-        _cache = None
+        _replace(tmp, path)
+        _cache, _forced = None, ""
     return load_policy()
 
 

@@ -1,10 +1,12 @@
 """The broker: who may start or text whom, and what the runner is told to do."""
 
+import base64
 import json
+import time
 
 import pytest
 
-from claude_computer_use.hub.broker import Broker, HubError
+from claude_computer_use.hub.broker import ACTIVE, Broker, HubError
 from claude_computer_use.security import core as coremod
 from claude_computer_use.security import devices, policy
 from claude_computer_use.security.changes import apply, loosenings
@@ -51,8 +53,12 @@ def start(b, caller="grok", target="claude", message="Fix login", key="k1", proj
     return b.start(caller, target, project, message, key)
 
 
+def b64(text):
+    return base64.b64encode(text if isinstance(text, bytes) else text.encode()).decode()
+
+
 def commands(b):
-    return b.poll(list(b._runs))
+    return b.poll([r.id for r in b._runs.values() if r.status in ACTIVE])
 
 
 # ---- permissions
@@ -93,6 +99,9 @@ def test_hub_settings_loosen_and_tighten_correctly():
     {"op": "pair_set", "caller": "grok", "target": "claude", "mode": "allow"},
     {"op": "pair_set", "caller": "a>b", "target": "c", "mode": "ask"},
     {"op": "limits", "runs": 0}, {"op": "limits", "minutes": 1000}, {"op": "limits", "runs": True},
+    {"op": "project_set", "name": "x", "path": "C:\\x", "tests": ["npm \ud800"]},
+    {"op": "project_set", "name": "x", "path": "C:\\x\ud800"},
+    {"op": "client_rules", "name": "claude-code", "tools": {"\ud800": "deny"}},
 ])
 def test_unsafe_hub_settings_are_refused(op):
     with pytest.raises(ValueError):
@@ -290,6 +299,161 @@ def test_late_events_cannot_revive_a_finished_run(broker):
 
 def test_diff_is_kept_after_the_run_ends(broker):
     r = running(broker)
-    broker.events([{"run": r, "type": "diff", "text": "diff --git a b\n+x"}, {"run": r, "type": "exited", "ok": True}])
+    broker.events([{"run": r, "type": "diff", "b64": b64("diff --git a b\n+x")}, {"run": r, "type": "exited", "ok": True}])
     assert "+x" in broker.diff("claude-code", r)["text"]
     assert broker.status("claude-code", r)["status"] == "done"
+
+
+# ---- nothing may outlive the run it belongs to
+
+def test_stopping_a_waiting_run_takes_its_request_off_the_phone(core, broker, phone):
+    r = start(broker)
+    broker.stop("grok", r["run"])
+    assert core.waiting() == [] and broker.status("grok", r["run"])["status"] == "stopped"
+    r = running(broker)
+    broker.events([{"run": r, "type": "ask", "ask": "q", "what": "curl x"}])
+    broker.events([{"run": r, "type": "exited", "ok": True}])
+    assert core.waiting() == []
+
+
+def test_a_caller_cannot_flood_the_phone(broker):
+    with pytest.raises(HubError, match="few minutes"):
+        for i in range(50):
+            broker.stop("grok", start(broker, message=f"please {i}", key=f"k{i}")["run"])
+    assert i == 20
+
+
+def test_a_start_nobody_answers_ends_without_anyone_looking(core, broker, monkeypatch):
+    monkeypatch.setattr("claude_computer_use.hub.broker.ASK_TTL", 0.01)
+    r = start(broker)
+    seen = []
+    core.on_event(lambda: seen.append(1))
+    time.sleep(0.03)
+    broker.tick()
+    assert broker._runs[r["run"]].status == "denied" and seen
+
+
+def test_every_run_the_runner_has_but_should_not_have_is_told_to_stop(core, broker):
+    r = running(broker)
+    assert broker.poll([r]) == []
+    broker.stop("claude-code", r)
+    assert broker.poll([r]) == [{"cmd": "stop", "run": r}]
+    assert broker.poll([r]) == [{"cmd": "stop", "run": r}]  # until it is really gone
+    assert broker.poll(["run_from_before_a_restart"]) == [{"cmd": "stop", "run": "run_from_before_a_restart"}]
+    assert broker.poll([]) == []
+
+
+def test_a_callers_token_running_out_stops_its_runs(core, broker):
+    from policyhelp import add_client
+
+    add_client("temp")
+    edit("pair_set", caller="temp", target="codex-1", mode="allow")
+    r = start(broker, "temp", "codex-1")["run"]
+    pol = policy.load_policy()
+    pol["clients"]["temp"]["expires_at"] = "2020-01-01T00:00:00+00:00"
+    policy.save_policy(pol)
+    broker.tick()
+    assert broker._runs[r].status == "stopped" and "expired" in broker._runs[r].why
+
+
+def test_a_caller_nobody_added_can_start_nothing_but_grok_needs_no_token(broker):
+    edit("pair_set", caller="ghost", target="claude", mode="allow")
+    with pytest.raises(HubError, match="unknown"):
+        start(broker, "ghost")
+    assert start(broker, "grok")["status"] == "awaiting_approval"
+
+
+def test_nothing_starts_while_others_can_read_ccus_keys(broker, monkeypatch):
+    from claude_computer_use.security import files
+
+    monkeypatch.setattr(files, "exposed", lambda: "Other accounts can open config.yaml")
+    with pytest.raises(HubError, match="config.yaml"):
+        start(broker)
+
+
+def test_exposed_names_the_file(tmp_path, monkeypatch):
+    from claude_computer_use.security import files
+
+    monkeypatch.setenv("CCU_HOME", str(tmp_path))
+    files._seen = None
+    assert files.exposed() is None
+    (tmp_path / "policy.yaml").write_text("{}")
+    monkeypatch.setattr(files, "others", lambda p: ["someone"])
+    assert files.exposed() is None  # looked a moment ago
+    files._seen = None
+    assert "policy.yaml" in files.exposed()
+    files._seen = None
+
+
+# ---- odd input
+
+def test_broken_characters_never_stop_the_broker(core, broker, phone):
+    bad = "x \ud800"
+    r = start(broker, message=bad)
+    phone.approve(core, core.waiting()[0]["id"])
+    broker.events([{"run": r["run"], "type": "started"}, {"run": r["run"], "type": "output", "kind": "text", "text": bad},
+                   {"run": r["run"], "type": "ask", "ask": "q", "what": bad}])
+    assert len(core.waiting()) == 1
+    broker.events([{"run": r["run"], "type": "exited", "ok": False, "why": bad}])
+    for v in (broker.list(None), broker.output(None, r["run"])):
+        json.dumps(v, ensure_ascii=False).encode("utf-8")
+
+
+def test_one_bad_event_does_not_lose_the_others(broker):
+    r = running(broker)
+    broker.events([{"run": r, "type": "diff", "b64": 5}, {"run": r, "type": "output", "kind": "text", "text": "fine"}])
+    assert broker.status("claude-code", r)["last"] == "fine"
+
+
+def test_a_failure_is_redacted_too(broker):
+    r = running(broker)
+    broker.events([{"run": r, "type": "exited", "ok": False, "why": "bad key sk-ant-api03-" + "a" * 40}])
+    assert "[hidden]" in broker.status("claude-code", r)["why"]
+
+
+# ---- changes
+
+def test_a_patch_is_kept_byte_for_byte_and_counted(broker):
+    r = running(broker)
+    raw = b"diff --git a/x b/x\n+caf\xe9\r\ndiff --git a/y b/y\n+diff --git a b\n"
+    assert broker.status("claude-code", r)["changes"] == 0
+    broker.events([{"run": r, "type": "diff", "b64": b64(raw)}])
+    assert broker.patch(r) == raw and broker.status("claude-code", r)["changes"] == 2
+    json.dumps(broker.diff("claude-code", r))
+    broker.events([{"run": r, "type": "diff", "error": "too big; everything is in C:\\runs\\x"}])
+    assert "too big" in broker.diff("claude-code", r)["error"]
+    with pytest.raises(HubError, match="too big"):  # never an older or partial patch without saying so
+        broker.patch(r)
+
+
+# ---- time
+
+def test_a_run_nobody_texts_for_ten_minutes_ends(core, broker):
+    r = running(broker)
+    broker.events([{"run": r, "type": "turn_done"}])
+    now = time.time()
+    broker.tick(now + 590)
+    assert broker._runs[r].status == "waiting"
+    broker.tick(now + 610)
+    assert broker._runs[r].status == "done"
+    assert {"cmd": "stop", "run": r} in broker.poll([r])
+
+
+def test_a_start_that_takes_over_two_minutes_fails(broker):
+    r = start(broker, "claude-code", "codex-1")["run"]
+    now = time.time()
+    broker.tick(now + 110)
+    assert broker._runs[r].status == "starting"
+    broker.tick(now + 130)
+    assert broker._runs[r].status == "failed" and "in time" in broker._runs[r].why
+
+
+def test_a_refused_text_leaves_time_for_another(core, broker, phone):
+    r = start(broker)["run"]
+    phone.approve(core, core.waiting()[0]["id"])
+    broker.events([{"run": r, "type": "started"}, {"run": r, "type": "turn_done"}])
+    broker._runs[r].touched -= 599
+    broker.send("grok", r, "more", "s")
+    phone.deny(core, core.waiting()[0]["id"])
+    broker.tick(time.time() + 60)
+    assert broker._runs[r].status == "waiting"

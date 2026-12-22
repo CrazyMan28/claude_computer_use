@@ -14,7 +14,7 @@ import json
 import secrets
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
@@ -76,7 +76,7 @@ class RequestStore:
             "policy_revision": policy_revision, "kind": kind, "actor": actor, "target": target,
             "project": project, "message": message, "limits": limits,
             "created": now, "expires": now + ttl,
-        }, ensure_ascii=False).encode("utf-8")
+        }, ensure_ascii=False).encode("utf-8", "backslashreplace")  # a half character is shown as its code
         req = Request(rid, raw, now + ttl, policy_revision)
         with self._lock:
             self._waiting[rid] = req
@@ -87,6 +87,12 @@ class RequestStore:
         with self._lock:
             self._waiting = {k: r for k, r in self._waiting.items() if r.expires > now}
             return list(self._waiting.values())
+
+    def renew(self, request_id: str, policy_revision: str) -> None:
+        """Core has checked that this still means the same under the new permissions."""
+        with self._lock:
+            if request_id in self._waiting:
+                self._waiting[request_id] = replace(self._waiting[request_id], policy_revision=policy_revision)
 
     def discard(self, request_id: str) -> None:
         with self._lock:

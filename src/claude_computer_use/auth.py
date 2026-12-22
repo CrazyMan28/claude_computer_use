@@ -8,6 +8,7 @@ from typing import Optional
 from fastapi import WebSocket
 
 from claude_computer_use.config import role_token
+from claude_computer_use.native_host import ALLOWED_ORIGINS
 
 
 def _token_ok(token: Optional[str]) -> bool:
@@ -31,6 +32,9 @@ def ws_ok(websocket: WebSocket) -> bool:
 
     peer = websocket.client.host if websocket.client else None
     if not policy.is_local(peer, websocket.headers):
+        return False
+    origin = websocket.headers.get("origin")
+    if origin and f"{origin}/" not in ALLOWED_ORIGINS:  # any other page or extension
         return False
     if _token_ok(_bearer_from_header(websocket.headers.get("Authorization"))):
         return True

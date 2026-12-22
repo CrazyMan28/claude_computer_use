@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -105,3 +106,19 @@ def test_check_bind_refuses_lan_and_public_addresses(sec):
         with pytest.raises(SystemExit):
             server.check_bind(bad, {})
     server.check_bind("0.0.0.0", {"allow_public_bind": True})
+
+
+def test_a_huge_or_odd_entry_does_not_look_like_tampering(sec):
+    _, audit = sec
+    audit.record("c", "t", "denied", "r" * 50_000, {"k" * 9000: 1, "bad\ud800": "\ud800", **{f"a{i}": "x" * 99 for i in range(500)}})
+    audit.record("c", "t", "allowed")
+    assert audit.verify() == (True, 2)
+    assert max(len(line) for line in audit.audit_file().read_text(encoding="utf-8").splitlines()) < 8000
+    json.dumps(audit.tail(), ensure_ascii=False).encode("utf-8")
+
+
+def test_the_chain_continues_after_a_line_longer_than_one_read(sec):
+    _, audit = sec
+    audit.record("c", "t", "allowed", note="y" * 30_000)  # as an older ccu could write
+    audit.record("c", "t", "allowed")
+    assert audit.verify() == (True, 2)

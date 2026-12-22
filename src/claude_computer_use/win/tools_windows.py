@@ -34,6 +34,7 @@ from claude_computer_use.win import win_office as office
 from claude_computer_use.win import win_platform as wp
 from claude_computer_use.win import win_sheet as sheet
 from claude_computer_use.win import win_uia as uia
+from claude_computer_use.worker import check_stopped
 
 # Read-only tools (no input, no writes): safe to allow-list in Claude Code.
 READ_ONLY = frozenset({
@@ -97,6 +98,7 @@ def wait_change(timeout_s: float, interval_s: float, region, which: str,
     if base is None:
         raise RuntimeError("can't capture the screen to compare")
     while clock() - start < timeout_s:
+        check_stopped()
         sleep(interval_s)
         cur = thumb(region, which)
         if cur is not None and selfheal._delta(base, cur) >= selfheal._DIFF_THRESHOLD:
@@ -112,6 +114,7 @@ def wait_idle(quiet_s: float, timeout_s: float, interval_s: float, region, which
         raise RuntimeError("can't capture the screen to compare")
     still_since = clock()
     while clock() - start < timeout_s:
+        check_stopped()
         sleep(interval_s)
         cur = thumb(region, which)
         if cur is None:

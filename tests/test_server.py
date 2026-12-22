@@ -165,6 +165,35 @@ def test_query_string_token_is_no_longer_accepted_on_http(client):
     assert r.status_code == 401
 
 
+@pytest.mark.parametrize("path", ["/v1/state", "/hub/v1/config", "/mcp", "/health", "/runner/v1/poll"])
+@pytest.mark.parametrize("host", ["127.0.0.1:/health?", "localhost:1/health#", "127.0.0.1:99999999", "127.0.0.1:"])
+def test_a_host_header_is_a_name_and_a_number(client, path, host):
+    assert client.get(path, headers={"Host": host}).status_code == 421
+
+
+@pytest.mark.parametrize("path,role", [("/hub/v1/config", "hub"), ("/runner/v1/poll", "runner"), ("/v1/state", "desktop")])
+def test_a_web_page_is_refused_even_with_the_right_token(client, path, role):
+    h = {"Authorization": f"Bearer {config.role_token(role)}"}
+    ask = client.post if "poll" in path else client.get
+    kw = {"json": {}} if "poll" in path else {}
+    assert ask(path, headers=h, **kw).status_code == 200
+    assert ask(path, headers={**h, "Origin": "https://evil.example"}, **kw).status_code == 403
+
+
+def test_only_the_ccu_extension_may_open_its_websocket(client):
+    from starlette.websockets import WebSocketDisconnect
+
+    from claude_computer_use.native_host import ALLOWED_ORIGINS
+
+    url = f"ws://127.0.0.1:8830/ws/extension?token={config.role_token('extension')}"
+    for origin in ("https://evil.example", "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"):
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect(url, headers={"Origin": origin}) as ws:
+                ws.receive_text()
+    with client.websocket_connect(url, headers={"Origin": ALLOWED_ORIGINS[0].rstrip("/")}):
+        pass
+
+
 def test_foreign_host_header_is_refused(client):
     """DNS-rebinding protection: a page on evil.example can't reach /mcp."""
     headers = dict(MCP_HEADERS, Authorization=f"Bearer {_token()}", Host="evil.example")
@@ -244,3 +273,95 @@ def test_every_tool_has_an_explicit_tier():
     names = {t.name for t in asyncio.run(m.list_tools())}
     known = tiers.READ_TOOLS | tiers.CONTROL_TOOLS | tiers.DANGEROUS_TOOLS
     assert names <= known, sorted(names - known)
+
+
+# ---- slow tools must not hold anything else up
+
+def test_a_slow_desktop_tool_does_not_block_the_server():
+    import asyncio
+    import threading
+    import time
+
+    from mcp.server.fastmcp import FastMCP
+
+    from claude_computer_use import worker
+
+    m, go, where = FastMCP("t"), threading.Event(), []
+
+    @m.tool()
+    def slow(x: int) -> str:
+        where.append(threading.current_thread().name)
+        go.wait(5)
+        return f"did {x}"
+
+    worker.offload(m)
+
+    async def main():
+        t = asyncio.create_task(m.call_tool("slow", {"x": 1}))
+        start = time.monotonic()
+        await asyncio.sleep(0.05)
+        waited = time.monotonic() - start
+        go.set()
+        return waited, await t
+
+    waited, got = asyncio.run(main())
+    assert waited < 1 and "did 1" in str(got) and where == ["ccu-desktop_0"]
+
+
+def test_every_desktop_tool_is_off_the_main_thread():
+    from claude_computer_use import server
+
+    left = [t.name for t in server.mcp._tool_manager.list_tools() if not t.is_async and t.name not in server.hub.TOOLS]
+    assert left == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows input")
+def test_typing_and_waiting_end_when_ccu_is_locked(monkeypatch):
+    import asyncio
+
+    from claude_computer_use import worker
+    from claude_computer_use.security import policy
+    from claude_computer_use.win import backend_windows, tools_windows
+
+    monkeypatch.setattr(policy, "locked", lambda: False)
+    asyncio.run(worker.run(lambda: backend_windows.GUARD.get()("key")))
+    monkeypatch.setattr(policy, "locked", lambda: True)
+    with pytest.raises(worker.Stopped):
+        asyncio.run(worker.run(lambda: backend_windows.GUARD.get()("key")))
+    for wait, args in ((tools_windows.wait_change, (60, 0.01, None, "active")),
+                       (tools_windows.wait_idle, (50, 60, 0.01, None, "active"))):
+        with pytest.raises(worker.Stopped):
+            wait(*args, thumb=lambda r, w: b"same")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows input")
+def test_a_callers_own_guard_stays_in_force_on_the_desktop_thread():
+    import asyncio
+
+    from claude_computer_use import worker
+    from claude_computer_use.win import backend_windows
+
+    def mine(kind):
+        raise worker.Stopped(kind)
+
+    async def go():
+        backend_windows.GUARD.set(mine)
+        return await worker.run(backend_windows.GUARD.get)
+
+    assert asyncio.run(go()) is mine
+    assert asyncio.run(worker.run(backend_windows.GUARD.get)) is worker.check_stopped
+
+
+def test_emergency_stop_lets_go_of_the_mouse_and_keys(monkeypatch, tmp_path):
+    from claude_computer_use.hub import service
+    from claude_computer_use.security import core as coremod
+    from claude_computer_use.security import policy
+
+    monkeypatch.setenv("CCU_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("CCU_DATA_DIR", str(tmp_path / "data"))
+    policy._cache, let_go = None, []
+    monkeypatch.setattr(service, "release_input", lambda: let_go.append(1))
+    service.get_broker()
+    coremod.get_core().stop_everything("phone")
+    assert let_go == [1]
+    policy._cache = None

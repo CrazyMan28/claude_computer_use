@@ -9,18 +9,35 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from typing import Callable
+import ipaddress
+import re
+import time
+from typing import Callable, Optional
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from claude_computer_use import __version__
-from claude_computer_use.security import audit, policy
+from claude_computer_use.security import audit, devices, policy
 from claude_computer_use.security.core import Core, CoreError
 from claude_computer_use.security.tiers import tier_of
 
 MAX_BODY = 64 * 1024
 _CLIENT_FIELDS = ("enabled", "expires_at", "loopback_only", "tiers", "tools")
+
+
+def split_host(host: str) -> tuple[str, Optional[str]]:
+    """A Host header's name and port. A port that isn't a plain number stays part of the name."""
+    m = re.fullmatch(r"(.*):([0-9]{1,5})", host)
+    return (m[1], m[2]) if m else (host, None)
+
+
+def is_address(host: str) -> bool:
+    try:
+        ipaddress.ip_address(split_host(host)[0].removeprefix("[").removesuffix("]"))
+        return True
+    except ValueError:
+        return False
 
 
 class BodyLimit:
@@ -69,12 +86,13 @@ async def json_body(request: Request) -> dict:
 def state(core: Core, me: str, tools: list[str]) -> dict:
     pol = policy.load_policy()
     out = {
-        "me": me, "computer": {"id": core.computer_id, "version": __version__},
+        "me": me, "now": time.time(), "computer": {"id": core.computer_id, "version": __version__},
         "locked": bool(pol.get("kill_switch")), "revision": policy.revision(pol),
         "requests": [{**w, "raw": base64.b64encode(core.raw(w["id"])).decode()} for w in core.waiting()],
         "clients": {n: {k: c.get(k) for k in _CLIENT_FIELDS} for n, c in pol["clients"].items()},
         "tools": {t: tier_of(t) for t in sorted(tools)},
-        "phones": [{k: d[k] for k in ("id", "name", "added")} for d in core.registry.list()],
+        "phones": [{**{k: d[k] for k in ("id", "name", "added")}, "mark": devices.mark(d["approval_key"])}
+                   for d in core.registry.list()],
     }
     for name, fn in core.state_parts.items():
         out[name] = fn()

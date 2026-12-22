@@ -154,6 +154,60 @@ def test_errors_reach_the_caller(rig):
     assert "Forge" in rig.status("claude-code", r["run"])["why"]
 
 
+def test_nothing_is_sent_once_a_run_was_stopped(rig, monkeypatch):
+    real, held = forge._rpc, threading.Event()
+
+    def slow(method, *a):
+        out = real(method, *a)
+        if method == "sessions:create":
+            held.wait(5)
+        return out
+
+    monkeypatch.setattr(forge, "_rpc", slow)
+    r = rig.start("claude-code", "forge", "app", "delete things", "k1")
+    until(lambda: rig.forge.calls)
+    rig.stop("claude-code", r["run"])
+    held.set()
+    until(lambda: ("agent:stop", ["s1"]) in rig.forge.calls)
+    time.sleep(0.1)
+    assert "agent:send" not in [m for m, _ in rig.forge.calls]
+
+
+def test_a_stop_does_not_wait_for_a_slow_answer(rig, monkeypatch):
+    real, held, slow = forge._rpc, threading.Event(), threading.Event()
+
+    def rpc(method, *a):
+        if method == "sessions:get" and not held.is_set():
+            slow.set()
+            held.wait(5)
+        return real(method, *a)
+
+    monkeypatch.setattr(forge, "_rpc", rpc)
+    r = rig.start("claude-code", "forge", "app", "go", "k1")
+    until(slow.is_set)
+    rig.stop("claude-code", r["run"])
+    until(lambda: ("agent:stop", ["s1"]) in rig.forge.calls, 2)
+    assert not held.is_set()
+    held.set()
+
+
+def test_a_stop_that_forge_never_confirmed_is_not_called_stopped(rig, monkeypatch):
+    real, tries = forge._rpc, []
+
+    def rpc(method, *a):
+        if method == "agent:stop":
+            tries.append(1)
+            raise HubError(forge.DOWN)
+        return real(method, *a)
+
+    monkeypatch.setattr(forge, "_rpc", rpc)
+    r = rig.start("claude-code", "forge", "app", "go", "k1")
+    until(lambda: rig.forge.running and status(rig, r) == "working")
+    rig.stop("claude-code", r["run"])
+    until(lambda: status(rig, r) == "failed")
+    assert "may still be running" in rig.status("claude-code", r["run"])["why"] and len(tries) >= 3
+
+
 def test_pairing(rig, monkeypatch, capsys):
     port = rig.forge.port
     for bad in ("https://x", "forge://pair?h=127.0.0.1", f"forge://pair?h=8.8.8.8&p={port}&c=good",
@@ -165,8 +219,22 @@ def test_pairing(rig, monkeypatch, capsys):
     assert "t" * 43 not in capsys.readouterr().out
 
 
-def test_only_tailscale_addresses_get_the_token():
-    assert forge.allowed_host.__name__ == "allowed_host"
-    from claude_computer_use.security.listeners import is_tailscale
+def test_only_plain_tailscale_addresses_get_the_token():
+    for ok in ("100.100.1.2", "fd7a:115c:a1e0::1"):
+        assert forge.allowed_host(ok)
+    for bad in ("127.0.0.1", "8.8.8.8", "fd7a:115c:a1e0::1%@evil.example", "fd7a:115c:a1e0::1%eth0", "100.100.1.2@evil", ""):
+        assert not forge.allowed_host(bad)
 
-    assert is_tailscale("100.100.1.2") and not is_tailscale("127.0.0.1") and not is_tailscale("8.8.8.8")
+
+def test_ipv6_addresses_are_written_the_way_links_need_them(monkeypatch):
+    seen = []
+
+    class Opener:
+        def open(self, req, timeout):
+            seen.append(req.full_url)
+            raise OSError
+
+    monkeypatch.setattr(forge.urllib.request, "build_opener", lambda *a: Opener())
+    with pytest.raises(HubError):
+        forge._post("fd7a:115c:a1e0::1", 80, "/pair", {})
+    assert seen == ["http://[fd7a:115c:a1e0::1]:80/pair"]

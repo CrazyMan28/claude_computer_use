@@ -8,6 +8,8 @@ requires-python = ">=3.12"
 dependencies = [
     "mcp>=1.26.0,<2",
     "fastapi>=0.115",
+    # Older ones build a request's address from the Host header in ways the caller can bend
+    "starlette>=1.10",
     "uvicorn[standard]>=0.30",
     "pyyaml>=6.0",
     "pillow>=10.0",
