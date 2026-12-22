@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import Field
 
 from claude_computer_use import config as cfgmod
-from claude_computer_use.hub import connect, forge
+from claude_computer_use.hub import connect, forge, hooks
 from claude_computer_use.hub.broker import Broker, HubError
 from claude_computer_use.hub.contain import Contained, clean_env
 from claude_computer_use.hub.workspace import WorkspaceError, make_bundle
@@ -55,10 +55,13 @@ def get_broker() -> Broker:
     if _broker is None or _broker.core is not core:
         _broker = Broker(core, make_bundle, isolated)
         _broker.bridges["forge"] = forge.Bridge(_broker)
+        _broker.talk.reachable = hooks.shows_messages
         core.on_stop(lambda: release_input())
         core.state_parts["hub"] = lambda: hub_state(core)
         core.state_parts["connect"] = lambda: connect.state(core)
         core.state_parts["runs"] = lambda: get_broker().list(None)["runs"]
+        core.state_parts["windows"] = lambda: get_broker().windows.state()
+        core.state_parts["hooks"] = lambda: hooks.state(core)
     return _broker
 
 
@@ -122,6 +125,30 @@ TOOLS = {f.__name__: f for f in (agent_profiles, agent_start, agent_send, agent_
                                  agent_diff, agent_stop, agent_list)}
 
 
+# For messages. The caller is a run that ccu started, or @ and the name of an app the owner uses.
+
+def message_peers(caller):
+    """Agents you may message: other agents and windows the owner has open."""
+    return get_broker().talk.peers(caller)
+
+
+def message_send(caller, to: Annotated[str, Field(description="Id from message_peers, or from the message you answer")],
+                 message: str, key: Key, window: Annotated[str, Field(description="Your own window's id, if you were told one")] = ""):
+    """Message another agent. To wait for its answer, end your turn: the answer arrives as your next message,
+    so never check or sleep. If the status is awaiting_approval, the owner must approve it first."""
+    return get_broker().talk.send(caller, to, message, key, window)
+
+
+TALK = {f.__name__: f for f in (message_peers, message_send)}
+ALL = {**TOOLS, **TALK}
+
+
+def can_talk(client: Optional[str]) -> bool:
+    if not client or policy.blocked(client):
+        return False
+    return bool(policy.load_policy()["hub"]["enabled"] and get_broker().talk.can_send(f"@{client}"))
+
+
 def visible(client: Optional[str]) -> bool:
     """Whether to spend this client's tokens on the hub tools at all."""
     if not client or policy.blocked(client):
@@ -129,27 +156,32 @@ def visible(client: Optional[str]) -> bool:
     return bool(get_broker().profiles(client)["agents"])
 
 
-def call(client: Optional[str], name: str, args: dict) -> dict:
-    if not client or name not in TOOLS:
+def call(client: Optional[str], name: str, args: dict, run=None) -> dict:
+    """``run`` is the caller when it is an agent that ccu started. All it can do is message."""
+    if run is not None:
+        if name not in TALK:
+            raise HubError("not allowed")
+        return _slim(TALK[name](run, **{k: v for k, v in args.items() if k != "window"}))
+    if not client or name not in ALL:
         raise HubError("not allowed")
     why = policy.blocked(client)
     if why and name != "agent_stop":
         raise HubError(f"not allowed ({why})")
-    return _slim(TOOLS[name](client, **args))
+    return _slim(TALK[name](f"@{client}", **args) if name in TALK else TOOLS[name](client, **args))
 
 
 def call_remote(name: str, args: dict) -> dict:
     """A hub tool for Grok. The caller's name is fixed here and never comes from outside."""
     if policy.load_policy().get("kill_switch"):
         raise HubError("ccu is locked")
-    if name not in TOOLS or not isinstance(args, dict):
+    if name not in ALL or not isinstance(args, dict):
         raise HubError("not allowed")
-    params = list(inspect.signature(TOOLS[name]).parameters.values())[1:]
+    params = [p for p in list(inspect.signature(ALL[name]).parameters.values())[1:] if p.name != "window"]
     types = {p.name: int if p.name == "after" else str for p in params}
     need = {p.name for p in params if p.default is p.empty}
     if not need <= set(args) <= set(types) or any(type(v) is not types[k] for k, v in args.items()):
         raise HubError(f"{name} takes: {', '.join(types) or 'nothing'}")
-    return _slim(TOOLS[name]("grok", **args))
+    return _slim(ALL[name]("@grok" if name in TALK else "grok", **args))
 
 
 def _slim(v):
@@ -167,13 +199,13 @@ def mcp_server():
     return _server
 
 
-def register(mcp, client_name) -> None:
-    """Add the tools to an MCP server. ``client_name()`` says who is calling."""
+def register(mcp, client_name, run=lambda: None) -> None:
+    """Add the tools to an MCP server. ``client_name()`` or ``run()`` says who is calling."""
     global _server
     _server = mcp
     def wrap(fn):
         def tool(**kw):
-            return call(client_name(), fn.__name__, kw)
+            return call(client_name(), fn.__name__, kw, run())
 
         sig = inspect.signature(fn, eval_str=True)
         tool.__signature__ = sig.replace(parameters=list(sig.parameters.values())[1:],
@@ -181,7 +213,7 @@ def register(mcp, client_name) -> None:
         tool.__annotations__ = {p.name: p.annotation for p in list(sig.parameters.values())[1:]}
         return tool
 
-    for name, fn in TOOLS.items():
+    for name, fn in ALL.items():
         mcp.add_tool(wrap(fn), name=name, description=" ".join(inspect.getdoc(fn).split()),
                      structured_output=False)
 
@@ -242,6 +274,39 @@ def runner_routes() -> APIRouter:
     return r
 
 
+def hook_routes() -> APIRouter:
+    """For the small program that Claude Code and Codex run in the owner's windows."""
+    r = APIRouter(prefix="/hook/v1")
+
+    async def body(request: Request, hook: str = "") -> tuple[dict, list[str]]:
+        b = await api.json_body(request)
+        if hook:
+            hooks.ran[(str(b.get("app")), hook)] = time.time()
+        return b, [str(b.get(k, "")) for k in ("app", "session")]
+
+    @r.post("/event")
+    async def event(request: Request):
+        b, (app, session) = await body(request, "messages")
+        return get_broker().windows.event(app, str(b.get("event")), session, str(b.get("cwd", "")), b.get("typed") is not False)
+
+    @r.post("/check")
+    async def check(request: Request):
+        b, (app, session) = await body(request, "check")
+        return await get_broker().windows.check(app, session, str(b.get("cwd", "")), str(b.get("tool", "")), b.get("input"))
+
+    @r.post("/wait")
+    async def wait(request: Request):
+        b, (app, session) = await body(request)
+        n = b.get("n")
+        return await get_broker().windows.wait(app, session, n if type(n) is int else None)
+
+    return r
+
+
+def hook_token_ok(token: str) -> bool:
+    return hmac.compare_digest(token.encode(), cfgmod.role_token("hook").encode())
+
+
 def runner_token_ok(token: str) -> bool:
     return hmac.compare_digest(token.encode(), cfgmod.role_token("runner").encode())
 
@@ -249,6 +314,16 @@ def runner_token_ok(token: str) -> bool:
 def install(app) -> None:
     """For the server on this computer. The phone gets only ``install_owner``."""
     app.include_router(runner_routes())
+    app.include_router(hook_routes())
+
+    @app.get("/v1/hooks/{name}/{hook}")
+    async def hook_preview(name: str, hook: str):
+        return hooks.preview(name, hook)
+
+    @app.post("/v1/hooks")
+    async def hook_change(request: Request):
+        b = await api.json_body(request)
+        return hooks.change(get_core(), "desktop", b.get("app"), b.get("hook"), b.get("on"))
 
     @app.get("/v1/runs/{run}/patch")
     async def patch(run: str):  # the exact bytes, whatever the project's encoding

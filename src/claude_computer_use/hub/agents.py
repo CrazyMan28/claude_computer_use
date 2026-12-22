@@ -2,7 +2,8 @@
 
 Without asking: read and edit files inside the run's own copy, and run the
 project's named test commands, letter for letter. Everything else is a question
-for the owner.
+for the owner. An agent that may message others gets a key that does nothing
+else: it reaches the agent in KEY, never on a command line, and dies with the run.
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ from claude_computer_use.hub import isolation
 
 CLAUDE_TOOLS = "Read,Edit,Write,Glob,Grep,Bash"
 _FILE_TOOLS = {"Read", "Edit", "Write"}
+KEY = "CCU_RUN_TOKEN"
+MESSAGES = ("message_peers", "message_send")
 
 
 def command(kind: str) -> Optional[list[str]]:
@@ -105,8 +108,8 @@ class Adapter:
 
     def __init__(self, work: Path, tests: list[str], write: Callable[[dict], None],
                  say: Callable[[str, str], None], ask: Callable[[str, Callable[[bool], None]], None],
-                 turn_done: Callable[[], None], fail: Callable[[str], None]) -> None:
-        self.work, self.tests, self.write = work, tests, write
+                 turn_done: Callable[[], None], fail: Callable[[str], None], talks: bool = False) -> None:
+        self.work, self.tests, self.write, self.talks = work, tests, write, talks
         self.say, self.ask, self.turn_done, self.fail = say, ask, turn_done, fail
 
     def begin(self, message: str) -> None:
@@ -121,11 +124,13 @@ class Adapter:
 
 class Claude(Adapter):
     @staticmethod
-    def argv(base: list[str]) -> list[str]:
+    def argv(base: list[str], url: Optional[str] = None) -> list[str]:
+        ccu = {"type": "http", "url": url, "headers": {"Authorization": f"Bearer ${{{KEY}}}"}}
+        servers = ["--mcp-config", json.dumps({"mcpServers": {"ccu": ccu}})] if url else []
         return [*base, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                 "--permission-mode", "manual", "--permission-prompt-tool", "stdio", "--setting-sources", "",
                 "--settings", json.dumps({"disableAllHooks": True}), "--tools", CLAUDE_TOOLS,
-                "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]
+                *servers, "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]
 
     @staticmethod
     def env(home: Path) -> dict[str, str]:
@@ -168,7 +173,8 @@ class Claude(Adapter):
             self.write({"type": "control_response", "response": {
                 "subtype": "success", "request_id": rid, "response": body}})
 
-        if in_scope(tool, args, self.work, self.tests):
+        # Core decides about each message itself, so asking here as well would ask twice.
+        if in_scope(tool, args, self.work, self.tests) or (self.talks and tool in {f"mcp__ccu__{m}" for m in MESSAGES}):
             answer(True)
         else:
             self.ask(f"{tool}\n{json.dumps(args, indent=1, ensure_ascii=False)}", answer)
@@ -204,8 +210,11 @@ class Codex(Adapter):
         self._changes: dict[str, list[str]] = {}
 
     @staticmethod
-    def argv(base: list[str]) -> list[str]:
-        return [*base, "app-server"]
+    def argv(base: list[str], url: Optional[str] = None) -> list[str]:
+        ccu = {"url": url, "bearer_token_env_var": KEY, "default_tools_approval_mode": "approve",
+               "enabled_tools": list(MESSAGES)} if url else {}
+        settings = [part for k, v in ccu.items() for part in ("-c", f"mcp_servers.ccu.{k}={json.dumps(v)}")]
+        return [*base, *settings, "app-server"]
 
     @staticmethod
     def env(home: Path) -> dict[str, str]:

@@ -19,6 +19,9 @@ if sys.platform == "win32":
 _TMP = tempfile.mkdtemp(prefix="ccu-tests-")
 os.environ.setdefault("CCU_HOME", os.path.join(_TMP, "home"))
 os.environ.setdefault("CCU_DATA_DIR", os.path.join(_TMP, "data"))
+# Never the real settings of the Claude Code or Codex on this computer.
+os.environ["CLAUDE_CONFIG_DIR"] = os.path.join(_TMP, "claude")
+os.environ["CODEX_HOME"] = os.path.join(_TMP, "codex")
 import shutil
 import signal
 import subprocess

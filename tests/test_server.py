@@ -233,11 +233,11 @@ def test_ask_rule_waits_for_approval_and_a_no_is_a_deny(client, monkeypatch):
     token = add_client("grok-ask", preset="ask")
     seen = []
 
-    async def fake_ask(c, tool, args, pol):
+    async def fake_ask(c, tool, args, pol, **_):
         seen.append((c, tool))
         return "denied on phone"
 
-    monkeypatch.setattr(core.get_core(), "_ask", fake_ask)
+    monkeypatch.setattr(core.get_core(), "ask", fake_ask)
     sid = _session(client, token)
     res = _call(client, token, sid, "browser_status")
     assert res["isError"] is True and "not approved" in res["content"][0]["text"]
@@ -311,7 +311,7 @@ def test_a_slow_desktop_tool_does_not_block_the_server():
 def test_every_desktop_tool_is_off_the_main_thread():
     from claude_computer_use import server
 
-    left = [t.name for t in server.mcp._tool_manager.list_tools() if not t.is_async and t.name not in server.hub.TOOLS]
+    left = [t.name for t in server.mcp._tool_manager.list_tools() if not t.is_async and t.name not in server.hub.ALL]
     assert left == []
 
 

@@ -37,8 +37,20 @@ def test_not_isolated_by_default():
     assert isolation.isolated() is False and "ccu isolate" in isolation.problem()
 
 
+def owned_by_me(path):
+    """New files of an elevated administrator belong to all administrators."""
+    if WIN:
+        import win32security as w
+
+        from claude_computer_use.security import files
+
+        w.SetNamedSecurityInfo(str(path), w.SE_FILE_OBJECT, w.OWNER_SECURITY_INFORMATION,
+                               w.ConvertStringSidToSid(files._me()), None, None, None)
+
+
 def test_a_marker_anyone_could_write_does_not_count():
     marker()
+    owned_by_me(isolation.ROOT / "isolated.json")
     assert isolation.isolated() is False and "administrator" in isolation.problem()
 
 
@@ -53,6 +65,7 @@ def test_an_admin_marker_counts_only_for_this_version(monkeypatch):
 def test_admin_ownership_is_read_from_the_real_file(tmp_path):
     f = tmp_path / "mine"
     f.write_text("x")
+    owned_by_me(f)
     assert isolation._admin_owned(f) is False
     system = Path(os.environ["SYSTEMROOT"]) / "System32" / "kernel32.dll" if WIN else Path("/etc/passwd")
     assert isolation._admin_owned(system) is True
@@ -300,7 +313,7 @@ def test_tokens_are_written_only_after_their_folder_is_closed(monkeypatch):
     monkeypatch.setattr(isolation, "linux_units", dict)
     for f in ("copy_runtime", "copy_agents", "_folders", "_write_settings", "_protect"):
         monkeypatch.setattr(isolation, f, lambda *a, f=f: order.append(f))
-    isolation.ROOT.mkdir()
+    (isolation.ROOT / "state" / "agents").mkdir(parents=True)  # what _folders would have made
     isolation.isolate(8830)
     assert order.index("_folders") < order.index("copy_runtime") < order.index("_protect")
     assert order.index("_folders") < order.index("_write_settings")

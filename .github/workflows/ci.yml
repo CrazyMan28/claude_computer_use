@@ -77,6 +77,9 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --python 3.12  # one test talks to the real server code
+        working-directory: .
       - run: chmod +x gradlew && ./gradlew test assembleDebug
 
   windows-install:

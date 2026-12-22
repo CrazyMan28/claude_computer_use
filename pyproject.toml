@@ -30,6 +30,8 @@ dependencies = [
 ccu = "claude_computer_use.cli:main"
 # Chrome native messaging host (Chrome starts it hidden and talks over stdio).
 ccu-native-host = "claude_computer_use.native_host:main"
+# What Claude Code and Codex run at set moments, if the owner installs ccu's hooks.
+ccu-hook = "claude_computer_use.hook:main"
 
 [project.gui-scripts]
 # No console window: what the logon Scheduled Task runs.

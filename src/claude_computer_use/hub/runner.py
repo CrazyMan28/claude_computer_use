@@ -69,11 +69,13 @@ class Session:
         self.ws = Workspace.create(self.runner.root / self.id, self.runner.link.bundle(self.id))
         if self._stopping:
             raise WorkspaceError("stopped")
-        env = clean_env(cls.env(self.runner.homes / self.cmd["agent"]))
-        self.proc = Contained(cls.argv(base), cwd=self.ws.work, env=env)
+        env, key = cls.env(self.runner.homes / self.cmd["agent"]), self.cmd.get("talk")
+        if key:
+            env[agents.KEY] = key
+        self.proc = Contained(cls.argv(base, self.runner.link.mcp if key else None), cwd=self.ws.work, env=clean_env(env))
         self.adapter = cls(self.ws.work, self.cmd["tests"], self._write,
                            lambda kind, text: self.emit("output", kind=kind, text=text[:20_000]),
-                           self._ask, self._turn_done, self._fail)
+                           self._ask, self._turn_done, self._fail, talks=bool(key))
         if self._stopping:  # stop() may have looked before there was a process
             self.proc.kill()
         self.ends = time.monotonic() + 60 * self.cmd["minutes"] + GRACE
@@ -226,6 +228,7 @@ class HttpLink:
 
     def __init__(self, port: int, token: str) -> None:
         self._base, self._token, self._got = f"http://127.0.0.1:{port}/runner/v1", token, 0
+        self.mcp = f"http://127.0.0.1:{port}/mcp"  # where a run that may message sends its messages
         # No proxy settings from the environment: this must stay on this computer.
         self._open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
 

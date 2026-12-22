@@ -69,6 +69,15 @@ class SecureFastMCP(FastMCP):
         c = policy.resolve_client(_bearer(req.headers), peer, req.headers)
         return c.name if c else None
 
+    def _run(self):
+        """The run that is calling, if it is an agent ccu started. It has a key for messages and nothing else."""
+        try:
+            req = self.get_context().request_context.request
+        except (LookupError, ValueError, AttributeError):
+            return None
+        local = req is not None and policy.is_local(req.client.host if req.client else None, req.headers)
+        return hub.get_broker().talk.run_of(_bearer(req.headers)) if local else None
+
     def _session_id(self) -> str:
         try:
             return self.get_context().request_context.request.headers.get("mcp-session-id") or ""
@@ -79,15 +88,15 @@ class SecureFastMCP(FastMCP):
         tools = await super().list_tools()
         name = self._client_name()
         if not name:
-            return []
+            return [t for t in tools if t.name in hub.TALK] if self._run() else []
         pol = policy.load_policy()
         # Hide tools this client can never use, so the agent doesn't try them.
-        show_hub = hub.visible(name)
-        return [t for t in tools if (show_hub if t.name in hub.TOOLS else
+        show_hub, show_talk = hub.visible(name), hub.can_talk(name)
+        return [t for t in tools if (show_hub if t.name in hub.TOOLS else show_talk if t.name in hub.TALK else
                 policy.decide(name, t.name, pol)[0] != policy.DENY or pol.get("kill_switch"))]
 
     async def call_tool(self, name, arguments):
-        if name in hub.TOOLS:  # the broker has its own rules: who may use which agent
+        if name in hub.ALL:  # the broker has its own rules: who may use which agent
             return await super().call_tool(name, arguments)
         client = self._client_name()
         try:
@@ -129,7 +138,7 @@ def build_mcp() -> FastMCP:
     )
     tools_desktop.register(mcp)
     tools_browser.register(mcp)
-    hub.register(mcp, mcp._client_name)
+    hub.register(mcp, mcp._client_name, mcp._run)
     if sys.platform == "win32":
         from claude_computer_use.win import tools_windows
 
@@ -140,7 +149,7 @@ def build_mcp() -> FastMCP:
         # ccu does not run; on a real Linux session it would close the user's own
         # windows, so it is not exposed.
         mcp._tool_manager._tools.pop("desktop_reset", None)
-    worker.offload(mcp, skip=hub.TOOLS)
+    worker.offload(mcp, skip=hub.ALL)
     return mcp
 
 
@@ -190,12 +199,13 @@ api.install_errors(app)
 
 
 def tool_names() -> list[str]:
-    return [t.name for t in mcp._tool_manager.list_tools() if t.name not in hub.TOOLS]
+    return [t.name for t in mcp._tool_manager.list_tools() if t.name not in hub.ALL]
 
 
 # Added before the check of who is asking, so it runs after that. A patch can be 10 MB, and grows on the way.
 app.add_middleware(api.BodyLimit, seconds=60, each=64,
-                   paths={"/hub/": 256 * 1024, "/runner/": 32 * 1024 * 1024, "/v1/": api.MAX_BODY})
+                   paths={"/hub/": 256 * 1024, "/runner/": 32 * 1024 * 1024, "/v1/": api.MAX_BODY,
+                          "/hook/": 4 * 1024 * 1024})
 
 
 @app.middleware("http")
@@ -217,13 +227,19 @@ async def auth_middleware(request: Request, call_next):
         if policy.is_local(peer, request.headers) and access.hub_token_ok(_bearer(request.headers) or ""):
             return await call_next(request)
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    if path.startswith("/hook/"):  # Claude Code and Codex in the owner's own windows
+        if policy.is_local(peer, request.headers) and hub.hook_token_ok(_bearer(request.headers) or ""):
+            return await call_next(request)
+        return JSONResponse(status_code=401, content={"error": "Unauthorized"})
     if path.startswith("/v1/"):  # the desktop app
         token = _bearer(request.headers) or ""
         if not (policy.is_local(peer, request.headers)
                 and hmac.compare_digest(token.encode(), role_token("desktop").encode())):
             return JSONResponse(status_code=401, content={"error": "Unauthorized"})
         return await call_next(request)
-    if policy.resolve_client(_bearer(request.headers), peer, request.headers) is None:
+    if policy.resolve_client(_bearer(request.headers), peer, request.headers) is None and not (
+            path == "/mcp" and policy.is_local(peer, request.headers)
+            and hub.get_broker().talk.run_of(_bearer(request.headers))):
         return JSONResponse(
             status_code=401,
             content={"error": "Unauthorized", "message": "Invalid or missing bearer token"},

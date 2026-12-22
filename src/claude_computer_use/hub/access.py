@@ -230,7 +230,8 @@ def _tools(grant: str) -> list[dict]:
     if not remote.on or not remote.signed_in(grant):
         return []
     known = {t.name: t for t in service.mcp_server()._tool_manager.list_tools()}
-    hub = service.TOOLS if service.get_broker().profiles("grok")["agents"] else {}
+    hub = {**(service.TOOLS if service.get_broker().profiles("grok")["agents"] else {}),
+           **(service.TALK if service.get_broker().talk.can_send("@grok") else {})}
     out = [{"name": n, "description": known[n].description, "inputSchema": known[n].parameters} for n in hub]
     for n in remote.screen.tools(grant):
         if n in known:
@@ -270,7 +271,7 @@ def hub_routes() -> APIRouter:
         if not isinstance(args, dict):
             raise CoreError("arguments must be an object")
         remote = get_remote()
-        if tool in service.TOOLS:
+        if tool in service.ALL:
             return remote.call(grant, tool, args)
         return await remote.screen.call(grant, tool, args)
 

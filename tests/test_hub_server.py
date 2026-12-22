@@ -102,6 +102,51 @@ def test_start_send_status_output_stop_round_trip(web, hub):
     assert "caller" not in mine and "id" not in mine  # nothing the agent already knows
 
 
+@pytest.fixture
+def talker(web, hub):
+    """A run that may message, and its key."""
+    edit("agent_set", "claude", kind="claude", enabled=True)
+    edit("pair_set", caller="claude-code", target="claude", mode="allow")
+    edit("talk_set", sender="claude", receiver="codex-1", mode="allow")
+    edit("limits", runs=6)
+    other = begin("other")
+    run = tool("agent_start", agent="claude", project="music", message="hi", key=f"t{time.time()}")["run"]
+    (cmd,) = [c for c in hub.poll([other]) if c["run"] == run]
+    hub.events([{"run": r, "type": "started"} for r in (run, other)])
+    yield run, other, cmd["talk"]
+    edit("agent_remove", "claude")
+
+
+def test_a_runs_key_opens_messages_and_nothing_else(web, hub, talker):
+    run, other, key = talker
+    mine = {"Authorization": f"Bearer {key}"}
+    for path in ("/v1/state", "/runner/v1/bundle/x", "/hub/v1/config", "/v1/hooks/codex/check"):
+        assert web.get(path, headers=mine).status_code == 401
+    assert web.post("/hook/v1/event", json={}, headers=mine).status_code == 401
+    assert web.post("/mcp", json={}, headers={**mine, **H, "x-forwarded-for": "1.1.1.1"}).status_code == 401
+    assert web.post("/mcp/x", json={}, headers={**mine, **H}).status_code == 401
+    caller = hub._runs[run]
+    assert service.call(None, "message_peers", {}, caller)["peers"][0]["to"] == other
+    assert service.call(None, "message_send", {"to": other, "message": "hi", "key": "a"}, caller)["status"] == "queued"
+    for name in ("agent_start", "agent_list", "window_list"):
+        with pytest.raises(service.HubError, match="not allowed"):
+            service.call(None, name, {}, caller)
+    tool("agent_stop", run=run)
+    assert web.post("/mcp", json={}, headers={**mine, **H}).status_code == 401
+
+
+def test_message_tools_appear_only_when_a_rule_lets_an_app_write(web, hub):
+    assert service.can_talk("claude-code") is False
+    edit("talk_set", sender="@claude-code", receiver="@codex", mode="ask")
+    assert service.can_talk("claude-code") is True and service.can_talk("codex") is False and service.can_talk(None) is False
+    edit("talk_set", sender="@claude-code", receiver="@codex", mode="off")
+
+
+def test_grok_cannot_say_which_window_it_is(web, hub):
+    with pytest.raises(service.HubError, match="takes: to, message, key"):
+        service.call_remote("message_send", {"to": "win_x", "message": "hi", "key": "k", "window": "win_y"})
+
+
 def test_refusals_reach_the_agent_as_plain_words(hub):
     with pytest.raises(service.HubError, match="not allowed"):
         tool("agent_start", agent="claude", project="music", message="hi", key="k")

@@ -64,8 +64,9 @@ DEFAULT_POLICY: dict = {
     "max_pending_per_client": 3,
     "allowed_networks": list(DEFAULT_NETWORKS),
     "clients": {},
-    "hub": {"enabled": False, "reduced_protection": False, "agents": {}, "projects": {}, "pairs": {},
-            "limits": {"runs": 2, "minutes": 30}},
+    "hub": {"enabled": False, "reduced_protection": False, "agents": {}, "projects": {}, "pairs": {}, "talk": {},
+            "windows": {app: {"read": ALLOW, "change": ALLOW, "run": ALLOW} for app in changes.WINDOWS},
+            "limits": {"runs": 2, "minutes": 30, "messages": 20}},
 }
 
 LOCAL_CLIENT_DEFAULT = {
@@ -103,7 +104,10 @@ def _merged(raw: dict) -> dict:
         if k != "approver":  # the old web approval page, gone
             pol[k] = v
     pol["clients"] = dict(pol.get("clients") or {})
-    pol["hub"] = {**copy.deepcopy(DEFAULT_POLICY["hub"]), **(pol.get("hub") or {})}
+    base, hub = copy.deepcopy(DEFAULT_POLICY["hub"]), pol.get("hub") or {}
+    pol["hub"] = {**base, **hub, "limits": {**base["limits"], **(hub.get("limits") or {})},
+                  "windows": {app: {**rules, **((hub.get("windows") or {}).get(app) or {})}
+                              for app, rules in base["windows"].items()}}
     local = copy.deepcopy(LOCAL_CLIENT_DEFAULT)
     local.update(pol["clients"].get(LOCAL_CLIENT) or {})
     pol["clients"][LOCAL_CLIENT] = local

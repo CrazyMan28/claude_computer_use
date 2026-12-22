@@ -1,6 +1,10 @@
 """Speaks the Codex app-server protocol (0.167), newline-delimited JSON-RPC."""
 import json
+import os
 import sys
+import tomllib
+
+import talking
 
 
 def out(o):
@@ -33,9 +37,12 @@ for line in sys.stdin:
     elif m.get("method") == "turn/start":
         out({"id": m["id"], "result": {"turn": {"id": "tu", "status": "inProgress", "items": []}}})
         ok = "completed"
-        for step in json.loads(m["params"]["input"][0]["text"]):
+        for step in talking.steps(m["params"]["input"][0]["text"]):
             if step[0] == "say":
                 say(step[1])
+            elif step[0] == "message":
+                given = tomllib.loads("\n".join(sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "-c"))["mcp_servers"]["ccu"]
+                say(talking.message(talking.Mcp(given["url"], os.environ[given["bearer_token_env_var"]]), *step[1:]))
             elif step[0] == "params":
                 say(json.dumps(started))
             elif step[0] == "command":

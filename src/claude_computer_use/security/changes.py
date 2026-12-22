@@ -77,12 +77,17 @@ def _drop_pairs(pol, name, side: int) -> None:
     pol["hub"]["pairs"] = {k: v for k, v in pairs.items() if k.split(">")[side] != name}
 
 
+def _drop_talk(pol, who) -> None:
+    pol["hub"]["talk"] = {k: v for k, v in pol["hub"]["talk"].items() if who not in k.split(">")}
+
+
 def _client_remove(pol, name) -> None:
     if name == LOCAL_CLIENT:
         raise ValueError("claude-code is built in; turn it off instead")
     if pol["clients"].pop(name, None) is None:
         raise ValueError("no such client")
     _drop_pairs(pol, name, 0)
+    _drop_talk(pol, f"@{name}")
 
 
 def _client_rules(pol, name, tiers=None, tools=None, enabled=None) -> None:
@@ -103,9 +108,13 @@ def _client_rules(pol, name, tiers=None, tools=None, enabled=None) -> None:
 
 KINDS = ("claude", "codex", "forge")
 MODES = ("off", "ask", "allow")
-MAX_RUNS, MAX_MINUTES = 6, 120
+MAX_RUNS, MAX_MINUTES, MAX_MESSAGES = 6, 120, 100
 # Reached from the internet, so nothing it says ever runs without the phone.
 ALWAYS_ASK = {"grok"}
+# Messages: an agent that ccu started goes by its name, a window the owner opened by @ and its app.
+TALKERS = ("claude", "codex")  # kinds of agent
+WINDOWS = {"claude-code": "Claude Code windows", "codex": "Codex windows"}
+OWN_TOOLS = {"read": "read files", "change": "change files", "run": "run commands and everything else"}
 
 
 def _bool(v) -> bool:
@@ -137,6 +146,7 @@ def _agent_remove(pol, name) -> None:
     if pol["hub"]["agents"].pop(name, None) is None:
         raise ValueError("no such agent")
     _drop_pairs(pol, name, 1)
+    _drop_talk(pol, name)
 
 
 def _project_set(pol, name, path=None, tests=None, enabled=None) -> None:
@@ -173,8 +183,47 @@ def _pair_set(pol, caller, target, mode) -> None:
         pol["hub"]["pairs"][key] = mode
 
 
-def _limits(pol, runs=None, minutes=None) -> None:
-    for key, v, top in (("runs", runs, MAX_RUNS), ("minutes", minutes, MAX_MINUTES)):
+def talk_modes(sender: str, receiver: str) -> tuple[str, ...]:
+    """What can be chosen for these two. Nothing from outside or from an agent ccu started
+    gets into the owner's own windows, where it could do anything, without the owner."""
+    into_window = receiver.startswith("@")
+    if sender == "@grok" or (into_window and not sender.startswith("@")):
+        return ("off", "ask")
+    return MODES
+
+
+def _talk_set(pol, sender, receiver, mode) -> None:
+    for who in (sender, receiver):
+        if not isinstance(who, str):
+            raise ValueError("say who sends and who receives")
+        if not who.startswith("@") and pol["hub"]["agents"].get(_name(who), {}).get("kind") not in TALKERS:
+            raise ValueError(f"{who} is not an agent that can send or get messages")
+    if receiver.startswith("@") and receiver[1:] not in WINDOWS:
+        raise ValueError("nobody can message Grok" if receiver == "@grok" else f"there is no {receiver}")
+    if sender.startswith("@") and sender != "@grok" and sender[1:] not in WINDOWS:
+        raise ValueError(f"there is no {sender}")
+    if sender.startswith("@") and not receiver.startswith("@"):
+        raise ValueError("who may start and text an agent is set with pair_set")
+    if mode not in MODES:
+        raise ValueError(f"mode is one of {', '.join(MODES)}")
+    if mode not in talk_modes(sender, receiver):
+        raise ValueError(f"{sender} always has to ask before it messages {receiver}")
+    pol["hub"]["talk"].pop(key := f"{sender}>{receiver}", None)
+    if mode != "off":
+        pol["hub"]["talk"][key] = mode
+
+
+def _window_rules(pol, app, read=None, change=None, run=None) -> None:
+    if app not in WINDOWS:
+        raise ValueError(f"app is one of {', '.join(WINDOWS)}")
+    new = {k: v for k, v in (("read", read), ("change", change), ("run", run)) if v is not None}
+    if any(v not in _RANK for v in new.values()):
+        raise ValueError("each rule is allow, ask or deny")
+    pol["hub"]["windows"][app] = {**pol["hub"]["windows"][app], **new}
+
+
+def _limits(pol, runs=None, minutes=None, messages=None) -> None:
+    for key, v, top in (("runs", runs, MAX_RUNS), ("minutes", minutes, MAX_MINUTES), ("messages", messages, MAX_MESSAGES)):
         if v is None:
             continue
         if type(v) is not int or not 1 <= v <= top:
@@ -186,7 +235,7 @@ OPS = {"lock": _lock, "unlock": _unlock, "client_add": _client_add,
        "client_remove": _client_remove, "client_rules": _client_rules,
        "hub": _hub_on, "reduced_protection": _reduced, "agent_set": _agent_set,
        "agent_remove": _agent_remove, "project_set": _project_set, "project_remove": _project_remove,
-       "pair_set": _pair_set, "limits": _limits}
+       "pair_set": _pair_set, "talk_set": _talk_set, "window_rules": _window_rules, "limits": _limits}
 
 
 def apply(pol: dict, op: dict) -> None:
@@ -255,6 +304,10 @@ def _pair(pair: str, mode: str) -> str:
     return f"Let {a} start and text {b} " + ("after you approve each time" if mode == "ask" else "WITHOUT asking you")
 
 
+def _who(name: str) -> str:
+    return WINDOWS.get(name[1:], "Grok") if name.startswith("@") else name
+
+
 def _hub(old: dict, new: dict) -> list[str]:
     out = []
     if new.get("enabled") and not old.get("enabled"):
@@ -277,10 +330,21 @@ def _hub(old: dict, new: dict) -> list[str]:
     for pair, mode in new["pairs"].items():
         if MODES.index(mode) > MODES.index(old["pairs"].get(pair, "off")):
             out.append(_pair(pair, mode))
-    for k, what in (("runs", "Allow {} runs at the same time"), ("minutes", "Let each run last {} minutes")):
+    for key, mode in new["talk"].items():
+        if MODES.index(mode) > MODES.index(old["talk"].get(key, "off")):
+            a, b = key.split(">")
+            out.append(f"Let {_who(a)} message {_who(b)} "
+                       + ("after you approve each time" if mode == "ask" else "WITHOUT asking you"))
+    for app, label in WINDOWS.items():
+        for k, what in OWN_TOOLS.items():
+            a, b = old["windows"][app].get(k), new["windows"][app].get(k)
+            if _RANK.get(b, 0) > _RANK.get(a, 0):
+                out.append(f"{label}: {what} changes from {a} to {b}")
+    for k, what in (("runs", "Allow {} runs at the same time"), ("minutes", "Let each run last {} minutes"),
+                    ("messages", "Allow {} messages per run")):
         if new["limits"][k] > old["limits"][k]:
             out.append(what.format(new["limits"][k]))
-    known = {"enabled", "reduced_protection", "agents", "projects", "pairs", "limits"}
+    known = {"enabled", "reduced_protection", "agents", "projects", "pairs", "talk", "windows", "limits"}
     out += [f"Change hub setting {k}" for k in sorted({*old, *new} - known) if old.get(k) != new.get(k)]
     return out
 

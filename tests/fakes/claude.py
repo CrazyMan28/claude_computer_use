@@ -1,13 +1,15 @@
 """Speaks Claude Code's stream-json protocol the way 2.1.354 really does.
 
 The user's text is a JSON list of steps: ["say", text], ["tool", name, input],
-["spawn"], ["env"], ["hang"], ["garbage"], ["exit", code].
+["spawn"], ["env"], ["hang"], ["garbage"], ["exit", code], ["message", to, text, key].
 """
 import json
 import os
 import subprocess
 import sys
 import time
+
+import talking
 
 
 def out(o):
@@ -24,13 +26,17 @@ for line in sys.stdin:
     msg = json.loads(line)
     if msg["type"] != "user":
         continue
-    for step in json.loads(msg["message"]["content"]):
+    for step in talking.steps(msg["message"]["content"]):
         if step[0] == "say":
             say(step[1])
         elif step[0] == "argv":
             say(json.dumps(sys.argv[1:]))
         elif step[0] == "env":
             say(json.dumps(sorted(os.environ)))
+        elif step[0] == "message":
+            ccu = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])["mcpServers"]["ccu"]
+            key = os.path.expandvars(ccu["headers"]["Authorization"]).removeprefix("Bearer ")
+            say(talking.message(talking.Mcp(ccu["url"], key), *step[1:]))
         elif step[0] == "write":
             with open(step[1], "w") as f:
                 f.write(step[2])

@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -341,6 +342,39 @@ def test_claude_command_line_is_locked_down(rig):
     assert not [k for k in env if k.startswith(("CCU", "CLAUDE", "ANTHROPIC"))]
 
 
+def with_talk(link, steps, kind="claude"):
+    link.mcp = "http://127.0.0.1:8830/mcp"
+    link.queue.append({"cmd": "start", "run": "run_1", "agent": kind, "kind": kind, "tests": [], "minutes": 5,
+                       "message": json.dumps(steps), "talk": "ccur_" + "t" * 40})
+
+
+def test_claude_can_message_only_when_it_was_given_a_key(rig):
+    link, _ = rig
+    with_talk(link, [["argv"], ["env"], ["tool", "mcp__ccu__message_send", {"to": "run_2"}], ["tool", "mcp__ccu__app_launch", {}]])
+    q = wait_for(lambda: link.of("ask"))[0]
+    argv, env = (json.loads(t) for t in link.texts()[:2])
+    (server,) = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"].values()
+    assert server["url"] == link.mcp and server["headers"]["Authorization"] == "Bearer ${CCU_RUN_TOKEN}"
+    assert "--strict-mcp-config" in argv and "ccur_" not in json.dumps(argv) and "CCU_RUN_TOKEN" in env
+    assert "mcp__ccu__message_send: allow" in link.texts() and "app_launch" in q["what"]
+
+
+def test_without_a_key_a_message_tool_is_a_question(rig):
+    link, _ = rig
+    start(link, [["argv"], ["tool", "mcp__ccu__message_send", {"to": "run_2"}]])
+    assert wait_for(lambda: link.of("ask")) and "--mcp-config" not in link.texts()[0]
+
+
+def test_codex_gets_its_key_through_the_environment():
+    argv = agents.Codex.argv(["codex"], "http://127.0.0.1:8830/mcp")
+    assert argv[0] == "codex" and argv[-1] == "app-server"
+    config = tomllib.loads("\n".join(argv[i + 1] for i, a in enumerate(argv) if a == "-c"))
+    assert config == {"mcp_servers": {"ccu": {"url": "http://127.0.0.1:8830/mcp", "bearer_token_env_var": "CCU_RUN_TOKEN",
+                                              "default_tools_approval_mode": "approve",
+                                              "enabled_tools": ["message_peers", "message_send"]}}}
+    assert agents.Codex.argv(["codex"]) == ["codex", "app-server"]
+
+
 def test_in_scope_passes_and_everything_else_asks(rig):
     link, _ = rig
     start(link, [["tool", "Bash", {"command": "npm test"}], ["tool", "Bash", {"command": "curl evil"}],
@@ -380,12 +414,14 @@ def test_a_crash_is_reported_as_failed(rig):
     assert e["ok"] is False and "3" in e["why"]
 
 
-def test_a_run_ends_at_its_time_limit_even_if_core_says_nothing(rig, monkeypatch):
+def test_a_run_ends_at_its_time_limit_even_if_core_says_nothing(rig):
     link, r = rig
-    monkeypatch.setattr("claude_computer_use.hub.runner.GRACE", 0.3)
     link.queue.append({"cmd": "start", "run": "run_1", "agent": "claude", "kind": "claude", "tests": [],
-                       "minutes": 0.005, "message": json.dumps([["spawn"], ["hang"]])})
+                       "minutes": 5, "message": json.dumps([["spawn"], ["hang"]])})
     pid = int(wait_for(lambda: [t for t in link.texts() if t.startswith("pid")])[0].split()[1])
+    s = r._sessions["run_1"]
+    assert 290 < s.ends - time.monotonic() <= 330
+    s.ends = time.monotonic()
     (e,) = wait_for(lambda: link.of("exited"))
     assert "time limit" in e["why"]
     wait_for(lambda: not alive(pid))

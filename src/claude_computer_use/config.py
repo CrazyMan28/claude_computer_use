@@ -78,6 +78,7 @@ ROLE_KEYS = {
     "desktop": "desktop_token",
     "runner": "runner_token",
     "hub": "hub_token",
+    "hook": "hook_token",
 }
 
 

@@ -293,7 +293,7 @@ class Core:
         if decision == policy.DENY:
             audit.record(client, tool, "denied", reason, args)
             raise ToolDenied(f"ccu: {tool} is not allowed for {client} ({reason})")
-        why = await self._ask(client, tool, args, pol)
+        why = await self.ask(client, tool, args, pol)
         ok = why == "approved"
         if ok and policy.decide(client, tool)[0] == policy.DENY:
             ok, why = False, "permissions changed"
@@ -302,7 +302,9 @@ class Core:
             raise ToolDenied(f"ccu: {tool} was not approved ({why})")
         return APPROVED
 
-    async def _ask(self, client: str, tool: str, args: dict | None, pol: dict) -> str:
+    async def ask(self, client: str, tool: str, args: dict | None, pol: dict, kind: str = "tool", project: str = "",
+                  still: Callable[[], bool] | None = None) -> str:
+        """Ask the phone about one use of a tool and wait. "approved", or why not."""
         if sum(w["actor"] == client for w in self.waiting()) >= int(pol.get("max_pending_per_client", 3)):
             return "too many requests waiting for approval"
         if not self.registry.list():
@@ -313,12 +315,10 @@ class Core:
         def done(outcome: str) -> None:
             loop.call_soon_threadsafe(lambda: answer.done() or answer.set_result(outcome))
 
-        def still() -> bool:
-            return policy.decide(client, tool)[0] == policy.ASK
-
+        still = still or (lambda: policy.decide(client, tool)[0] == policy.ASK)
         ttl = self.tool_ttl(pol)
         try:
-            rid = self.request(kind="tool", actor=client, target=tool, ttl=ttl, on_done=done, still=still,
+            rid = self.request(kind=kind, actor=client, target=tool, project=project, ttl=ttl, on_done=done, still=still,
                                message=json.dumps(args or {}, indent=1, default=str, ensure_ascii=False))
         except ApprovalError as exc:
             return str(exc)
