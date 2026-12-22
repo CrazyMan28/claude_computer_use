@@ -16,9 +16,9 @@ $env:CCU_SETUP_ARGS = "--port $Port --no-autostart --no-claude --no-chrome --no-
 New-Item -ItemType Directory $dir, "$dir\old", "$dir\broken" | Out-Null
 try {
     # The old version, straight from git.
-    & git -C $repo archive --format=tar -o "$dir\old.tar" $Old; & tar -xf "$dir\old.tar" -C "$dir\old"
+    & git -C $repo archive --format=tar -o "$dir\old.tar" $Old; & "$env:SystemRoot\System32\tar.exe" -xf "$dir\old.tar" -C "$dir\old"
     # The new one without the built desktop app, so no app gets installed. And one that can't start.
-    & robocopy.exe $repo "$dir\new" /E /XD .git .venv node_modules desktop android dist /NFL /NDL /NJH /NJS /NP | Out-Null
+    & robocopy.exe $repo "$dir\new" /E /XD .git .venv .claude node_modules desktop android dist /NFL /NDL /NJH /NJS /NP | Out-Null
     & robocopy.exe "$dir\new" "$dir\broken" /E /NFL /NDL /NJH /NJS /NP | Out-Null
     Set-Content "$dir\broken\src\claude_computer_use\server.py" 'raise SystemExit("broken on purpose")'
 
