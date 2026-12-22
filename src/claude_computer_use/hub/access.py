@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
-import contextvars
 import hmac
 import subprocess
 import sys
@@ -152,30 +150,16 @@ class Banner:
         return True
 
 
-def _release() -> None:
+async def _run(tool: str, args: dict, guard) -> dict:
+    """The tools move to the desktop thread by themselves, and the guard goes with them."""
+    from mcp.server.fastmcp import FastMCP
+
     if sys.platform == "win32":
         from claude_computer_use.win import backend_windows
 
-        backend_windows.release_all()
-
-
-_hands = concurrent.futures.ThreadPoolExecutor(1, "ccu-grok-screen")
-
-
-async def _run(tool: str, args: dict, guard) -> dict:
-    """In a thread of its own, so a stop gets through while a tool is typing."""
-    from mcp.server.fastmcp import FastMCP
-
-    def work():
-        if sys.platform == "win32":
-            from claude_computer_use.win import backend_windows
-
-            backend_windows.GUARD.set(guard)
-        # Past the client policy: Screen has decided.
-        return asyncio.run(FastMCP.call_tool(service.mcp_server(), tool, args))
-
-    got = await asyncio.get_running_loop().run_in_executor(
-        _hands, lambda: contextvars.copy_context().run(work))
+        backend_windows.GUARD.set(guard)
+    # Past the client policy: Screen has decided.
+    got = await FastMCP.call_tool(service.mcp_server(), tool, args)
     if isinstance(got, tuple):
         got = got[0]
     return {"content": [c.model_dump(mode="json", exclude_none=True) for c in got]}
@@ -189,7 +173,7 @@ def get_remote() -> Remote:
     if _remote is None or _remote.core is not core:
         _remote = Remote(core, lambda: service.isolated(), _tailscale, _spawn,
                          later=lambda fn: threading.Thread(target=fn, daemon=True).start())
-        _remote.screen = Screen(_remote, _run, foreground, _window_at, _here, _bounds, Banner(), _release,
+        _remote.screen = Screen(_remote, _run, foreground, _window_at, _here, _bounds, Banner(), service.release_input,
                                 can_control=sys.platform == "win32")
         core.state_parts["remote"] = lambda: get_remote().state()
         core.state_parts["screen"] = lambda: get_remote().screen.state()

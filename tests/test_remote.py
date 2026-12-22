@@ -225,7 +225,7 @@ def test_damaged_settings_count_as_off_and_signed_out(rig):
 
 def test_refused_while_other_accounts_can_read_our_keys(rig, monkeypatch):
     monkeypatch.setattr(rm.files, "others", lambda p: ["S-1-1-0"])
-    rig._files = None
+    monkeypatch.setattr(rm.files, "_seen", None)
     with pytest.raises(coremod.CoreError, match="ccu setup"):
         rig.turn_on("desktop", 60)
 
@@ -626,20 +626,29 @@ def test_a_slow_screen_tool_does_not_hold_up_the_stop(monkeypatch):
     @m.tool()
     def slow() -> str:
         time.sleep(0.6)
+        if __import__("sys").platform == "win32":
+            from claude_computer_use.win import backend_windows
+
+            backend_windows.GUARD.get()("key")
         return "ok"
 
+    from claude_computer_use import worker
+
+    worker.offload(m)  # as the real server does
     monkeypatch.setattr(service, "mcp_server", lambda: m)
 
     async def go():
-        t = asyncio.create_task(access._run("slow", {}, lambda kind: None))
+        t = asyncio.create_task(asyncio.wait_for(access._run("slow", {}, asked.append), 5))
         ticks = 0
         while not t.done():
             await asyncio.sleep(0.02)
             ticks += 1
         return ticks, (await t)["content"][0]["text"]
 
+    asked = []
     ticks, text = asyncio.run(go())
     assert text == "ok" and ticks > 10
+    assert asked == ["key"] or __import__("sys").platform != "win32"  # Grok's guard, not the usual one
 
 
 # ---- the wiring

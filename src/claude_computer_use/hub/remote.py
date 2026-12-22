@@ -77,7 +77,6 @@ class Remote:
         self._signins: dict[str, dict] = {}
         self._wrong: deque[float] = deque(maxlen=WRONG_CODES)
         self._path = cfgmod.config_dir() / "remote.json"
-        self._files: Optional[tuple[float, bool]] = None
         self._saved = dict(NEW)
         if self._path.exists():
             try:
@@ -114,20 +113,12 @@ class Remote:
     def signed_in(self, grant: str) -> bool:
         return bool(self.grant) and hmac.compare_digest(str(grant).encode(), self.grant.encode())
 
-    def _readable(self) -> bool:
-        """Whether other accounts here can read our keys. Looked up once a minute."""
-        now = time.monotonic()
-        if self._files is None or now - self._files[0] > 60:
-            self._files = (now, any(files.others(p) for p in (cfgmod.config_dir(), cfgmod.config_file())
-                                    if p.exists()))
-        return self._files[1]
-
     def _blocked(self) -> Optional[str]:
         pol = policy.load_policy()
         if not self.isolated():
             return isolation.problem() or "Needs a separate account first. Run ccu isolate as administrator"
-        if self._readable():
-            return "Other accounts on this computer can read ccu's keys. Run ccu setup"
+        if why := files.exposed():
+            return why
         if pol.get("kill_switch"):
             return "ccu is locked"
         if not pol["hub"]["enabled"]:
