@@ -11,15 +11,13 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import dev.ccu.phone.R
-import dev.ccu.phone.core.Kind
-import dev.ccu.phone.core.Names
 import dev.ccu.phone.core.RequestTracker
 import dev.ccu.phone.core.Waiting
 import dev.ccu.phone.ui.ApprovalActivity
 import dev.ccu.phone.ui.MainActivity
 import dev.ccu.phone.ui.StopActivity
 
-/** Notifications name who asks and what kind of thing it is. Never the message. */
+/** Notifications have the title of the request, and never what an agent wrote. */
 class Notices(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
@@ -58,7 +56,7 @@ class Notices(private val context: Context) {
             .setColor(BLUE)
             .setContentTitle(title)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
-        manager.notify(w.id, REQUEST_ID, base(Names.request(w.actor, Kind.of(w.kind)))
+        manager.notify(w.id, REQUEST_ID, base(w.title)
             .setContentText("Open to read it and answer")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)

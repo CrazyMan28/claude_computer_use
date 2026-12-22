@@ -59,11 +59,13 @@ fun StopScreen(state: StopState, stop: () -> Unit, close: () -> Unit) = Page {
         Emblem(Glyph.NO, palette.soft)
         Title("Everything is stopped")
         state.problem?.let { Problem(it) }
-        Body("Agents stay stopped until you approve letting them work again.", color = palette.soft)
+        Body("Everything stays stopped until you unlock ccu. Only your phone can do that.", color = palette.soft)
         MainButton("Close", close, Modifier.fillMaxWidth())
     } else {
         Title("Stop everything?")
-        Body("This stops every agent that ccu started, ends Grok bot's internet and screen access, and cancels waiting requests. ccu stays locked until you unlock it, which needs your fingerprint.", color = palette.soft)
+        Body("Every agent that ccu started stops, and waiting requests are cancelled. Grok bot's internet and screen access close.", color = palette.soft)
+        Body("Claude Code and Codex windows with the Permission check hook can't use their tools either, until you unlock ccu.", color = palette.soft)
+        Body("Only your phone can unlock it.", color = palette.soft)
         state.problem?.let { Problem(it) }
         MainButton(if (state.busy) "Stopping" else "Stop everything now", stop, Modifier.fillMaxWidth(), enabled = !state.busy,
             tone = Tone.STOP)

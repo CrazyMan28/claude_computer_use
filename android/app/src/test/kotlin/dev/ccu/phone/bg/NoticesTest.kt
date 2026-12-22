@@ -27,9 +27,9 @@ class NoticesTest {
     private val shown get() = manager.activeNotifications.map { it.notification }
 
     @Test fun `a request rings with who and what, and can only be denied from there`() {
-        ring(Waiting("req_1", "agent_start", "grok", soon))
+        ring(Waiting("req_1", "Grok bot wants to message Codex (work)", soon))
         val n = shown.single()
-        assertEquals("Grok bot wants to start an agent", n.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Grok bot wants to message Codex (work)", n.extras.getString(Notification.EXTRA_TITLE))
         assertEquals(listOf("Read it", "Deny"), n.actions.map { it.title.toString() })
         assertEquals(Notification.VISIBILITY_PRIVATE, n.visibility)
         assertEquals("A request is waiting", n.publicVersion.extras.getString(Notification.EXTRA_TITLE))
@@ -38,22 +38,13 @@ class NoticesTest {
         assertTrue(n.contentIntent.isImmutable && n.actions.all { it.actionIntent.isImmutable })
     }
 
-    @Test fun `the new kinds ring in plain words`() {
-        ring(Waiting("a", "agent_message", "@codex", soon), Waiting("b", "window_tool", "claude-code", soon), Waiting("c", "hook_on", "desktop", soon),
-            Waiting("d", "hook_off", "desktop", soon), Waiting("e", "agent_message", "grok", soon))
-        assertEquals(setOf("A Codex window you opened wants to send a message", "Claude Code wants to use a tool in a window you opened",
-            "The desktop app wants to add a hook to a settings file", "The desktop app wants to take a hook out of a settings file",
-            // Only @grok is Grok here. This is an agent that ccu started and somebody named grok.
-            "The agent grok wants to send a message"), shown.map { it.extras.getString(Notification.EXTRA_TITLE) }.toSet())
-    }
-
-    @Test fun `odd names are made safe, and expired requests don't ring`() {
-        ring(Waiting("req_1", "brand_new", "x\u202Ey\nz", soon), Waiting("req_2", "tool", "grok", soon - 100))
-        assertEquals("x[U+202E]y z wants to do something new", shown.single().extras.getString(Notification.EXTRA_TITLE))
+    @Test fun `expired requests don't ring`() {
+        ring(Waiting("req_1", "one", soon), Waiting("req_2", "two", soon - 100))
+        assertEquals("one", shown.single().extras.getString(Notification.EXTRA_TITLE))
     }
 
     @Test fun `each request opens itself, and goes away when answered`() {
-        ring(Waiting("a", "tool", "grok", soon), Waiting("b", "tool", "grok", soon))
+        ring(Waiting("a", "x", soon), Waiting("b", "x", soon))
         assertEquals(2, shown.map { it.contentIntent }.toSet().size)
         notices.show(RequestTracker.Diff(emptyList(), listOf("a")))
         assertEquals("b", manager.activeNotifications.single().tag)

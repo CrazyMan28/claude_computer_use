@@ -1,8 +1,11 @@
 package dev.ccu.phone.net
 
+import dev.ccu.phone.core.ApprovalRequest
+import dev.ccu.phone.core.BadRequest
 import dev.ccu.phone.core.Decision
 import dev.ccu.phone.core.Json
 import dev.ccu.phone.core.JsonError
+import dev.ccu.phone.core.Names
 import dev.ccu.phone.core.PairingLink
 import dev.ccu.phone.core.Signing
 import dev.ccu.phone.core.VisibleText
@@ -147,9 +150,20 @@ class CcuApi(endpoint: Endpoint, private val computer: String, private val devic
     suspend fun call(method: String, path: String, body: String? = null): Reply =
         signedIn({ it.status == 401 }) { http.send(method, path, body, it) }
 
-    /** Here [Waiting.expires] is by this phone's own clock, which is what its notifications go by. */
+    /**
+     * Here [Waiting.expires] is by this phone's own clock, which is what its notifications go by. The title comes from the
+     * bytes that get signed, like on the screen that shows them. What can't be read there has none here.
+     */
     suspend fun waiting(): List<Waiting> = requests().map { r ->
-        Waiting(r.str("id"), r.str("kind"), r.str("actor"), ((r["expires"] as? Number)?.toDouble() ?: damaged()) - ahead)
+        val id = r.str("id")
+        val title = try {
+            Names.title(ApprovalRequest.parse(Base64.getDecoder().decode(r.str("raw")), computer, id, now()))
+        } catch (_: BadRequest) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        Waiting(id, title ?: "A request is waiting", ((r["expires"] as? Number)?.toDouble() ?: damaged()) - ahead)
     }
 
     /** The exact bytes of a waiting request, or null if it is no longer waiting. */

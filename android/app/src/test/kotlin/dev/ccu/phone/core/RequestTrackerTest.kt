@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class RequestTrackerTest {
-    private fun w(id: String) = Waiting(id, "tool", "grok", 1.0)
+    private fun w(id: String) = Waiting(id, "Grok bot wants to click", 1.0)
 
     @Test fun `each request is announced once and withdrawn once`() {
         val t = RequestTracker()

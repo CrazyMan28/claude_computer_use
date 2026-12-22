@@ -24,12 +24,14 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -55,6 +57,7 @@ import dev.ccu.phone.core.Json
 import dev.ccu.phone.core.Kind
 import dev.ccu.phone.core.Names
 import dev.ccu.phone.core.PairingLink
+import dev.ccu.phone.core.SharedTitles
 import dev.ccu.phone.data.Computer
 import dev.ccu.phone.data.Computers
 import org.junit.Assert.assertEquals
@@ -257,7 +260,7 @@ class ScreensTest {
     @Test fun `a message into a window shows both sides, the exact names, and what that window may do`() {
         approval("message-to-window", ApprovalState.Ready(request("agent_message", "The login test passes again. Please pull the branch and run the whole suite once more before you merge.",
             mapOf("from" to "run_7", "to" to "win_3"), "@claude-code", "@grok"), "Desk"))
-        for (t in listOf("Message", "Grok bot wants to message a Claude Code window you opened", "This window can do what you can",
+        for (t in listOf("Message", "Grok bot wants to message your Claude Code window", "This window can do what you can",
             "@grok, run_7", "@claude-code, win_3", "music-app")) compose.onNodeWithText(t).assertExists(t)
         compose.onNodeWithTag("message").assertTextEquals("The login test passes again. Please pull the branch and run the whole suite once more before you merge.")
     }
@@ -297,7 +300,7 @@ class ScreensTest {
             kind = k
             compose.waitForIdle()
             compose.onNodeWithTag("message").assert(hasParent(hasTestTag("box")))
-            compose.onNodeWithText(Names.wrote(k, "grok")).assertExists("$k")
+            compose.onNodeWithText(Names.wrote(request(k.wire, posing), exact = true)).assertExists("$k")
         }
     }
 
@@ -358,11 +361,85 @@ class ScreensTest {
         compose.onNodeWithText("@codex, win_3").assertExists()
     }
 
+    // ---- the same names everywhere
+
+    @Test fun `every request has the title that all of ccu uses, with the real name after a label`() {
+        var row by mutableStateOf(SharedTitles.rows.first())
+        compose.setContent { CcuTheme { key(row) { ApprovalScreen(ApprovalState.Ready(row.request, "Desk"), 1100.0, ApprovalActions()) } } }
+        for (r in SharedTitles.rows) {
+            row = r
+            compose.waitForIdle()
+            // The message may say the same, and is shown all the same.
+            compose.onNode(hasText(r.exact) and isHeading()).assertExists(r.exact)
+            compose.onNodeWithTag("message").assertTextEquals(r.request.message)
+            for (known in listOf("Labels", "Changes")) compose.onNodeWithText(known).assertDoesNotExist()
+        }
+    }
+
+    @Test fun `a label is shown next to the real name, never instead of it`() {
+        approval("message-labels", ApprovalState.Ready(request("agent_message", "Can you check my change to the player?",
+            mapOf("from" to "run_7", "to" to "run_8", "started_by" to "codex", "labels" to mapOf("codex-1" to "Codex (work)", "claude" to "Claude Code")), "claude", "codex-1"), "Desk"))
+        for (t in listOf("Codex (work) [codex-1] wants to message Claude Code [claude]", "Codex (work) [codex-1] wrote:", "Codex (work)", "codex-1, run_7", "Claude Code", "claude, run_8"))
+            compose.onNodeWithText(t).assertExists(t)
+    }
+
+    @Test fun `names and counts that no title uses are not kept back`() {
+        var r by mutableStateOf(request(limits = mapOf("labels" to mapOf("claude" to "Claude Code", "other" to "Someone else"))))
+        compose.setContent { CcuTheme { key(r) { ApprovalScreen(ApprovalState.Ready(r, "Desk"), 1100.0, ApprovalActions()) } } }
+        compose.onNodeWithText("{\"other\":\"Someone else\"}").assertExists()
+        r = request(limits = mapOf("changes" to 3))
+        compose.onNodeWithText("Changes").assertExists()
+    }
+
+    @Test fun `a new phone is compared by its check code`() {
+        approval("approve-phone", ApprovalState.Ready(request("pair_phone", "Add another phone, Pixel 9 (check code 1a2b3c4d). It will be able to approve everything, like this one.", emptyMap(), "Pixel 9", "desktop"), "Desk"))
+        compose.onNodeWithText("Compare the check code below with the one on the other phone. Approve only if they are the same.", substring = true).assertExists()
+    }
+
+    @Test fun `stopping says what ends and what it takes to go on`() {
+        show("stop-words") { StopScreen(StopState(), {}, {}) }
+        for (t in listOf("Every agent that ccu started stops, and waiting requests are cancelled. Grok bot's internet and screen access close.",
+            "Claude Code and Codex windows with the Permission check hook can't use their tools either, until you unlock ccu.",
+            "Only your phone can unlock it.", "Go back", "Stop everything now")) compose.onNodeWithText(t).assertExists(t)
+    }
+
+    /** Android asks for 48 dp. Each screen in each state that has something to press. */
+    @Test fun `everything that can be pressed is big enough`() {
+        val pc = Computer("a", "Desk", "100.101.2.3", 8834, "ab".repeat(32), "pc_a", "dev_a")
+        val link = PairingLink("100.101.2.3", 8834, "ab12".repeat(16), "c".repeat(32), "pc_x")
+        val trouble = Trouble("No fingerprint", Fix.FINGERPRINT)
+        val screens = listOf<Pair<String, @Composable () -> Unit>>(
+            "approval" to { ApprovalScreen(ApprovalState.Ready(request(), "Desk", trouble = trouble), 1100.0, ApprovalActions()) },
+            "code" to { ApprovalScreen(ApprovalState.Ready(request("grok_sign_in"), "Desk", needsCode = true), 1100.0, ApprovalActions()) },
+            "failed" to { ApprovalScreen(ApprovalState.Failed(trouble), 1100.0, ApprovalActions()) },
+            "unreadable" to { ApprovalScreen(ApprovalState.Unreadable("x"), 1100.0, ApprovalActions()) },
+            "over" to { ApprovalScreen(ApprovalState.Over("denied"), 1100.0, ApprovalActions()) },
+            "computers" to { ComputersScreen(Computers(listOf(pc, pc.copy(key = "b")), "a"), Link.Status(true), {}, {}, {}, {}, {}, {}, {}) },
+            "bar" to { ComputerBar("Desk", Link.Status(true)) {} }, "welcome" to { Welcome {} },
+            "stop" to { StopScreen(StopState(), {}, {}) }, "stopped" to { StopScreen(StopState(done = true), {}, {}) },
+            "sign in" to { SignInScreen(SignInState(), {}, {}) },
+            "find" to { PairScreen(PairState.Find(trouble), {}, {}, {}, { _, _ -> }, {}) },
+            "check" to { PairScreen(PairState.Check(link, problem = trouble), {}, {}, {}, { _, _ -> }, {}) })
+        var at by mutableStateOf(screens.first())
+        var font by mutableFloatStateOf(1f)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, font)) { CcuTheme { key(at) { at.second() } } }
+        }
+        for (f in listOf(0.85f, 1f)) for (s in screens) {
+            font = f
+            at = s
+            compose.waitForIdle()
+            val pressed = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()
+            assertTrue(s.first, pressed.isNotEmpty())
+            for (n in pressed) assertTrue("${s.first}: ${n.config} is ${n.size}", minOf(n.size.width, n.size.height) >= 48 * compose.density.density - 1)
+        }
+    }
+
     private val hook = "Add this to C:\\Users\\you\\.claude\\settings.json, under hooks:\n\n\"PreToolUse\": [\n  {\"hooks\": [{\"type\": \"command\", \"command\": \"ccu hook check\"}]}\n]"
 
     @Test fun `a hook says it changes a settings file and shows the whole text in monospace`() {
         approval("hook-on", ApprovalState.Ready(request("hook_on", hook, emptyMap(), "claude-code/check", "desktop"), "Desk"))
-        compose.onNodeWithText("The desktop app wants to add a hook to a settings file").assertExists()
+        compose.onNodeWithText("Install Permission check in Claude Code").assertExists()
         compose.onNodeWithText("This changes a settings file on your computer").assertExists()
         compose.onNodeWithText("This will run without asking you").assertDoesNotExist()
         compose.onNodeWithTag("message").assertTextEquals(hook)
@@ -377,7 +454,7 @@ class ScreensTest {
 
     @Test fun `a tool in a window shows the tool, the folder and the input in monospace`() {
         approval("window-tool", ApprovalState.Ready(request("window_tool", "{\n \"command\": \"npm install && npm test\"\n}", emptyMap(), "Bash", "claude-code"), "Desk"))
-        compose.onNodeWithText("Claude Code wants to use a tool in a window you opened").assertExists()
+        compose.onNodeWithText("Your Claude Code window wants to use Bash").assertExists()
         compose.onNodeWithText("Bash").assertExists()
         compose.onNodeWithText("Folder").assertExists()
         assertEquals(MessageStyle.fontFamily, style("message").fontFamily)

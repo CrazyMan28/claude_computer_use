@@ -65,6 +65,8 @@ android {
             all {
                 it.maxHeapSize = "2g"
                 it.systemProperty("ccu.repo", rootDir.parentFile.absolutePath)
+                // Some tests compare the app's words with these.
+                it.inputs.files(rootDir.parentFile.resolve("ui/test/titles.json"), rootDir.parentFile.resolve("ui/js/view.js"))
                 it.systemProperty("ccu.shots", layout.buildDirectory.dir("shots").get().asFile.absolutePath)
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
                 it.testLogging { events("passed", "failed", "skipped"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }

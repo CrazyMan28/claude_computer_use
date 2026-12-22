@@ -169,7 +169,7 @@ fun PairScreen(state: PairState, found: (String) -> Unit, back: () -> Unit, clos
         is PairState.Other -> {
             Emblem(Glyph.PHONE, palette.you)
             Title("Approve it on your other phone")
-            Body("A phone you already paired has to let this one in. Its screen shows a key. Only approve if it is exactly this one:")
+            Body("A phone you already paired has to let this one in. Compare the check code on its screen with this one. Approve only if they are the same:")
             Plate { Text(state.mark, color = palette.ink, style = MessageStyle.copy(fontSize = 26.sp, lineHeight = 34.sp)) }
             Body("Waiting. This page moves on by itself.", color = palette.soft)
         }

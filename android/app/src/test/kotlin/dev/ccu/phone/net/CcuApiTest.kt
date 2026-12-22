@@ -108,6 +108,18 @@ class CcuApiTest {
         assertEquals(Loaded.Over("voided"), api.load("r", "pc_x"))
     }
 
+    /** Read from the signed bytes, like on the screen that approves. What the state says next to them isn't signed. */
+    @Test fun `a notification has the title of the request itself`() = runBlocking {
+        suspend fun title(raw: String): String {
+            val b64 = java.util.Base64.getEncoder().encodeToString(raw.toByteArray())
+            routes["GET /v1/state"] = { MockResponse(body = """{"requests":[{"id":"r","kind":"tool","actor":"desktop","target":"x","expires":100,"raw":"$b64"}]}""") }
+            return api.waiting().single().title
+        }
+        val good = """{"v":1,"computer":"pc_x","id":"r","nonce":"n","policy_revision":"p","kind":"agent_start","actor":"codex","target":"codex-1","project":"","message":"m","limits":{"labels":{"codex-1":"Codex (work)"}},"created":1,"expires":100}"""
+        assertEquals("Codex wants to message Codex (work)", title(good))
+        for (odd in listOf(good.replace("agent_start", "brand_new"), good.replace("pc_x", "pc_y"), "junk", "")) assertEquals(odd, "A request is waiting", title(odd))
+    }
+
     @Test fun `the computer's clock decides, not this phone's`() = runBlocking {
         val raw = java.util.Base64.getEncoder().encodeToString(
             """{"v":1,"computer":"pc_x","id":"r","nonce":"n","policy_revision":"p","kind":"tool","actor":"g","target":"t","project":"","message":"m","limits":{},"created":10000,"expires":10600}""".toByteArray())
