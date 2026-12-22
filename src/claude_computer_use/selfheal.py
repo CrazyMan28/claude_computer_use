@@ -126,6 +126,8 @@ def run(tool: str, which: str, action: Callable[[], Any],
             break
         except Exception as exc:  # noqa: BLE001 — transient injection hiccups
             last_exc = exc
+            if getattr(exc, "no_retry", False):
+                break
             if attempt < _RETRIES:
                 time.sleep(_BACKOFF[min(attempt, len(_BACKOFF) - 1)])
     if last_exc is not None:
