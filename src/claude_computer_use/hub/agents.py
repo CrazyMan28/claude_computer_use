@@ -171,9 +171,16 @@ class Claude(Adapter):
 CODEX_CONFIG = """\
 # Written by ccu for this agent only. Your own Codex settings are not used here.
 cli_auth_credentials_store = "file"
-approval_policy = "untrusted"
 sandbox_mode = "workspace-write"
 web_search = "disabled"
+
+[history]
+persistence = "none"
+
+[features]
+remote_control = false
+remote_plugin = false
+tool_suggest = false
 
 [sandbox_workspace_write]
 network_access = false
@@ -207,6 +214,13 @@ class Codex(Adapter):
 
     def begin(self, message: str) -> None:
         def opened(r: dict) -> None:
+            box = r.get("sandbox") or {}
+            if (r.get("approvalPolicy") != "untrusted" or r.get("approvalsReviewer", "user") != "user"
+                    or box.get("type") != "workspaceWrite" or box.get("networkAccess") is not False
+                    or box.get("writableRoots")):
+                self.fail("Codex did not take ccu's safety settings, so it was stopped. "
+                          "This version of Codex may need a ccu update")
+                return
             self._thread = r["thread"]["id"]
             self.text(message)
 
@@ -236,7 +250,8 @@ class Codex(Adapter):
         elif method == "turn/completed":
             t = p.get("turn") or {}
             if t.get("status") == "failed":
-                self.fail(_short((t.get("error") or {}).get("message", "the turn failed")))
+                why = str((t.get("error") or {}).get("message", "the turn failed"))
+                self.fail("this Codex account is not signed in. Sign in under Setup" if "401" in why else _short(why))
             else:
                 self.turn_done()
 

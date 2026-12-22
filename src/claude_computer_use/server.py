@@ -44,6 +44,7 @@ from claude_computer_use.browser_bridge import bridge  # noqa: E402
 from claude_computer_use.config import load_config, role_token  # noqa: E402
 from claude_computer_use.hub import service as hub  # noqa: E402
 from claude_computer_use.security import api, device_api, listeners, policy  # noqa: E402
+from claude_computer_use.setup_tools import Setup  # noqa: E402
 from claude_computer_use.security.core import CoreError, ToolDenied, get_core  # noqa: E402
 
 SERVER_NAME = "ccu"
@@ -254,6 +255,23 @@ async def remove_phone(device_id: str):
                        message=f"Remove the phone {device['name']}. It can't approve anything after this.",
                        on_done=lambda o: o == "approved" and core.registry.remove(device_id))
     return {"status": "awaiting_approval", "id": rid}
+
+
+_setup = Setup(lambda: bridge.connected)
+
+
+@app.get("/v1/setup")
+async def setup_scan():
+    return await asyncio.to_thread(_setup.scan)
+
+
+@app.post("/v1/setup/{action}")
+async def setup_start(action: str):
+    try:
+        await asyncio.to_thread(_setup.start, action)
+    except (ValueError, OSError) as exc:
+        raise CoreError(str(exc)) from None
+    return {"status": "started"}
 
 
 # Mounted last so /health and /ws/extension win routing.

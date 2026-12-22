@@ -293,3 +293,36 @@ def test_codex_failure_says_why(rig):
     start(link, [["fail"]], kind="codex")
     (e,) = wait_for(lambda: link.of("exited"))
     assert e["ok"] is False and "no login" in e["why"]
+
+
+GOOD = {"approvalPolicy": "untrusted", "approvalsReviewer": "user",
+        "sandbox": {"type": "workspaceWrite", "writableRoots": [], "networkAccess": False}}
+
+
+@pytest.mark.parametrize("change", [
+    {"approvalPolicy": "never"}, {"approvalPolicy": None}, {"approvalsReviewer": "auto_review"},
+    {"sandbox": {"type": "dangerFullAccess"}}, {"sandbox": None},
+    {"sandbox": {**GOOD["sandbox"], "networkAccess": True}},
+    {"sandbox": {**GOOD["sandbox"], "writableRoots": ["C:\\"]}},
+])
+def test_codex_is_stopped_if_it_did_not_take_the_safety_settings(tmp_path, change):
+    def begin(result):
+        sent, failed = [], []
+        a = agents.Codex(tmp_path, [], sent.append, None, None, None, failed.append)
+        a.begin("hi")
+        a.receive({"id": 1, "result": {}})
+        a.receive({"id": 2, "result": {"thread": {"id": "t"}, **result}})
+        return failed, [m for m in sent if m.get("method") == "turn/start"]
+
+    failed, turns = begin(GOOD)
+    assert not failed and len(turns) == 1
+    failed, turns = begin({**GOOD, **change})
+    assert failed and "safety" in failed[0] and turns == []
+
+
+def test_codex_sign_in_problem_is_said_plainly(tmp_path):
+    failed = []
+    a = agents.Codex(tmp_path, [], lambda m: None, None, None, None, failed.append)
+    a.receive({"method": "turn/completed", "params": {"turn": {"status": "failed", "error": {
+        "message": "unexpected status 401 Unauthorized: Missing bearer"}}}})
+    assert "signed in" in failed[0]

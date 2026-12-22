@@ -26,7 +26,8 @@ CAN = {
     "claude": ["Read and edit files in its own copy of a project", "Run that project's test commands",
                "Ask you before any other command, the internet or files outside its copy"],
     "codex": ["Read and edit files in its own copy of a project", "Run that project's test commands",
-              "Ask you before any other command, the internet or files outside its copy"],
+              "Look at other files its account can read, without asking",
+              "Ask you before any other command, the internet or changes outside its copy"],
     "forge": ["Start, text and stop chats inside Forge", "Forge's own permission settings apply there"],
 }
 _broker: Broker | None = None

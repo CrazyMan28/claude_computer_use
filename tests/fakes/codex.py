@@ -27,7 +27,9 @@ for line in sys.stdin:
         out({"id": m["id"], "result": {"userAgent": "fake"}})
     elif m.get("method") == "thread/start":
         started = m["params"]
-        out({"id": m["id"], "result": {"thread": {"id": "th"}}})
+        out({"id": m["id"], "result": {
+            "thread": {"id": "th"}, "approvalPolicy": started["approvalPolicy"], "approvalsReviewer": "user",
+            "sandbox": {"type": "workspaceWrite", "writableRoots": [], "networkAccess": False}}})
     elif m.get("method") == "turn/start":
         out({"id": m["id"], "result": {"turn": {"id": "tu", "status": "inProgress", "items": []}}})
         ok = "completed"

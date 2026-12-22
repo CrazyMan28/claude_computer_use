@@ -1,0 +1,106 @@
+"""Finding agents on this computer, and the fixed list of things setup may run."""
+
+import json
+import sys
+
+import pytest
+
+from claude_computer_use import setup_tools as st
+from claude_computer_use.security import policy
+from policyhelp import edit
+
+
+@pytest.fixture
+def box(tmp_path, monkeypatch):
+    """A pretend computer: which programs exist and what they answer."""
+    monkeypatch.setenv("CCU_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("CCU_DATA_DIR", str(tmp_path / "data"))
+    policy._cache = None
+    ran, answers = [], {}
+
+    def run(argv, env=None):
+        ran.append((argv, env or {}))
+        for key, value in answers.items():
+            if key in " ".join(argv):
+                return value(env or {}) if callable(value) else value
+        return None
+
+    found = {"claude": ["C:\\c\\claude.exe"], "codex": ["C:\\x\\codex.exe"]}
+    monkeypatch.setattr(st, "_run", run)
+    monkeypatch.setattr(st, "agent_command", lambda kind: found.get(kind))
+    monkeypatch.setattr(st, "_which", lambda name: f"C:\\{name}.exe" if name in found else None)
+    monkeypatch.setattr(st, "_apps", lambda: found.get("apps", {}))
+    s = st.Setup(extension_connected=lambda: True)
+    s.found, s.answers, s.ran = found, answers, ran
+    yield s
+    policy._cache = None
+
+
+def item(setup, id_):
+    return next(i for i in setup.scan()["items"] if i["id"] == id_)
+
+
+def test_finds_cli_and_app_separately(box):
+    box.found["apps"] = {"claude_app": "1.2", "forge_app": None}
+    box.answers["claude.exe --version"] = "2.1.354 (Claude Code)"
+    box.answers["auth status"] = json.dumps({"loggedIn": True, "email": "me@x.y"})
+    cli, app = item(box, "claude"), item(box, "claude_app")
+    assert (cli["type"], cli["found"], cli["version"], cli["signed_in"]) == ("cli", True, "2.1.354", True)
+    assert (app["type"], app["found"]) == ("app", True)
+    assert "me@x.y" not in json.dumps(box.scan())
+
+
+def test_missing_tool_offers_only_its_install(box):
+    del box.found["claude"]
+    i = item(box, "claude")
+    assert i["found"] is False and [a["id"] for a in i["actions"]] == ["install_claude"]
+    assert i["actions"][0]["command"]  # shown to the owner before they click
+
+
+def test_each_codex_account_has_its_own_sign_in(box):
+    edit("agent_set", "codex-work", kind="codex", label="Codex (work)")
+    edit("agent_set", "codex-home", kind="codex", label="Codex (home)")
+    box.answers["login status"] = lambda env: "Logged in using ChatGPT" if "codex-work" in env["CODEX_HOME"] else None
+    assert item(box, "codex:codex-work")["signed_in"] is True
+    home = item(box, "codex:codex-home")
+    assert home["signed_in"] is False and home["actions"][0]["id"] == "signin_codex:codex-home"
+
+
+def test_broken_tools_do_not_break_the_scan(box):
+    box.answers["auth status"] = "not json"
+    box.answers["claude.exe --version"] = ""
+    i = item(box, "claude")
+    assert i["found"] is True and i["signed_in"] is None
+
+
+@pytest.mark.parametrize("bad", ["", "nope", "install_claude; calc", "signin_codex:../../x", "signin_codex:ghost"])
+def test_only_listed_actions_can_run(box, monkeypatch, bad):
+    monkeypatch.setattr(st, "_open", lambda *a, **k: pytest.fail("ran something"))
+    with pytest.raises(ValueError):
+        box.start(bad)
+
+
+def test_an_action_runs_once_at_a_time_and_reports_back(box, monkeypatch):
+    class P:
+        code = None
+
+        def poll(self):
+            return self.code
+
+    p, calls = P(), []
+    monkeypatch.setattr(st, "_open", lambda argv, env: calls.append((argv, env)) or p)
+    del box.found["claude"]
+    box.start("install_claude")
+    with pytest.raises(ValueError, match="already"):
+        box.start("install_claude")
+    assert item(box, "claude")["busy"] is True
+    p.code = 1
+    i = item(box, "claude")
+    assert i["busy"] is False and "failed" in i["last_result"].lower()
+    assert len(calls) == 1 and isinstance(calls[0][0], list)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows package list")
+def test_windows_installs_pin_the_exact_package(box):
+    for argv in st.INSTALLS.values():
+        assert argv[1] == "install" and "--exact" in argv and "--source" in argv
