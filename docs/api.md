@@ -2,9 +2,10 @@
 
 One JSON API, two doors:
 
-- **Desktop:** `http://127.0.0.1:<port>` (port and `desktop_token` in `~/.ccu/config.yaml`),
-  `Authorization: Bearer <desktop token>`. Never send an `Origin` header: call it
-  from the Electron main process, not a page. Can read, tighten, deny and *ask*.
+- **Desktop:** `http://127.0.0.1:<port>` (port and `desktop_token` in `~/.ccu/config.yaml`).
+  Every request and every answer is signed with that token, and nobody sends it: see
+  "Signing" below. Never send an `Origin` header: call it from the Electron main
+  process, not a page. Can read, tighten, deny and *ask*.
 - **Phone:** `https://<tailscale ip>:8834`, self-signed certificate pinned by the
   SHA-256 of its DER bytes. Can also approve, with a signature.
 
@@ -14,6 +15,28 @@ The phone door takes bodies up to 64 KiB.
 
 Both doors refuse a `Host` that isn't theirs (421) and any `Origin` (403). The desktop door's names are
 `127.0.0.1:<port>`, `localhost:<port>` and whatever the owner allowed; the phone door takes only an IP address.
+
+## Signing (desktop)
+
+While ccu is away, any program can take its port. So the app and the `ccu` command prove that they have
+the token without sending it, and believe only answers that prove the same. `mac` is HMAC-SHA256 with the
+token as its key, over the parts joined by `\n`, in hex.
+
+| Header | In a request |
+|---|---|
+| `x-ccu-nonce` | 32 random hex digits, good for one request |
+| `x-ccu-time` | seconds since 1970, at most 60 away from ccu's clock |
+| `x-ccu-body` | SHA-256 of the body in hex, also for an empty one |
+| `x-ccu-proof` | `mac("ask", method, path with its query, nonce, time, body hash)` |
+
+The answer carries `x-ccu-proof: mac("answer", nonce, status, SHA-256 of the body)`. `GET /v1/events` never
+ends, so its answer is signed as if it were empty; the events that follow arrive on that same connection.
+A 401 isn't signed.
+
+Send `POST /v1/hello` first and the real request on the same connection, never on a new one. Then a
+stranger doesn't get to see the request either. The hooks, the runner and the internet process use the
+same signing at `/hook/`, `/runner/` and `/hub/`, each with its own token. The code is in
+`src/claude_computer_use/proof.py` and `desktop/src/proof.js`.
 
 ## Pairing (phone)
 
@@ -37,7 +60,7 @@ base64 of DER ECDSA with SHA-256. Check that `computer` equals the paired one.
 |---|---|
 | `GET /v1/state` | Everything the UI shows, below |
 | `GET /v1/events` | Server-sent events: `ready`, `changed` (fetch state again), comments as heartbeat every 25 s |
-| `GET /v1/audit?limit=` | `{entries: [{ts, client, tool, outcome, reason, args}]}` newest first |
+| `GET /v1/audit?limit=` | `{entries: [{ts, client, tool, outcome, reason, args, target?, run?, request?}]}` newest first. `target` is the agent or tool it was about, `run` the run, `request` what the phone was asked. A sent message has `args: {to, length}`, never its text |
 | `POST /v1/change <op>` | `{status:"done"}` or `{status:"awaiting_approval", id}` |
 | `POST /v1/change {changes: [<op>, ...]}` | 1 to 20 operations, all or nothing, with one approval that lists everything they allow |
 | `GET /v1/requests/{id}` | `{status: awaiting_approval, approved, denied, voided or expired}` |

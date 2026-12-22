@@ -210,3 +210,49 @@ def test_an_error_in_ccu_is_still_ccus_own_answer(home, monkeypatch):
     monkeypatch.setattr(service.get_broker(), "events", lambda _e: 1 / 0)
     r = signed.call(c, "runner", "POST", "/runner/v1/events", {"events": []})
     assert r.status_code == 500 and r.headers["x-ccu-proof"]
+
+
+# ---- the desktop app and the ccu command
+
+def test_the_ccu_command_reaches_the_real_ccu(real):
+    from claude_computer_use import cli
+
+    assert cli._core("GET", "/v1/state")["me"] == "desktop"
+    assert cli._core("GET", "/v1/audit?limit=5")["entries"] == []
+    with pytest.raises(SystemExit, match="unknown request"):
+        cli._core("GET", "/v1/requests/a%20b")
+
+
+def test_a_stranger_gets_nothing_from_the_ccu_command(home, stranger):
+    from claude_computer_use import cli
+
+    with pytest.raises(ConnectionError):
+        cli._core("POST", "/v1/change", {"op": "lock"})
+    with pytest.raises(SystemExit, match="another program"):
+        cli._ask_core("POST", "/v1/change", {"op": "lock"})
+    assert cfg.role_token("desktop") not in repr(stranger.got) and "lock" not in repr(stranger.got)
+
+
+def test_the_event_stream_starts_at_once_and_is_signed(real):
+    import http.client
+
+    token = cfg.role_token("desktop")
+    nonce, headers = proof.sign(token, "GET", "/v1/events", b"")
+    conn = http.client.HTTPConnection("127.0.0.1", real, timeout=5)
+    conn.request("GET", "/v1/events", headers=headers)
+    r = conn.getresponse()
+    assert r.status == 200 and r.getheader("x-ccu-proof") == proof.answer(token, nonce, 200, b"")
+    assert r.fp.readline() == b"event: ready\n" or b"ready" in r.fp.readline()
+    conn.close()
+
+
+def test_what_follows_the_question_mark_is_signed_too(home):
+    from claude_computer_use import server
+
+    c = TestClient(server.app, base_url="http://127.0.0.1:8830")
+    _nonce, h = proof.sign(cfg.role_token("desktop"), "GET", "/v1/audit?limit=1", b"")
+    assert c.get("/v1/audit?limit=500", headers=h).status_code == 401
+    _nonce, h = proof.sign(cfg.role_token("desktop"), "GET", "/v1/audit?limit=1", b"")
+    assert c.get("/v1/audit?limit=1", headers=h).status_code == 200
+    for role in ("claude", "hook", "runner", "hub"):
+        assert signed.call(c, role, "GET", "/v1/state").status_code == 401

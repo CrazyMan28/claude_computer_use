@@ -193,10 +193,7 @@ def test_a_run_cannot_fill_up_the_sessions_of_everyone_else(client, monkeypatch)
 @pytest.mark.parametrize("path,role", [("/hub/v1/config", "hub"), ("/runner/v1/poll", "runner"), ("/v1/state", "desktop")])
 def test_a_web_page_is_refused_even_with_the_right_token(client, path, role):
     for origin, status in (({}, 200), ({"Origin": "https://evil.example"}, 403)):
-        if role == "desktop":
-            r = client.get(path, headers={"Authorization": f"Bearer {config.role_token(role)}", **origin})
-        else:
-            r = signed.call(client, role, *(("POST", path, {}) if "poll" in path else ("GET", path)), headers=origin)
+        r = signed.call(client, role, *(("POST", path, {}) if "poll" in path else ("GET", path)), headers=origin)
         assert r.status_code == status
 
 

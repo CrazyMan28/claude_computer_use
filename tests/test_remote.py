@@ -687,17 +687,16 @@ def test_hub_routes_take_only_the_hub_token_and_phone_routes_exist(tmp_path, mon
     from claude_computer_use import server
 
     c = TestClient(server.app, base_url="http://127.0.0.1:8830")
-    h = {r: {"Authorization": f"Bearer {cfg.role_token(r)}"} for r in ("hub", "runner", "desktop", "claude")}
     assert signed.call(c, "hub", "GET", "/hub/v1/config").status_code == 200
     for r in ("runner", "desktop", "claude"):
         assert signed.call(c, r, "GET", "/hub/v1/config").status_code == 401
-    assert c.get("/v1/state", headers=h["hub"]).status_code == 401
-    st = c.get("/v1/state", headers=h["desktop"]).json()
+    assert c.get("/v1/state", auth=signed.As("hub")).status_code == 401
+    st = c.get("/v1/state", auth=signed.As("desktop")).json()
     assert st["remote"]["on"] is False and st["remote"]["blocked"] and st["screen"]["on"] is False
-    assert c.post("/v1/remote", json={"on": True, "minutes": 60}, headers=h["desktop"]).status_code == 400
-    assert c.post("/v1/remote", json={"on": False}, headers=h["desktop"]).json() == {"status": "done"}
-    assert c.post("/v1/screen", json={"on": False}, headers=h["desktop"]).json() == {"status": "done"}
-    assert c.post("/v1/signin/lookup", json={"code": "x"}, headers=h["desktop"]).status_code == 404
+    assert c.post("/v1/remote", json={"on": True, "minutes": 60}, auth=signed.As("desktop")).status_code == 400
+    assert c.post("/v1/remote", json={"on": False}, auth=signed.As("desktop")).json() == {"status": "done"}
+    assert c.post("/v1/screen", json={"on": False}, auth=signed.As("desktop")).json() == {"status": "done"}
+    assert c.post("/v1/signin/lookup", json={"code": "x"}, auth=signed.As("desktop")).status_code == 404
     policy._cache = None
 
 

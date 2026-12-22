@@ -37,7 +37,7 @@ from pathlib import Path
 
 from claude_computer_use import __version__
 from claude_computer_use import config as cfgmod
-from claude_computer_use import native_host
+from claude_computer_use import native_host, proof
 
 MCP_NAME = "ccu"
 # HKCU\...\Run value: per-user autostart, no admin, no task time limits.
@@ -107,26 +107,23 @@ def _core(method: str, path: str, body: dict | None = None, timeout: float = 10)
 def _fetch(method: str, path: str, body: dict | None = None, timeout: float = 10) -> bytes:
     """Call the running server as this computer's owner. ConnectionError if it's down."""
     port = int(cfgmod.load_config()["port"])
-    req = urllib.request.Request(
-        f"http://127.0.0.1:{port}{path}", method=method,
-        data=None if body is None else json.dumps(body).encode(),
-        headers={"Authorization": f"Bearer {cfgmod.role_token('desktop')}", "Content-Type": "application/json"})
+    status, raw = proof.ask(port, cfgmod.role_token("desktop"), method, path,
+                            b"" if body is None else json.dumps(body).encode(), timeout)
+    if status == 200:
+        return raw
     try:
-        with _direct(req, timeout=timeout) as r:
-            return r.read()
-    except urllib.error.HTTPError as exc:
-        try:
-            why = json.loads(exc.read().decode())["error"]
-        except (ValueError, KeyError, TypeError):
-            why = f"the server answered {exc.code}"
-        raise SystemExit(f"ccu: {why}") from None
-    except (urllib.error.URLError, OSError) as exc:
-        raise ConnectionError(str(exc)) from None
+        why = json.loads(raw)["error"]
+    except (ValueError, KeyError, TypeError):
+        why = f"the server answered {status}"
+    raise SystemExit(f"ccu: {why}")
 
 
 def _ask_core(method: str, path: str, body: dict | None = None) -> dict:
     try:
         return _core(method, path, body)
+    except proof.Stranger:
+        raise SystemExit("ccu: another program answers on ccu's port, or ccu was started with other keys. "
+                         "Nothing was sent to it. Restart ccu, then try again") from None
     except ConnectionError:
         raise SystemExit("ccu: the server isn't running. Start it with `ccu start`, then try again") from None
 

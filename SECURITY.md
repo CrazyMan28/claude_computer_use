@@ -53,8 +53,8 @@ before, so `ccu audit --verify` shows if the log was edited.
 
 ### ccu's own programs
 
-The hooks, the program that runs the agents and the one that faces the internet talk
-to ccu on this computer. They never send their token. Both sides sign what they say
+The desktop app, the `ccu` command, the hooks, the program that runs the agents and the
+one that faces the internet talk to ccu on this computer. They never send their token. Both sides sign what they say
 with it, once, and what isn't signed isn't believed. So a program that takes ccu's
 port while ccu is away learns nothing and can't say yes for you. When the program that
 runs the agents hears a stranger there, it ends all of them at once, because one of
@@ -130,8 +130,8 @@ at first. Names in it are agents, your own Claude Code and Codex windows, and Gr
   going forever.
 - **Where it comes from:** your phone and the window show which app started the
   agent that writes, for example Grok.
-- Every message is in the log. When you end a rule, messages on their way are held
-  back.
+- The log has who wrote to whom, when and how much, but not what. When you end a
+  rule, messages on their way are held back.
 
 ### Your own Claude Code and Codex windows
 
@@ -205,8 +205,8 @@ talk it into something. Stay and watch.
 ## Known limits
 
 - A program running as you can do what you can do, including to ccu.
-- Claude Code, Codex and the desktop app send ccu a token, because that is how those
-  programs work. If another program takes ccu's port while ccu is away, they send it
+- Claude Code, Codex and the browser extension send ccu a token, because that is how
+  they connect. If another program takes ccu's port while ccu is away, they send it
   there. ccu can't start then, and `ccu setup --rotate-token` makes the old ones useless.
 - Running a project's tests runs code an agent wrote, as `ccu-agents`. That code
   can reach that account's runner token and agent sign-ins.

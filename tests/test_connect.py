@@ -9,6 +9,7 @@ from claude_computer_use import config as cfg
 from claude_computer_use.hub import connect
 from claude_computer_use.security import core as coremod
 from claude_computer_use.security import device_api, policy
+import signed
 from fakephone import Phone
 
 MINE = '''# my notes
@@ -30,8 +31,8 @@ def desk(tmp_path, monkeypatch):
     policy._cache = None
     from claude_computer_use import server
 
-    c = TestClient(server.app, base_url="http://127.0.0.1:8830",
-                   headers={"Authorization": f"Bearer {cfg.role_token('desktop')}"})
+    c = TestClient(server.app, base_url="http://127.0.0.1:8830")
+    c.auth = signed.As("desktop")
     c.core, c.phone, c.file = coremod.get_core(), Phone(), tmp_path / "codex" / "config.toml"
     c.phone.pair(c.core.registry)
     c.file.parent.mkdir()
