@@ -1,0 +1,67 @@
+"""Who else on this computer can open our files."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SYSTEM, ADMINS = "S-1-5-18", "S-1-5-32-544"
+_INSTALLER = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+
+
+def _me() -> str:
+    import win32api
+    import win32security as w
+
+    token = w.OpenProcessToken(win32api.GetCurrentProcess(), 0x8)
+    return w.ConvertSidToStringSid(w.GetTokenInformation(token, w.TokenUser)[0])
+
+
+def others(path: Path) -> list[str]:
+    """Accounts besides the owner and the system that were given access."""
+    if sys.platform != "win32":
+        return ["other users"] if Path(path).stat().st_mode & 0o077 else []
+    import win32security as w
+
+    dacl = w.GetFileSecurity(str(path), w.DACL_SECURITY_INFORMATION).GetSecurityDescriptorDacl()
+    if dacl is None:
+        return ["S-1-1-0"]
+    ok = {SYSTEM, ADMINS, _me(), "S-1-3-0", "S-1-3-4"}
+    found = {w.ConvertSidToStringSid(dacl.GetAce(i)[-1]) for i in range(dacl.GetAceCount())}
+    return sorted(found - ok)
+
+
+def close(path: Path) -> None:
+    """Take that access away, here and below."""
+    path = Path(path)
+    if sys.platform != "win32":
+        for p in [path, *path.rglob("*")]:
+            os.chmod(p, 0o700 if p.is_dir() else 0o600)
+        return
+    who = others(path)
+    icacls(path, "/inheritance:d")
+    for sid in who:
+        icacls(path, "/remove", f"*{sid}", "/T", "/C")
+
+
+def icacls(path: Path, *args: str) -> None:
+    r = subprocess.run([str(Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "icacls.exe"), str(path),
+                        *args, "/Q"], capture_output=True, text=True, creationflags=0x08000000)
+    if r.returncode:
+        raise OSError(f"could not change who may open {path}")
+
+
+def admin_owned(path: Path) -> bool:
+    """Only an administrator can have put this file here."""
+    try:
+        if sys.platform != "win32":
+            s = Path(path).stat()
+            return s.st_uid == 0 and not s.st_mode & 0o022
+        import win32security as w
+
+        sid = w.GetFileSecurity(str(path), w.OWNER_SECURITY_INFORMATION).GetSecurityDescriptorOwner()
+        return w.ConvertSidToStringSid(sid) in (SYSTEM, ADMINS, _INSTALLER)
+    except Exception:  # noqa: BLE001 - unreadable means no
+        return False

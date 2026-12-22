@@ -17,6 +17,7 @@ from collections import deque
 from typing import Any, Callable, Optional
 
 from claude_computer_use import config as cfgmod
+from claude_computer_use.hub import isolation
 from claude_computer_use.security import audit, policy
 from claude_computer_use.security.core import Core, CoreError
 
@@ -95,7 +96,7 @@ class Remote:
     def _blocked(self) -> Optional[str]:
         pol = policy.load_policy()
         if not self.isolated():
-            return "Needs a separate account first. Run ccu isolate as administrator"
+            return isolation.problem() or "Needs a separate account first. Run ccu isolate as administrator"
         if pol.get("kill_switch"):
             return "ccu is locked"
         if not pol["hub"]["enabled"]:

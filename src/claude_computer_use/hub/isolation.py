@@ -1,7 +1,295 @@
-"""Whether agents and the public server run under their own accounts."""
+"""Separate accounts for the internet-facing server and for the agents.
+
+ccu-hub answers the internet and can reach nothing but this computer's loopback.
+ccu-agents runs the agents. Both run a copy of ccu that only administrators can
+change, and each can read only its own token. Core trusts none of this by word:
+it looks for a marker that only an administrator can have written.
+"""
 
 from __future__ import annotations
 
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Optional
+
+from claude_computer_use import __version__
+from claude_computer_use import config as cfgmod
+from claude_computer_use.security import files
+
+WIN = sys.platform == "win32"
+ROOT = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "ccu" if WIN else Path("/opt/ccu")
+SCRIPT = Path(__file__).with_name("isolate.ps1")
+HUB, AGENTS = "ccu-hub", "ccu-agents"
+_cached: tuple[float, Optional[str]] | None = None
+_admin_owned = files.admin_owned
+
+
+def problem() -> Optional[str]:
+    """Why the separate accounts don't count right now, or None."""
+    global _cached
+    if _cached is None or time.monotonic() - _cached[0] > 5:
+        _cached = (time.monotonic(), _look())
+    return _cached[1]
+
+
+def _look() -> Optional[str]:
+    mark = ROOT / "isolated.json"
+    if not mark.exists():
+        return "Needs a separate account first. Run ccu isolate as administrator"
+    if not _admin_owned(mark):
+        return "The separate account setup wasn't made by an administrator. Run ccu isolate again"
+    try:
+        version = json.loads(mark.read_text(encoding="utf-8"))["version"]
+    except (OSError, ValueError, KeyError, TypeError):
+        version = None
+    return None if version == __version__ else "ccu was updated. Run ccu isolate again as administrator"
+
 
 def isolated() -> bool:
-    return False
+    return problem() is None
+
+
+def in_copy() -> bool:
+    return Path(sys.prefix).is_relative_to(ROOT)
+
+
+def python() -> Path:
+    return ROOT / "python" / ("python.exe" if WIN else "bin/python3")
+
+
+# ------------------------------------------------------------------ files
+
+def copy_runtime() -> None:
+    """Python, our dependencies and ccu itself, under ROOT."""
+    import mcp
+
+    import claude_computer_use
+
+    target, base = ROOT / "python", Path(sys.base_prefix)
+    if target.exists():
+        shutil.rmtree(target)
+    ROOT.mkdir(parents=True, exist_ok=True)
+    if WIN or base not in (Path("/usr"), Path("/usr/local")):
+        skip = shutil.ignore_patterns("site-packages", "__pycache__", "Doc", "Scripts", "tcl", "test", "idlelib",
+                                      "tkinter", "include", "libs", "*.pdb")
+        shutil.copytree(base, target, ignore=skip, symlinks=not WIN)
+    else:
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(target)], check=True)
+    lib = target / "Lib" if WIN else target / "lib" / f"python{sys.version_info[0]}.{sys.version_info[1]}"
+    site = lib / "site-packages"
+    # An editable install would point back at files the owner's account can change.
+    skip = shutil.ignore_patterns("__pycache__", "*claude_computer_use*", "__editable__*", "pytest*", "_pytest", "pip")
+    shutil.copytree(Path(mcp.__file__).parents[1], site, ignore=skip, dirs_exist_ok=True)
+    shutil.copytree(Path(claude_computer_use.__file__).parent, site / "claude_computer_use",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+
+
+def copy_agents() -> list[str]:
+    """The agent programs, because the new account can't see the owner's."""
+    from claude_computer_use.hub.agents import command
+
+    done = []
+    for kind in ("claude", "codex"):
+        cmd = command(kind)
+        if not cmd:
+            continue
+        src, dst = Path(cmd[0]).resolve(), ROOT / "agents" / kind
+        if dst.exists():
+            shutil.rmtree(dst)
+        dst.mkdir(parents=True)
+        name = kind + (".exe" if WIN else "")
+        if kind == "codex" and WIN:  # it has helpers next to it
+            shutil.copytree(src.parent, dst, dirs_exist_ok=True)
+        else:
+            shutil.copy2(src, dst / name)
+        done.append(kind)
+    return done
+
+
+def settings(port: int) -> dict[str, dict]:
+    hub, ag = ROOT / "state" / "hub", ROOT / "state" / "agents"
+    return {"hub": {"port": port, "token": cfgmod.role_token("hub"), "data": str(hub)},
+            "agents": {"port": port, "token": cfgmod.role_token("runner"), "runs": str(ag / "runs"),
+                       "homes": str(ag / "homes")}}
+
+
+def _write_settings(port: int) -> None:
+    for name, s in settings(port).items():
+        d = ROOT / "state" / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "settings.json").write_text(json.dumps(s), encoding="utf-8")
+
+
+def _own(path: Path, *flags: str) -> None:
+    files.icacls(path, "/setowner", f"*{files.ADMINS}", *flags)
+
+
+def _protect() -> None:
+    """Everyone may run the copy, only administrators may change it, and each state folder has one reader."""
+    full = [f"*{s}:(OI)(CI)F" for s in (files.SYSTEM, files.ADMINS)]
+    _own(ROOT, "/T", "/C")
+    files.icacls(ROOT, "/inheritance:r", "/grant:r", *full, "*S-1-5-32-545:(OI)(CI)RX")
+    files.icacls(ROOT / "state", "/inheritance:r", "/grant:r", *full, "*S-1-5-32-545:RX")
+    for name, who in (("hub", HUB), ("agents", AGENTS)):
+        files.icacls(ROOT / "state" / name, "/inheritance:r", "/grant:r", *full, f"{who}:(OI)(CI)M")
+
+
+# ------------------------------------------------------------------ Windows
+
+def _powershell(step: str, data: dict) -> None:
+    ps = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    # Passwords go through stdin, so they never show up in a process list.
+    r = subprocess.run([str(ps), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SCRIPT), "-Step", step],
+                       input=json.dumps(data), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if r.returncode:
+        raise OSError(f"{step}: {r.stdout.strip()[-600:]}")
+
+
+def _grant_logon(name: str) -> None:
+    import win32security as w
+
+    sid = w.LookupAccountName(None, name)[0]
+    policy = w.LsaOpenPolicy(None, w.POLICY_ALL_ACCESS)
+    try:
+        w.LsaAddAccountRights(policy, sid, ("SeBatchLogonRight", "SeDenyNetworkLogonRight",
+                                            "SeDenyRemoteInteractiveLogonRight"))
+    finally:
+        w.LsaClose(policy)
+
+
+def _script_data(passwords: dict[str, str]) -> dict:
+    return {"root": str(ROOT), "python": str(python()), "passwords": passwords}
+
+
+# ------------------------------------------------------------------ Linux
+
+def linux_units() -> dict[str, str]:
+    def unit(name: str, module: str, state: str, extra: str) -> str:
+        d = f"{ROOT.as_posix()}/state/{state}"
+        return f"""[Unit]
+Description=ccu {state}
+After=network.target
+
+[Service]
+User={name}
+ExecStart={python().as_posix()} -I -m claude_computer_use.hub.{module} --settings {d}/settings.json
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+ReadWritePaths={d}
+{extra}
+[Install]
+WantedBy=multi-user.target
+"""
+    return {f"{HUB}.service": unit(HUB, "public_main", "hub", "IPAddressDeny=any\nIPAddressAllow=localhost\n"),
+            f"{AGENTS}.service": unit(AGENTS, "runner", "agents",
+                                      "IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 "
+                                      f"100.64.0.0/10\nEnvironment=HOME={ROOT.as_posix()}/state/agents/home\n")}
+
+
+def _sh(*argv: str, check: bool = True) -> None:
+    subprocess.run(argv, check=check)
+
+
+def _linux(port: int, copy: bool) -> None:
+    for n in (HUB, AGENTS):
+        if subprocess.run(["id", n], capture_output=True).returncode:
+            _sh("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", n)
+        _sh("systemctl", "stop", n, check=False)
+    if copy:
+        copy_runtime()
+        copy_agents()
+    _write_settings(port)
+    (ROOT / "state" / "agents" / "home").mkdir(exist_ok=True)
+    _sh("chown", "-R", "root:root", str(ROOT))
+    _sh("chmod", "-R", "u=rwX,go=rX", str(ROOT))
+    for name, who in (("hub", HUB), ("agents", AGENTS)):
+        d = str(ROOT / "state" / name)
+        _sh("chown", "-R", f"{who}:{who}", d)
+        _sh("chmod", "-R", "u=rwX,go=", d)
+    for name, text in linux_units().items():
+        Path("/etc/systemd/system", name).write_text(text, encoding="utf-8")
+    _sh("systemctl", "daemon-reload")
+    _sh("systemctl", "enable", "--now", HUB, AGENTS)
+
+
+# ------------------------------------------------------------------ the whole thing
+
+def isolate(port: int, copy: bool = True) -> dict[str, str]:
+    """Safe to run again. Returns the new passwords, which are kept nowhere."""
+    global _cached
+    _cached = None
+    mark = ROOT / "isolated.json"
+    mark.unlink(missing_ok=True)  # nothing counts until every step has worked
+    passwords = {n: secrets.token_urlsafe(36) + "aA1!" for n in (HUB, AGENTS)}
+    if WIN:
+        _powershell("accounts", _script_data(passwords))
+        for n in passwords:
+            _grant_logon(n)
+        if copy:
+            copy_runtime()
+            copy_agents()
+        _write_settings(port)
+        _protect()
+        _powershell("services", _script_data(passwords))
+    else:
+        _linux(port, copy)
+    mark.write_text(json.dumps({"version": __version__}), encoding="utf-8")
+    if WIN:
+        _own(mark)
+    _cached = None
+    return passwords
+
+
+def sign_in_command(agent: str, kind: str) -> list[str]:
+    """What signs an agent in as ccu-agents, in a window the owner can see."""
+    from claude_computer_use.hub.agents import Codex
+
+    exe = str(ROOT / "agents" / kind / (kind + (".exe" if WIN else "")))
+    if kind == "claude":
+        return [exe, "auth", "login"]
+    home = Codex.env(ROOT / "state" / "agents" / "homes" / agent)["CODEX_HOME"]
+    if WIN:
+        return ["cmd.exe", "/c", f'set "CODEX_HOME={home}" && "{exe}" login']
+    return ["env", f"CODEX_HOME={home}", exe, "login"]
+
+
+def sign_in(passwords: dict[str, str], agent: str, kind: str) -> None:
+    argv = sign_in_command(agent, kind)
+    if WIN:
+        _powershell("signin", {**_script_data({AGENTS: passwords[AGENTS]}), "file": argv[0],
+                               "args": subprocess.list2cmdline(argv[1:]) if kind == "claude" else f"/c {argv[2]}"})
+    else:
+        d = ROOT / "state" / "agents"
+        _sh("chown", "-R", f"{AGENTS}:{AGENTS}", str(d))
+        _sh("runuser", "-u", AGENTS, "--", "env", f"HOME={d.as_posix()}/home", *argv)
+
+
+def undo() -> None:
+    global _cached
+    (ROOT / "isolated.json").unlink(missing_ok=True)
+    if WIN:
+        _powershell("undo", _script_data({HUB: "", AGENTS: ""}))
+    else:
+        for n in (HUB, AGENTS):
+            _sh("systemctl", "disable", "--now", n, check=False)
+            Path("/etc/systemd/system", f"{n}.service").unlink(missing_ok=True)
+            _sh("userdel", n, check=False)
+        _sh("systemctl", "daemon-reload")
+    for part in ("python", "agents", "state"):
+        shutil.rmtree(ROOT / part, ignore_errors=True)
+    _cached = None

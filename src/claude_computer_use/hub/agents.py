@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from claude_computer_use import __version__
+from claude_computer_use.hub import isolation
 
 CLAUDE_TOOLS = "Read,Edit,Write,Glob,Grep,Bash"
 _FILE_TOOLS = {"Read", "Edit", "Write"}
@@ -26,6 +27,9 @@ def command(kind: str) -> Optional[list[str]]:
     computer's ``claude`` wrapper can send work to another machine."""
     home = Path.home()
     exe = ".exe" if sys.platform == "win32" else ""
+    if isolation.in_copy():  # only the copy an administrator made
+        p = isolation.ROOT / "agents" / kind / f"{kind}{exe}"
+        return [str(p)] if kind in ("claude", "codex") and p.is_file() else None
     if kind == "claude":
         found = [home / ".local" / "bin" / f"claude{exe}", Path("/usr/local/bin/claude"), Path("/usr/bin/claude")]
         extra: list[str] = []

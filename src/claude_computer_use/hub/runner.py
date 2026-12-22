@@ -245,15 +245,17 @@ class HttpLink:
 
 
 def main() -> None:
-    """Settings arrive on stdin, so the token is never on a command line."""
-    cfg = json.loads(sys.stdin.readline())
+    """Settings arrive on stdin, or in the file a service names, so the token is never on a command line."""
+    service = sys.argv[1:2] == ["--settings"]
+    cfg = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8") if service else sys.stdin.readline())
     runner = Runner(HttpLink(int(cfg["port"]), cfg["token"]), Path(cfg["runs"]), Path(cfg["homes"]))
 
     def parent_gone() -> None:
         sys.stdin.read()
         runner.close()
 
-    threading.Thread(target=parent_gone, daemon=True).start()
+    if not service:
+        threading.Thread(target=parent_gone, daemon=True).start()
     runner.loop()
 
 

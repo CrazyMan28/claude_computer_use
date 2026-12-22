@@ -145,6 +145,24 @@ def _elevated() -> bool:
     return os.geteuid() == 0
 
 
+def close_files() -> bool:
+    """Shut other accounts out of our files. If one could read the tokens, replace them."""
+    from claude_computer_use.security import files
+
+    here = cfgmod.config_dir()
+    if not here.exists():
+        return False
+    exposed = bool(files.others(here) or (cfgmod.config_file().exists() and files.others(cfgmod.config_file())))
+    for d in (here, cfgmod.data_dir()):
+        if d.exists() and files.others(d):
+            files.close(d)
+    if exposed:
+        if files.others(cfgmod.config_file()):
+            files.close(cfgmod.config_file())
+        cfgmod.rotate_token()
+    return exposed
+
+
 def _port_free(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         if not IS_WIN:
@@ -416,6 +434,9 @@ def print_extension_steps(open_browser: bool) -> None:
 def cmd_setup(args) -> int:
     print(f"Claude Computer Use v{__version__} — setup")
     cfg = cfgmod.load_config()
+    if close_files():
+        cfg = cfgmod.load_config()
+        _ok("other accounts could read ccu's tokens: access removed and every token replaced")
     port = args.port or choose_port(int(cfg["port"]))
     if port in RESERVED_PORTS:
         raise SystemExit(f"port {port} is reserved for other local agents; pick another")
@@ -493,6 +514,16 @@ def cmd_doctor(args) -> int:
         _ok(f"extension files at {extension_dir()}")
     else:
         _warn("extension files missing — run `ccu setup`")
+    from claude_computer_use.hub import isolation
+    from claude_computer_use.security import files
+
+    if files.others(cfgmod.config_dir()):
+        _fail("another account on this computer can read ccu's tokens — run `ccu setup`")
+        bad += 1
+    if isolation.problem():
+        _info(f"Grok can't connect yet: {isolation.problem()}")
+    else:
+        _ok("agents and Grok's server run under their own accounts")
     print()
     print("All good." if not bad else f"{bad} problem(s) found.")
     return 1 if bad else 0
@@ -667,6 +698,37 @@ def cmd_reset_phones(args) -> int:
     return 0
 
 
+def cmd_isolate(args) -> int:
+    from claude_computer_use.hub import isolation
+    from claude_computer_use.security import policy
+
+    if not _elevated():
+        raise SystemExit("ccu: run this from a terminal opened as administrator")
+    if not cfgmod.config_file().exists():
+        raise SystemExit("ccu: no ccu setup found for this account. Open the administrator terminal as yourself")
+    if args.undo:
+        isolation.undo()
+        print("The separate accounts are gone. Grok can't connect, and agents need your OK to run as you.")
+        return 0
+    agents = {n: a["kind"] for n, a in policy.load_policy()["hub"]["agents"].items()
+              if a.get("kind") in ("claude", "codex")}
+    if args.sign_in and args.sign_in != "claude" and args.sign_in not in agents:
+        raise SystemExit(f"ccu: no agent named {args.sign_in}. You have: {', '.join(agents) or 'none yet'}")
+    print("Setting up the separate accounts. This copies ccu, so it can take a few minutes…", flush=True)
+    passwords = isolation.isolate(int(cfgmod.load_config()["port"]), copy=not args.sign_in or not isolation.python().exists())
+    _ok("ccu-hub answers the internet and can't reach your files or network")
+    _ok("ccu-agents runs the agents and can't reach your files or home network")
+    if args.sign_in:
+        kind = agents.get(args.sign_in, "claude")
+        print("A window opens now. Follow it to sign in; paste its link into your browser if none opens.", flush=True)
+        isolation.sign_in(passwords, args.sign_in, kind)
+        _ok(f"{args.sign_in} is signed in")
+    else:
+        for n in agents or {"claude": ""}:
+            _info(f"next, sign in: ccu isolate --sign-in {n}")
+    return 0
+
+
 def cmd_lock(args) -> int:
     from claude_computer_use.security import audit, policy
 
@@ -739,6 +801,11 @@ def build_parser() -> argparse.ArgumentParser:
     pp.set_defaults(fn=cmd_pair_phone)
     sub.add_parser("reset-phones", help="lost phone: remove every phone (needs administrator)").set_defaults(
         fn=cmd_reset_phones)
+
+    iso = sub.add_parser("isolate", help="run agents and Grok's server under their own accounts (needs administrator)")
+    iso.add_argument("--sign-in", metavar="AGENT", help="sign an agent in under its new account")
+    iso.add_argument("--undo", action="store_true", help="remove the accounts again")
+    iso.set_defaults(fn=cmd_isolate)
 
     sub.add_parser("lock", help="emergency stop: stop agents and refuse every call").set_defaults(fn=cmd_lock, on=True)
     sub.add_parser("unlock", help="let agents work again (approve on your phone)").set_defaults(fn=cmd_lock, on=False)
