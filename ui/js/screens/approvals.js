@@ -1,6 +1,6 @@
 import { h } from '../dom.js';
 import { toolMode, tierMode } from '../rules.js';
-import { hm, kindWords, own, preview, requestTitle, saysAll, TIER, timeLeft, visible, WORD } from '../view.js';
+import { hm, kindWords, own, preview, requestTitle, saysAll, shown, TIER, timeLeft, WORD, wrote } from '../view.js';
 import { code, icon, text } from '../parts.js';
 
 /** The phone's first page. Saying yes or no happens in the phone's own screen, which shows and signs the request. */
@@ -18,14 +18,18 @@ function facts(c, r, p) {
   return [p?.project && [r.kind === 'window_tool' ? 'Folder' : 'Project', text(p.project)], r.kind === 'tool' && ['Tool', code(r.target)], tier && own(TIER, tier) && ['Group', `${TIER[tier].name}${mode ? `, set to ${WORD[mode]}` : ''}`], Array.isArray(can) && can.length > 0 && ['It can', can.map((x, i) => h('p', { key: i }, text(x)))], p?.minutes && ['Time limit', hm(p.minutes * 60)]].filter(Boolean);
 }
 
+/** The message in a box of its own, with whose words it is above it. */
+export const says = (c, r, said) => [h('p', { class: 'by', key: 'by' }, wrote(c.st, r)), h(typed.includes(r.kind) ? 'pre' : 'p', { class: 'box', key: 'box' }, text(said)),
+  shown(said).some((p) => p.hidden) && h('p', { class: 'note', key: 'odd' }, 'This has hidden characters or long gaps. They are marked in yellow.')];
+
 function card(c, r) {
   const p = preview(r), title = requestTitle(c.st, r), signIn = r.kind === 'grok_sign_in', said = !signIn && !saysAll(c.st, r) && p?.message, list = facts(c, r, p);
   return h('section', { class: 'ask0', key: r.id, 'aria-labelledby': `rq-${r.id}` },
     h('div', { class: 'kd' }, h('span', {}, kindWords(r)), h('span', { class: 'left' }, timeLeft(r.expires, c.now))),
     h('h2', { id: `rq-${r.id}`, tabindex: '-1' }, title),
     signIn && h('p', {}, "Type the code from Grok's own page. If you didn't start this yourself just now, deny it."),
-    said && (typed.includes(r.kind) ? h('pre', {}, text(said)) : h('p', { class: 'q' }, text(said))),
+    said && says(c, r, said),
     list.length > 0 && h('dl', {}, list.map(([k, v]) => [h('dt', { key: k }, k), h('dd', { key: `${k}-is` }, v)])),
     h('div', { class: 'acts' }, signIn && h('button', { class: 'btn y', key: 'code', on: { click: () => c.ccu.openSignIn() } }, 'Enter the code'),
-      h('button', { class: `btn${signIn ? '' : ' y'}`, key: 'open', 'aria-label': `Approve or deny: ${visible(title)}`, on: { click: () => c.ccu.openApproval(r.id) } }, 'Approve or deny')));
+      h('button', { class: `btn${signIn ? '' : ' y'}`, key: 'open', 'aria-label': `Review: ${title}`, on: { click: () => c.ccu.openApproval(r.id) } }, 'Review')));
 }

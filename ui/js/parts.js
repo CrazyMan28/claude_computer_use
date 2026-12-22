@@ -1,8 +1,8 @@
 // The controls every page is built from. None of them know what a rule means.
 
 import { h } from './dom.js';
-import { MODES, switchView } from './rules.js';
-import { own, visible, WORD } from './view.js';
+import { blocked, MODES, switchView } from './rules.js';
+import { own, shown, visible, WORD } from './view.js';
 
 const ICONS = {
   connections: 'M7.5 12.5l5-5M8.5 5.5l1.6-1.6a3.5 3.5 0 0 1 5 5l-1.6 1.6M11.5 14.5l-1.6 1.6a3.5 3.5 0 0 1-5-5l1.6-1.6',
@@ -15,16 +15,20 @@ const ICONS = {
   stop: 'M7 3h6l4 4v6l-4 4H7l-4-4V7zM8 8h4v4H8z', stopped: 'M7 3h6l4 4v6l-4 4H7l-4-4V7z',
   in: 'M4.5 10.5l3.7 3.7 7.3-8', no: 'M10 5v10M5 10h10', bad: 'M10 3.5l7 12.5H3zM10 8.2v3.6M10 13.8v.1',
   wait: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM10 6.2V10l2.600 1.700', other: 'M5.5 9h9v7h-9zM7.5 9V6.5a2.5 2.500 0 0 1 5 0V9',
+  unknown: 'M7.6 7.700a2.400 2.400 0 1 1 3.500 2.100c-.75.4-1.100.85-1.100 1.700M10 14.200v.1',
   back: 'M12 4.500L6.500 10l5.500 5.500', fold: 'M8 5l5 5-5 5', down: 'M5 8l5 5 5-5',
 };
-ICONS.modes = ICONS.permissions;
+ICONS.modes = ICONS.permissions; ICONS.off = ICONS.bad;
 export const icon = (name, small) => h('svg', { class: small ? 's' : null, viewBox: '0 0 20 20', 'aria-hidden': 'true' }, h('path', { d: ICONS[name] }));
 
 /** Empty and stopped, half and dashed, full and solid: the three can be told apart without colour. */
 const GLYPH = { off: 'M6.7 10h6.6', ask: 'M10 3a7 7 0 0 1 0 14z', allow: 'M6.7 10.4l2.3 2.3 4.3-5' };
 export const glyph = (mode) => h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' }, h('circle', { class: 'r', cx: 10, cy: 10, r: 7 }), h('path', { class: 'i', d: GLYPH[mode] }));
 
-export const text = (v) => h('bdi', {}, visible(v));
+/** Words from outside. What ccu had to spell out is marked, so nobody can type the same and pass for it. */
+export const text = (v) => h('bdi', {}, shown(v).map((p, i) => (p.hidden ? h('mark', { key: i }, p.text) : p.text)));
+/** Somebody else's words after whose they are, so they can't be taken for ccu's. */
+export const quote = (whose, words) => h('p', { class: 'quote', key: 'quote' }, `${whose}: `, h('q', {}, text(words)));
 export const code = (v) => h('code', {}, text(v));
 export const dot = (kind, ...words) => h('span', { class: 'stt' }, h('i', { class: `d ${kind}` }), h('span', {}, words));
 
@@ -35,7 +39,9 @@ export function status(c, key) {
     return h('p', { class: 'wn', role: 'status', key: `w-${key}` }, `${own(WORD, p.mode) ? `${WORD[p.mode]} is waiting` : 'Waiting'} for your ${c.phone ? 'fingerprint' : 'phone'}`,
       c.phone && h('button', { class: 'btn sm', on: { click: () => c.ccu.openApproval(p.id) } }, 'Open the request'));
   }
-  return n && h('p', { class: `note ${n.tone}`, role: 'status', key: `n-${key}` }, text(n.text));
+  if (!n) return null;
+  n.seen = true;
+  return h('p', { class: `note ${n.tone}`, role: 'status', key: `n-${key}` }, text(n.text));
 }
 
 export const note = (key, tone, ...words) => h('p', { class: `note ${tone}`, key, role: 'status' }, words);
@@ -61,23 +67,24 @@ export function toggle(c, { key, label, on, flip }) {
 export function modes(c, { key, label, mode, pick, modes: list = MODES }) {
   const p = key && c.pending(key);
   return h('div', { class: 'mg', role: 'group', 'aria-label': label, key: `mg-${key || label}` }, list.map((m) => h('button', {
-    class: `m ${m}${m === mode ? ' on' : p?.mode === m ? ' wt' : ''}`, 'aria-pressed': String(m === mode), disabled: c.offline || Boolean(p), on: { click: () => { if (m !== mode) pick(m); } },
+    class: `m ${m}${m === mode ? ' on' : p?.mode === m ? ' wt' : ''}`, 'aria-pressed': String(m === mode), disabled: c.offline || blocked(m, mode, p), on: { click: () => { if (m !== mode) pick(m); } },
   }, glyph(m), WORD[m])));
 }
 
+/** `disabled` can also be asked for each option. */
 export const seg = ({ label, options, value, pick, disabled }) => h('div', { class: 'seg', role: 'group', 'aria-label': label, key: `seg-${label}` },
-  options.map(([v, words]) => h('button', { 'aria-pressed': String(v === value), disabled, on: { click: () => { if (v !== value) pick(v); } } }, words)));
+  options.map(([v, words]) => h('button', { 'aria-pressed': String(v === value), disabled: typeof disabled === 'function' ? disabled(v) : disabled, on: { click: () => { if (v !== value) pick(v); } } }, words)));
 
 /** Something to copy: a command, an address, a key. */
 export const copyable = (c, value, what) => h('div', { class: 'fact', key: `copy-${what}` }, h('code', { class: 'addr' }, text(value)),
   h('button', { class: 'btn', 'aria-label': `Copy the ${what}`, on: { click: () => c.copy(value, `The ${what} is copied`) } }, 'Copy'));
 
-/** Ask once more before something that can't be undone. */
-export function confirm(c, { key, ask, label, yes, no = 'Keep it', run }) {
-  if (c.ui.confirm !== key) return h('button', { class: 'btn sm r', 'aria-label': label, disabled: c.offline || Boolean(c.pending(key)), key: `c-${key}`, id: `ask-${key}`, on: { click: () => c.set({ confirm: key }) } }, ask);
-  return h('div', { class: 'acts', key: `cc-${key}` },
-    h('button', { class: 'btn sm r2', disabled: c.offline, on: { click: () => { c.set({ confirm: null }); run(); } } }, yes),
-    h('button', { class: 'btn sm', mount: (el) => el.focus(), on: { click: () => c.set({ confirm: null }, `ask-${key}`) } }, no));
+/** Ask once more before something that can't be undone. `lost` says what goes. The safe answer comes first and has the focus. */
+export function confirm(c, { key, ask, label, lost, no = 'Keep it', run }) {
+  if (c.ui.confirm !== key) return h('button', { class: 'btn sm r', 'aria-label': label, disabled: c.offline || c.s.busy.has(key) || Boolean(c.pending(key)), key: `c-${key}`, id: `ask-${key}`, on: { click: () => c.set({ confirm: key }) } }, ask);
+  return h('div', { class: 'sure', key: `cc-${key}`, role: 'group', 'aria-label': `${label}?` }, h('p', {}, lost),
+    h('button', { class: 'btn sm', mount: (el) => el.focus(), on: { click: () => c.set({ confirm: null }, `ask-${key}`) } }, no),
+    h('button', { class: 'btn sm r2', disabled: c.offline, on: { click: () => { c.set({ confirm: null }); run(); } } }, `${label} now`));
 }
 
 export const dialog = ({ id, title, close }, ...kids) => h('dialog', { class: 'dlg', 'aria-labelledby': `${id}-title`, key: id, mount: (el) => el.showModal(), on: { cancel: (e) => { e.preventDefault(); close(); } } },

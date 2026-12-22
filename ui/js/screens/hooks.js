@@ -1,6 +1,6 @@
 import { h } from '../dom.js';
-import { hooksWords, hookView } from '../rules.js';
-import { ago, visible } from '../view.js';
+import { hooksOff, hooksWords, hookView, TRUST } from '../rules.js';
+import { ago, enc, own, visible } from '../view.js';
 import { dialog, group, icon, status, text } from '../parts.js';
 import { tooOld } from '../pieces.js';
 
@@ -18,39 +18,40 @@ export default function hooks(c) {
   ];
 }
 
-const events = (list) => list.length > 0 && h('p', { class: 'ev' }, list.map((e, i) => h('span', { key: i }, text(e))));
+/** The app's own names for the moments. Nobody needs them to decide, so they are folded away. */
+const events = (list, name) => list.length > 0 && h('details', { class: 'fold', key: 'ev' }, h('summary', { 'aria-label': `When ${visible(name)} runs` }, 'When it runs'), h('p', { class: 'ev' }, list.map((e, i) => h('span', { key: i }, text(e)))));
 
 function card(c, app) {
-  const name = visible(app.label || app.app), words = app.problem ? "Can't be read" : hooksWords(app), good = !app.problem && app.ours.every((o) => o.installed && !o.outdated);
+  const name = visible(app.label || app.app), words = hooksWords(app), shut = Boolean(app.problem) && !hooksOff(app), good = !app.problem && app.ours.every((o) => o.installed && !o.outdated);
   return h('section', { class: 'hk', key: app.app, 'aria-labelledby': `h-${app.app}` },
     h('div', { class: 'hd' }, h('h2', { id: `h-${app.app}` }, text(app.label || app.app)), h('span', { class: `hs ${app.problem || app.ours.some((o) => o.outdated) ? 'bad' : good ? 'in' : ''}` }, app.found === false ? 'Not found here' : words)),
     h('p', { class: 'pt' }, h('code', {}, text(app.file))),
-    app.problem && h('p', { class: 'note bad', key: 'problem' }, "ccu can't read this file, so it can't change it either: ", text(app.problem)),
-    app.ours.map((o) => hook(c, app, name, hookView(app, o.id), o.pending)),
+    app.problem && h('p', { class: 'note bad', key: 'problem' }, text(app.problem), shut && '. Until that is fixed, nothing in it can be changed here.'),
+    app.ours.map((o) => hook(c, app, name, hookView(app, o.id), o.pending, shut)),
     app.others.length > 0 && [h('p', { class: 'oth', key: 'oth' }, 'From other tools. ccu shows these and never changes them.'),
-      app.others.map((o, i) => h('div', { class: 'hr other', key: `o${i}` }, h('span', { class: 'hi other', 'aria-hidden': 'true' }, icon('other')), h('div', { class: 'tx' }, h('p', { class: 't0' }, h('b', {}, text(o.name))), events(o.events))))]);
+      app.others.map((o, i) => h('div', { class: 'hr other', key: `o${i}` }, h('span', { class: 'hi other', 'aria-hidden': 'true' }, icon('other')), h('div', { class: 'tx' }, h('p', { class: 't0' }, h('b', {}, text(o.name))), events(o.events, o.name))))]);
 }
 
 /** What waits comes from the server, so this row keeps saying so after a reload too. */
-function hook(c, app, name, v, pending) {
-  const key = `hook:${app.app}/${v.id}`, p = c.pending(key), waits = Boolean(p || pending), off = c.offline || waits || c.s.busy.has(key) || Boolean(app.problem) || (app.found === false && v.state === 'no');
-  const click = () => (v.state === 'in' ? c.s.ask(key, 'POST', '/v1/hooks', { app: app.app, hook: v.id, on: false }) : show(c, app.app, v, name));
+function hook(c, app, name, v, pending, shut) {
+  const key = `hook:${app.app}/${v.id}`, p = c.pending(key), waits = Boolean(p || pending), off = c.offline || waits || c.s.busy.has(key) || shut || (app.found === false && v.state === 'no');
+  const there = v.act === 'Remove', click = () => (there ? c.s.ask(key, 'POST', '/v1/hooks', { app: app.app, hook: v.id, on: false }) : show(c, app.app, v, name));
   return h('div', { class: 'hr', key: v.id },
     h('span', { class: `hi ${waits ? 'wait' : v.state}`, 'aria-hidden': 'true' }, icon(waits ? 'wait' : v.state)),
     h('div', { class: 'tx' }, h('p', { class: 't0' }, h('b', {}, v.name), h('span', { class: `hs ${v.state}` }, v.words), waits && h('span', { class: 'hs wait', role: 'status' }, 'Waiting for your phone')),
-      h('p', { class: 'sb' }, DOES[v.id]?.(name)), events(v.events),
-      v.state !== 'no' && h('p', { class: 'sb' }, v.ran ? `Last ran ${ago(v.ran, c.now)}` : "Hasn't run since ccu started"),
-      v.trust && !waits && h('p', { class: 'note', key: 'trust' }, 'Codex runs it only after you trust it: type /hooks in Codex.'),
-      !p && status(c, key)),
+      h('p', { class: 'sb' }, own(DOES, v.id)?.(name)),
+      !['no', 'unknown'].includes(v.state) && h('p', { class: 'sb' }, v.ran ? `Last ran ${ago(v.ran, c.now)}` : "Hasn't run since ccu started"),
+      v.trust && !waits && h('p', { class: 'note', key: 'trust' }, TRUST),
+      !p && status(c, key), events(v.events, `${v.name} in ${name}`)),
     v.state === 'bad' && !waits && h('button', { class: 'btn sm', 'aria-label': `Remove ${v.name} from ${name}`, disabled: off, on: { click: () => c.s.ask(key, 'POST', '/v1/hooks', { app: app.app, hook: v.id, on: false }) } }, 'Remove'),
     p ? h('button', { class: 'btn sm', key: 'cancel', 'aria-label': `Cancel: ${v.name} in ${name}`, disabled: c.offline, on: { click: () => c.cancel(key, p.id) } }, 'Cancel')
-      : h('button', { class: `btn sm${v.state === 'in' ? '' : ' w'}`, key: 'act', id: `act-${key}`, 'aria-label': `${v.act} ${v.name} ${v.state === 'in' ? 'from' : 'in'} ${name}`, disabled: off, on: { click } }, v.act));
+      : h('button', { class: `btn sm${there ? '' : ' w'}`, key: 'act', id: `act-${key}`, 'aria-label': `${v.act} ${v.name} ${there ? 'from' : 'in'} ${name}`, disabled: off, on: { click } }, v.act));
 }
 
 /** Show the exact lines first. They come from the server, which is also what will write them. */
 async function show(c, app, v, name) {
   c.set({ dialog: { kind: 'hook', app, v, name } });
-  const r = await c.s.call('GET', `/v1/hooks/${app}/${v.id}`);
+  const r = await c.s.call('GET', `/v1/hooks/${enc(app)}/${enc(v.id)}`);
   if (c.ui.dialog?.v !== v) return;
   c.set({ dialog: { ...c.ui.dialog, ...(r.ok ? { file: r.body.file, entry: r.body.entry } : { problem: r.body.error || "Can't reach ccu." }) } });
 }

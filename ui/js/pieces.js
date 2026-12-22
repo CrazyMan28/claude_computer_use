@@ -2,18 +2,21 @@
 // and the phone use the same ones, and more than one page can hold each.
 
 import { h } from './dom.js';
-import { callers, KINDS, modesFor, needsSignIn, pairMode, targets, tierMode, TIERS, toolMode, toolsByTier, toRule } from './rules.js';
+import { apart, blocked, callers, KINDS, modesFor, needsSignIn, pairMode, targets, tierMode, TIERS, toolMode, toolsByTier, toRule } from './rules.js';
 import { clock, hm, nameOf, own, TIER, timeLeft, toName, toolWords, Cap, visible, whoName, WORD } from './view.js';
 import { code, confirm, copyable, group, modes, note, row, seg, status, text, toggle } from './parts.js';
 
 export const tooOld = (key, what) => h('p', { class: 'ab', key }, `This version of ccu has no ${what} yet. Update ccu on your computer to use it.`);
 
+/** Why messages between agents can't arrive at all now, or nothing. */
+export const hubStop = (v) => (!v.enabled ? 'messages between agents are off' : v.problem || v.running === false ? "messages between agents don't work right now" : '');
+
 export function hubRow(c) {
   const v = c.st.hub;
-  if (!v) return tooOld('hub', 'agent hub');
-  const words = !v.enabled ? 'Off. Nobody can message anyone.' : v.running === false ? "On, but it isn't running." : 'On. Agents can message each other.';
-  return row({ key: 'hub', title: c.phone ? 'Agent hub' : 'Agents may message each other', sub: words, under: [status(c, 'hub'), v.problem && note('hub-problem', 'bad', text(v.problem))] },
-    toggle(c, { key: 'hub', label: 'Agent hub', on: v.enabled, flip: (on) => c.s.change('hub', { op: 'hub', enabled: on }) }));
+  if (!v) return tooOld('hub', 'messages between agents');
+  const words = !v.enabled ? 'Off. Nobody can message anyone.' : v.running === false ? "On, but it isn't running." : v.problem ? "On, but it doesn't work right now." : 'On. Agents can message each other.';
+  return row({ key: 'hub', title: c.phone ? 'Messages between agents' : 'Agents may message each other', sub: words, under: [status(c, 'hub'), v.problem && note('hub-problem', 'bad', text(v.problem))] },
+    toggle(c, { key: 'hub', label: 'Messages between agents', on: v.enabled, flip: (on) => c.s.change('hub', { op: 'hub', enabled: on }) }));
 }
 
 // ---- Grok's timed access
@@ -24,29 +27,30 @@ function timed(c, key, { title, until, about, extra, open }) {
     h('div', { class: 'hd' }, h('div', { class: 'tx' }, h('h2', { id: `h-${key}` }, title), h('p', { class: `cl0${until ? '' : ' shut'}` }, left || 'Closed')),
       until && h('button', { class: 'btn r2', 'aria-label': `Close ${title.toLowerCase()} now`, disabled: c.offline || c.s.busy.has(key), on: { click: () => send({ on: false }) } }, 'Close now')),
     h('p', { class: 'ab' }, about), extra,
-    open && h('div', { class: 'acts' }, h('button', { class: 'btn w', disabled: c.offline || c.s.busy.has(key) || Boolean(c.pending(key)), on: { click: () => send(open.body) } }, open.words)),
+    open && h('div', { class: 'acts' }, h('button', { class: 'btn w', disabled: c.offline || c.st.locked || c.s.busy.has(key) || Boolean(c.pending(key)), on: { click: () => send(open.body) } }, open.words)),
     status(c, key));
 }
 const why = (v) => [v.blocked && note('blocked', '', text(v.blocked)), v.problem && note('problem', 'bad', text(v.problem))];
 
 export function remote(c) {
-  const v = c.st.remote, m = c.ui.minutes, off = c.offline || Boolean(c.pending('remote'));
+  const v = c.st.remote, m = c.ui.minutes, off = c.offline || c.st.locked || Boolean(c.pending('remote')), key = own(c.st.clients, 'grok');
   if (!v) return tooOld('remote', 'internet access');
-  if (v.on) return timed(c, 'remote', { title: 'Internet access', until: v.until, about: v.connected ? 'Open, and Grok bot is signed in. It closes by itself.' : "Open, but Grok bot isn't signed in yet." });
+  if (v.on) return timed(c, 'remote', { title: 'Internet access', until: v.until, extra: why(v),
+    about: `${v.connected ? 'Open, and Grok bot is signed in. It closes by itself.' : "Open, but Grok bot isn't signed in yet."}${c.st.screen?.on ? ' Closing this also closes screen access.' : ''}` });
   return timed(c, 'remote', {
-    title: 'Internet access', about: "Grok bot can't reach ccu while this is closed. Opening it needs your fingerprint, and it closes by itself.",
+    title: 'Internet access', about: `${key ? "From the internet, Grok bot can't come in while this is closed." : "Grok bot can't reach ccu while this is closed."} Opening it needs your fingerprint, and it closes by itself.`,
     extra: [why(v), !v.blocked && seg({ label: 'How long internet access stays open', value: m, options: [30, 60, 240, 480].map((x) => [x, hm(x * 60)]), disabled: off, pick: (x) => c.set({ minutes: x }) })],
     open: !v.blocked && { words: `Open for ${hm(m * 60)}`, body: { on: true, minutes: m } },
   });
 }
 
 export function screen(c) {
-  const v = c.st.screen, { level, screenMinutes: m } = c.ui, look = level === 'look', off = c.offline || Boolean(c.pending('screen'));
+  const v = c.st.screen, m = c.ui.screenMinutes, can = v?.can_control !== false, level = can ? c.ui.level : 'look', look = level === 'look', off = c.offline || c.st.locked || Boolean(c.pending('screen'));
   if (!v) return tooOld('screen', 'screen access');
   if (v.on) return timed(c, 'screen', { title: 'Screen access', until: v.until, about: v.level === 'control' ? 'Open. Grok bot sees your screen, clicks and types. Stay and watch.' : "Open. Grok bot sees everything on your screen. It can't click or type." });
   return timed(c, 'screen', {
     title: 'Screen access', about: look ? 'It would see everything on your screen, private messages and passwords included.' : "It could act as you in any app you're signed in to. ccu blocks terminals and password managers, but can't catch everything.",
-    extra: [why(v), !v.blocked && [seg({ label: 'What Grok bot may do', value: level, options: [['look', 'Look only'], ['control', 'Look, click and type']], disabled: off, pick: (x) => c.set({ level: x }) }),
+    extra: [why(v), !v.blocked && [can && seg({ label: 'What Grok bot may do', value: level, options: [['look', 'Look only'], ['control', 'Look, click and type']], disabled: off, pick: (x) => c.set({ level: x }) }),
       seg({ label: 'How long screen access stays open', value: m, options: [5, 10, 15].map((x) => [x, hm(x * 60)]), disabled: off, pick: (x) => c.set({ screenMinutes: x }) })]],
     open: !v.blocked && { words: `Open for ${m} minutes`, body: { on: true, level, minutes: m } },
   });
@@ -62,7 +66,7 @@ export function finding(c) {
       : h('div', { class: 'acts', key: 'pairing' }, h('button', { class: 'btn', disabled: c.offline || c.s.busy.has('pairing'), on: { click: () => c.s.ask('pairing', 'POST', '/v1/remote/pairing', {}) } }, v.connected ? 'Let it sign in again' : 'Let it sign in'), h('span', { class: 'sb' }, 'For 10 minutes')),
     status(c, 'pairing'));
 }
-export const signOut = (c) => confirm(c, { key: 'signout', ask: 'Sign out', label: 'Sign Grok bot out', yes: 'Sign it out now', no: 'Keep it signed in', run: () => c.s.ask('signout', 'POST', '/v1/remote/disconnect', {}) });
+export const signOut = (c) => confirm(c, { key: 'signout', ask: 'Sign out', label: 'Sign Grok bot out', lost: 'It has to sign in again with a code before it can come back.', no: 'Keep it signed in', run: () => c.s.ask('signout', 'POST', '/v1/remote/disconnect', {}) });
 
 // ---- who may message whom, seen from one side
 
@@ -89,55 +93,60 @@ export function tierModes(c, who, t) {
 export function mayDo(c, who, title) {
   const client = own(c.st.clients, who), groups = toolsByTier(c.st);
   if (!client) return group('do', title, c.phone ? 'Nothing until it is connected. You can connect it on your computer.' : 'Nothing until it is connected.');
-  return group('do', title, c.phone && 'You can set single tools on your computer.', TIERS.map((t) => {
-    const changed = groups[t].filter((x) => toolMode(client, x) !== 'default').length;
+  return group('do', title, c.phone && 'You can set tools one by one on your computer.', TIERS.map((t) => {
+    const changed = apart(c.st, who, t).length;
     return [row({ key: t, title: TIER[t].name, sub: TIER[t].about, wrap: true, under: status(c, `tier:${who}:${t}`) }, tierModes(c, who, t)),
-      !c.phone && groups[t].length > 0 && h('details', { key: `tools-${t}`, id: `tools-${t}`, class: 'fold' }, h('summary', { 'aria-label': `Single tools in ${TIER[t].name}${changed ? `, ${changed} set separately` : ''}` }, 'Single tools', changed > 0 && `, ${changed} set separately`),
+      !c.phone && groups[t].length > 0 && h('details', { key: `tools-${t}`, id: `tools-${t}`, class: 'fold' }, h('summary', { 'aria-label': `Set tools one by one in ${TIER[t].name}${changed ? `, ${changed} set separately` : ''}` }, 'Set tools one by one', changed > 0 && `, ${changed} set separately`),
         h('ul', { class: 'tl' }, groups[t].map((x) => tool(c, who, client, x))))];
   }));
 }
 
 function tool(c, who, client, x) {
-  const key = `tool:${who}:${x}`, mode = toolMode(client, x), words = toolWords(x);
+  const key = `tool:${who}:${x}`, mode = toolMode(client, x), words = toolWords(x), wait = c.pending(key), group = tierMode(client, own(c.st.tools, x));
   return h('li', { key: x }, h('span', { class: 'tx' }, words && Cap(words), code(x), status(c, key)), h('select', {
-    'aria-label': `${words ? Cap(words) : visible(x)} for ${whoName(c.st, who)}`, value: mode, disabled: c.offline || Boolean(c.pending(key)),
+    'aria-label': `${words ? Cap(words) : visible(x)} for ${whoName(c.st, who)}`, value: mode, disabled: c.offline,
     // Put the server's answer back at once: the new one shows when the server confirms it.
     on: { change: (e) => { const m = e.target.value; e.target.value = mode; c.s.change(key, { op: 'client_rules', name: who, tools: { [x]: toRule(m) } }); } },
-  }, h('option', { value: 'default' }, 'Same as group'), Object.entries(WORD).map(([m, w]) => h('option', { value: m }, w))));
+  }, [['default', 'Same as group'], ...Object.entries(WORD)].map(([m, w]) => h('option', { value: m, disabled: wait && m !== mode && blocked(m === 'default' ? group : m, mode === 'default' ? group : mode, wait) }, w))));
 }
 
-/** Its key and its rules stay, so connecting again is one approval. */
-export function useAgain(c, who) {
+export const PAUSED = 'Paused. Its key and its rules are kept.';
+/** For whatever has a key and can't be disconnected as a whole. */
+export function pause(c, who) {
   const client = own(c.st.clients, who), key = `client:${who}`, off = client.enabled === false, name = whoName(c.st, who);
-  return h('button', { class: `btn ${off ? 'w' : 'r'}`, key, 'aria-label': `${off ? 'Connect' : 'Disconnect'} ${name}`, disabled: c.offline || Boolean(c.pending(key)) || c.s.busy.has(key), on: { click: () => c.s.change(key, { op: 'client_rules', name: who, enabled: off }) } }, off ? 'Connect' : 'Disconnect');
+  return h('button', { class: `btn sm ${off ? 'w' : ''}`, key, 'aria-label': `${off ? 'Resume' : 'Pause'} ${name}`, disabled: c.offline || (off && Boolean(c.pending(key))) || c.s.busy.has(key), on: { click: () => c.s.change(key, { op: 'client_rules', name: who, enabled: off }) } }, off ? 'Resume' : 'Pause');
 }
 
 /** Pausing one connection: its key and its rules stay. */
 export function clientSwitch(c, who) {
   const client = own(c.st.clients, who), key = `client:${who}`;
-  return client && row({ key: 'client', title: 'May use ccu', sub: client.enabled ? 'On' : 'Off. Its key and rules are kept.', under: status(c, key) },
+  return client && row({ key: 'client', title: 'May use ccu', sub: client.enabled ? 'On' : PAUSED, under: status(c, key) },
     toggle(c, { key, label: `${whoName(c.st, who)} may use ccu`, on: client.enabled, flip: (on) => c.s.change(key, { op: 'client_rules', name: who, enabled: on }) }));
 }
 
 // ---- the agents ccu starts
 
-export function agentRow(c, id, ...more) {
-  const a = c.st.hub.agents[id], key = `agent:${id}`, can = Array.isArray(a.can) ? a.can : [], name = nameOf(c.st, id);
-  return h('div', { key: id, class: 'agent' }, row({ key: 'on', title: name, sub: a.enabled ? 'On. It can be messaged.' : "Off, so nobody can message it.", under: [status(c, key), a.blocked && note('blocked', 'bad', text(a.blocked)),
-    !c.phone && needsSignIn(a, id, c.s.setup?.items) && h('p', { class: 'note', key: 'account' }, 'Its account is not signed in. ', c.ui.screen === 'setup' ? 'Sign in under “On this computer”.' : h('a', { href: '#setup' }, 'Sign in under Setup'))] },
+export function agentRow(c, id, more) {
+  const a = c.st.hub.agents[id], key = `agent:${id}`, can = Array.isArray(a.can) ? a.can : [], name = nameOf(c.st, id), stop = hubStop(c.st.hub);
+  return h('div', { key: id, class: 'agent' }, row({ key: 'on', title: name, sub: !a.enabled ? 'Off, so nobody can message it.' : stop ? `On, but ${stop}.` : 'On. It can be messaged.', under: [status(c, key), a.blocked && note('blocked', 'bad', text(a.blocked)),
+    !c.phone && needsSignIn(a, id, c.s.setup?.items) && h('p', { class: 'note', key: 'account' }, 'Its account is not signed in. ', c.ui.screen === 'setup' ? 'Sign in under “Needs attention”.' : h('a', { href: '#setup' }, 'Sign in under Setup'))] },
   toggle(c, { key, label: `${name} can be messaged`, on: a.enabled, flip: (on) => c.s.change(key, { op: 'agent_set', name: id, enabled: on }) })),
-  can.length > 0 && h('details', { class: 'fold', key: 'can' }, h('summary', { 'aria-label': `What ${name} can do` }, 'What it can do'), h('ul', { class: 'plain' }, can.map((x, i) => h('li', { key: i }, text(x))))), more);
+  (can.length > 0 || more) && h('details', { class: 'fold', key: 'can' }, h('summary', { 'aria-label': `${name}: ${more ? 'details, rename or remove' : 'what it can do'}` }, more ? 'Details, rename or remove' : 'What it can do'), h('ul', { class: 'plain' }, can.map((x, i) => h('li', { key: i }, text(x)))), more));
 }
 
 /** Connecting makes a key, so it waits for the phone. Forge's key is shown once, to paste. */
 export function connecting(c, x) {
   const k = `connect:${x.name}`, label = visible(x.label || x.name), wait = c.offline || c.s.busy.has(k) || Boolean(x.pending || c.pending(k));
   const go = async () => { const r = await c.s.ask(k, 'POST', '/v1/connect', { name: x.name }); if (r?.ok && r.body.token) c.set({ forge: { url: r.body.url, token: r.body.token } }); };
-  if (x.connected) return confirm(c, { key: k, ask: 'Disconnect', label: `Disconnect ${label}`, yes: `Disconnect ${label} now`, no: 'Keep it connected', run: () => c.s.ask(k, 'POST', '/v1/connect', { name: x.name, on: false }) });
+  if (x.connected) return confirm(c, { key: `off:${x.name}`, ask: 'Disconnect', label: `Disconnect ${label}`, lost: `${label}'s key stops working, and its rules are deleted: whom it may message and what it may do here.`, no: 'Keep it connected', run: () => c.s.ask(`off:${x.name}`, 'POST', '/v1/connect', { name: x.name, on: false }) });
   return x.found && h('button', { class: 'btn sm w', key: k, 'aria-label': `Connect ${label}`, disabled: wait, on: { click: go } }, 'Connect');
 }
-export const forgeKey = (c, name) => name === 'forge' && c.ui.forge && h('div', { class: 'time', key: 'once', role: 'status' }, h('p', {}, 'In Forge, open Settings, Connectors, add one, and paste both of these. The key is shown only once.'),
-  copyable(c, c.ui.forge.url, 'address'), copyable(c, c.ui.forge.token, 'key'), h('div', { class: 'acts' }, h('button', { class: 'btn w', on: { click: () => c.set({ forge: null }) } }, 'I have pasted both')));
+/** What connecting and disconnecting have to say. */
+export const connectStatus = (c, name) => [status(c, `connect:${name}`), status(c, `off:${name}`)];
+/** The one place that decides whether Forge's key is on the page now. */
+export const keyShows = (c, name) => name === 'forge' && Boolean(c.ui.forge);
+export const forgeKey = (c, name) => keyShows(c, name) && h('div', { class: 'time', key: 'once', role: 'status' }, h('p', {}, 'In Forge, open Settings, Connectors, add one, and paste both of these. The key is shown only once.'),
+  c.safe && [copyable(c, c.ui.forge.url, 'address'), copyable(c, c.ui.forge.token, 'key')], h('div', { class: 'acts' }, h('button', { class: 'btn w', on: { click: () => c.set({ forge: null }) } }, 'I have pasted both')));
 
 // ---- projects and limits
 
@@ -148,10 +157,10 @@ export function projects(c) {
     all.map(([name, p]) => {
       const key = `project:${name}`;
       if (f?.old === name) return projectForm(c);
-      return h('div', { key: name, class: 'agent' }, row({ key: 'on', title: text(name), under: status(c, key), sub: [p.enabled ? 'On. ' : 'Off. ', code(p.path), p.tests?.length ? ['. May run ', p.tests.map((t, i) => [i > 0 && ', ', code(t)]), ' without asking.'] : '. No test commands.'] },
+      return h('div', { key: name, class: 'agent' }, row({ key: 'on', title: text(name), under: [status(c, key), status(c, `rm:${key}`)], sub: [p.enabled ? 'On. ' : 'Off. ', code(p.path), p.tests?.length ? ['. May run ', p.tests.map((t, i) => [i > 0 && ', ', code(t)]), ' without asking.'] : '. No test commands.'] },
         toggle(c, { key, label: visible(name), on: p.enabled, flip: (on) => c.s.change(key, { op: 'project_set', name, enabled: on }) })),
       h('div', { class: 'acts', key: 'acts' }, h('button', { class: 'btn sm', disabled: c.offline, id: `edit-${name}`, 'aria-label': `Edit ${visible(name)}`, on: { click: () => c.set({ project: { old: name, name, path: p.path || '', tests: (p.tests || []).join('\n') } }) } }, 'Edit'),
-        confirm(c, { key: `rm-${key}`, ask: 'Remove', label: `Remove ${visible(name)}`, yes: `Remove ${visible(name)}`, run: () => c.s.change(key, { op: 'project_remove', name }) })));
+        confirm(c, { key: `rm:${key}`, ask: 'Remove', label: `Remove ${visible(name)}`, lost: `Agents can't work in ${visible(name)} any more. The folder itself stays.`, run: () => c.s.change(`rm:${key}`, { op: 'project_remove', name }) })));
     }),
     f && !f.old ? projectForm(c) : !f && row({ key: 'add', title: all.length ? 'Another project' : 'No projects yet', sub: !all.length && 'Agents have nowhere to work until you add one.', under: status(c, 'project-new') },
       h('button', { class: 'btn sm', id: 'add-project', disabled: c.offline, on: { click: () => c.set({ project: { name: '', path: '', tests: '' } }) } }, 'Add a project')));
@@ -175,10 +184,10 @@ function projectForm(c) {
 const LIMITS = [['runs', 'Working at the same time', [1, 2, 4, 6], String], ['minutes', 'Time for each', [15, 30, 60, 120], (n) => hm(n * 60)], ['messages', 'Messages each may send', [5, 20, 50, 100], String]];
 export function limits(c) {
   if (!c.st.hub) return null;
-  return group('limits', 'Limits', `An agent stops by itself when its time is up.${c.st.hub.limits.messages ? ' A window you have open takes this many messages before you type in it again.' : ''}`, LIMITS.filter(([id]) => Number.isFinite(c.st.hub.limits[id])).map(([id, title, list, say]) => {
+  return group('limits', 'Limits', `An agent stops by itself when its time is up.${c.st.hub.limits.messages ? ' A window you have open stops taking messages after this many, until you type in it.' : ''}`, LIMITS.filter(([id]) => Number.isFinite(c.st.hub.limits[id])).map(([id, title, list, say]) => {
     const now = c.st.hub.limits[id], key = `limit:${id}`, p = c.pending(key);
     return row({ key: id, title, wrap: true, sub: p && Number.isFinite(p.mode) && `${say(p.mode)} is waiting for your phone`, under: !p && status(c, key) },
-      seg({ label: title, value: now, options: [...new Set([...list, now])].sort((a, b) => a - b).map((n) => [n, say(n)]), disabled: c.offline || Boolean(p), pick: (n) => c.s.change(key, { op: 'limits', [id]: n }) }));
+      seg({ label: title, value: now, options: [...new Set([...list, now])].sort((a, b) => a - b).map((n) => [n, say(n)]), disabled: (n) => c.offline || Boolean(p && n > now), pick: (n) => c.s.change(key, { op: 'limits', [id]: n }) }));
   }));
 }
 

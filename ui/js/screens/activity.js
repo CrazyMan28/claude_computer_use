@@ -1,7 +1,7 @@
 import { h } from '../dom.js';
-import { filterLog, logLine } from '../log.js';
-import { dateOf, isLive, isToday, nameOf, requestTitle, runWord, splitRuns, timeLeft, timeOf, toSeconds, visible, whoName, whyWords } from '../view.js';
-import { group, row, seg, status, text } from '../parts.js';
+import { details, filterLog, logLine } from '../log.js';
+import { dateOf, enc, isLive, isToday, nameOf, requestTitle, runWord, splitRuns, timeLeft, timeOf, toSeconds, visible, whoName, whySaid } from '../view.js';
+import { glyph, group, icon, quote, row, seg, status, text } from '../parts.js';
 
 const day = (t, now) => {
   const d = new Date(t * 1000), days = Math.round((new Date(now * 1000).setHours(0, 0, 0, 0) - new Date(t * 1000).setHours(0, 0, 0, 0)) / 86400000);
@@ -28,18 +28,18 @@ export default function activity(c) {
 
 function asked(c, r) {
   const title = requestTitle(c.st, r), key = `deny:${r.id}`, t = toSeconds(r.expires);
-  return row({ key: r.id, title, sub: `Waiting for your phone${t ? `, ${timeLeft(t, c.now)}` : ''}`, under: status(c, key) }, h('button', { class: 'btn sm', 'aria-label': `Deny: ${title}`, disabled: c.offline || c.s.busy.has(key), on: { click: () => c.deny(r) } }, 'Deny'));
+  return row({ key: r.id, lead: h('span', { class: 'tm' }, 'Now'), title, sub: `Waiting for your phone${t ? `, ${timeLeft(t, c.now)}` : ''}`, under: status(c, key) }, h('button', { class: 'btn sm', 'aria-label': `Deny: ${title}`, disabled: c.offline || c.s.busy.has(key), on: { click: () => c.deny(r) } }, 'Deny'));
 }
 
 function run(c, r) {
-  const live = isLive(r), key = `stop:${r.id}`, who = nameOf(c.st, r.target), began = toSeconds(r.started), left = live && timeLeft(r.ends, c.now), files = r.changes > 0 && `${r.changes} file${r.changes === 1 ? '' : 's'} changed in its copy`;
-  return row({ key: r.id, lead: h('span', { class: 'tm' }, began === null ? '' : isToday(began, c.now) ? timeOf(began) : dateOf(began)), title: [`${who} on `, text(r.project)], under: status(c, key),
-    sub: [[runWord(c.st, r), left, `asked by ${whoName(c.st, r.caller)}`, files].filter(Boolean).join(', '), '. ', live ? r.last && text(r.last) : r.why && text(whyWords(r.why))] },
-  h('div', { class: 'acts' }, h('a', { class: 'btn sm', href: `#activity/${encodeURIComponent(r.id)}`, 'aria-label': `Open: ${who} on ${visible(r.project)}` }, 'Open'),
+  const live = isLive(r), key = `stop:${r.id}`, who = nameOf(c.st, r.target), began = toSeconds(r.started), left = live && timeLeft(r.ends, c.now), files = r.changes > 0 && `${r.changes} file${r.changes === 1 ? '' : 's'} changed in its copy`, why = whySaid(live ? '' : r.why);
+  return row({ key: r.id, lead: h('span', { class: 'tm' }, began === null ? '' : isToday(began, c.now) ? timeOf(began) : dateOf(began)), title: [`${who} on `, text(r.project)], under: [live && r.last && quote('Last said', r.last), why.said && quote(why.said.by, why.said.text), status(c, key)],
+    sub: [[runWord(c.st, r), left, `asked by ${whoName(c.st, r.caller)}`, files].filter(Boolean).join(', '), '. ', why.words && text(why.words)] },
+  h('div', { class: 'acts' }, h('a', { class: 'btn sm', href: `#activity/${enc(r.id)}`, 'aria-label': `Open: ${who} on ${visible(r.project)}` }, 'Open'),
     live && h('button', { class: 'btn sm r', 'aria-label': `Stop: ${who} on ${visible(r.project)}`, disabled: c.offline || c.s.busy.has(key), on: { click: () => c.stopRun(r.id) } }, 'Stop')));
 }
 
 function entry(c, e, key) {
-  const w = logLine(c.st, e), t = toSeconds(e.ts), args = e.args && Object.keys(e.args).length ? JSON.stringify(e.args, null, 2) : '';
-  return row({ key, lead: h('span', { class: 'tm' }, t === null ? '' : timeOf(t)), title: w.title, sub: w.sub, under: args && h('details', { class: 'fold' }, h('summary', {}, 'Details'), h('pre', { tabindex: '0' }, text(args))) });
+  const w = logLine(c.st, e), t = toSeconds(e.ts), more = details(e), args = more && JSON.stringify(more, null, 2);
+  return row({ key, lead: [h('span', { class: 'tm' }, t === null ? '' : timeOf(t)), h('span', { class: `how ${w.mark || ''}`, 'aria-hidden': 'true' }, w.mark === 'bad' ? icon('bad') : w.mark && glyph(w.mark))], title: w.title, sub: w.sub, under: args && h('details', { class: 'fold' }, h('summary', {}, 'Details'), h('pre', { tabindex: '0' }, text(args))) });
 }

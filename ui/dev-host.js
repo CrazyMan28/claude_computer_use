@@ -58,7 +58,7 @@
     ['text', '40 of 41 tests pass. The last one checks the old behaviour, so I am updating it.'],
   ].map(([kind, text], i) => ({ n: i + 1, kind, text }));
   let audit = [
-    [1140, 'grok', 'agent_start', 'approved', 'claude'], [1380, 'internet', 'grok_sign_in', 'approved', 'Grok'], [1560, 'ccu', 'remote', 'on', ''], [3000, 'claude-code', 'app_launch', 'rejected', 'denied', { name: 'notepad' }],
+    [600, '@claude-code', 'agent_message', 'sent', '', { to: '@codex win_b', length: 41 }], [1140, 'grok', 'agent_start', 'approved', 'claude'], [1380, 'internet', 'grok_sign_in', 'approved', 'Grok'], [1560, 'ccu', 'remote', 'on', ''], [3000, 'claude-code', 'app_launch', 'rejected', 'denied', { name: 'notepad' }],
     [3000, 'claude-code', 'tool', 'denied', 'app_launch'], [7900, 'claude-code', 'agent_run', 'done', 'nothing more to do', null, 'codex-1'], [9000, 'claude-code', 'agent_start', 'allowed', 'pair is set to allow', null, 'codex-1'],
     [9400, 'desktop', 'change', 'done', 'pair_set', { op: 'pair_set', caller: 'codex', target: 'forge', mode: 'off' }], [86400, 'claude-code', 'browser_snapshot', 'allowed', 'tier rule read=allow'],
     [90000, 'desktop', 'remote_on', 'expired', 'grok'], [90500, 'grok', 'agent_start', 'denied', 'claude'], [200000, 'desktop', 'stop', 'done', ''],
@@ -90,19 +90,21 @@
   if (s === 'huboff') state.hub.enabled = false;
   if (s === 'locked') Object.assign(state, { locked: true, requests: [], remote: closed, runs: state.runs.map((r) => ({ ...r, status: r.status === 'working' ? 'stopped' : r.status })) });
   if (s === 'signin') { state.requests = [request('req_sign', 'grok_sign_in', 'internet', 'Grok', { message: 'Someone on the internet wants to connect as Grok. Type the code from the page Grok opened. If you did not start this just now, deny it.' }, 231)]; state.remote.connected = false; }
-  if (s === 'blocked') { state.remote.blocked = 'Needs a separate account first. Run ccu isolate as administrator'; state.screen.blocked = 'Turn remote access on first'; state.hub.isolated = false; }
+  if (s === 'blocked') { state.remote.blocked = 'Needs a separate account first. Run ccu isolate as administrator'; state.screen.blocked = 'Open internet access first'; state.hub.isolated = false; }
   if (s === 'connect') Object.assign(state.remote, { connected: false, pairing_until: now + 500 });
+  if (s === 'flood') state.remote.problem = "Many wrong requests are coming from the internet. Nothing got in. Close internet access if you don't need it now";
   if (s === 'problem') state.remote.problem = 'Closed for safety: An old Grok sign-in token was used again';
   if (s === 'on') { state.screen = { on: true, level: 'control', until: now + 400, blocked: null }; state.hub.isolated = false; state.hub.reduced_protection = true; }
   if (s === 'hookbad') state.hooks[1].ours[0].outdated = true;
-  if (s === 'hookodd') { Object.assign(state.hooks[0], { problem: 'The file is not valid JSON (line 12)', ours: [hook('check', false), hook('messages', false)], others: [] }); state.hooks[1].ours = [hook('check', true), hook('messages', true)]; }
+  if (s === 'hookodd') { Object.assign(state.hooks[0], { problem: "ccu can't read this file: not valid JSON (line 12)", ours: [hook('check', false), hook('messages', false)], others: [] }); state.hooks[1].ours = [hook('check', true), hook('messages', true)]; }
+  if (s === 'hookoff') state.hooks[0].problem = 'This file switches all hooks off (disableAllHooks), so none of these run';
   if (s === 'hookwait') { state.hooks[1].ours[1].pending = true; state.requests = [request('req_hook', 'hook_on', 'desktop', 'codex/messages', { message: 'Add 3 lines to C:\\Users\\you\\.codex\\hooks.json' }, 566)]; }
   if (s === 'kinds') {
     state.requests = [state.requests[0], request('req_tool', 'tool', 'claude-code', 'app_launch', { message: 'app_launch {"name": "Calculator"}' }, 51),
-      request('req_change', 'change', 'desktop', 'pair_set', { message: 'Let codex start and text forge after you approve each time', ops: [{ op: 'pair_set', caller: 'codex', target: 'forge', mode: 'ask' }] }, 566),
+      request('req_change', 'change', 'desktop', 'pair_set', { message: 'Let Codex start and message Forge [forge], after you approve each message', limits: { changes: 1 }, ops: [{ op: 'pair_set', caller: 'codex', target: 'forge', mode: 'ask' }] }, 566),
       request('req_talk', 'agent_message', '@claude-code', '@codex', { project: 'music-app', message: 'Did you already change the build script? The website build fails for me.', limits: { from: 'win_a', to: 'win_b' } }, 300),
       request('req_own', 'window_tool', 'claude-code', 'Bash', { project: 'music-app', message: 'git push origin main' }, 45), request('req_hook', 'hook_off', 'desktop', 'claude-code/check', { message: 'Take 1 line out of C:\\Users\\you\\.claude\\settings.json' }, 500),
-      request('req_phone', 'pair_phone', 'desktop', 'Galaxy S24', { message: 'Add the phone Galaxy S24. Its mark is 9c41e07b.' }, 268), request('req_sign', 'grok_sign_in', 'internet', 'Grok', { message: 'Someone on the internet wants to connect as Grok.' }, 231)];
+      request('req_phone', 'pair_phone', 'desktop', 'Galaxy S24', { message: 'Add another phone, Galaxy S24 (check code 9c41e07b). It will be able to approve everything, like this one.' }, 268), request('req_sign', 'grok_sign_in', 'internet', 'Grok', { message: 'Someone on the internet wants to connect as Grok.' }, 231)];
   }
   if (s === 'long') {
     const long = 'Codex for the accounting department';
@@ -147,6 +149,7 @@
       case 'project_set': return [op.enabled !== false, () => { h.projects[op.name] = { ...h.projects[op.name], ...(op.path && { path: op.path }), ...(op.tests && { tests: op.tests }), ...('enabled' in op && { enabled: op.enabled }) }; }];
       case 'project_remove': return [false, () => { delete h.projects[op.name]; }];
       case 'client_remove': return [false, () => { delete state.clients[op.name]; }];
+      case 'client_add': return [true, () => { state.clients[op.name] = { ...copy(state.clients['claude-code']), loopback_only: false }; }];
       case 'client_rules': {
         const loosens = op.enabled || Object.entries(op.tiers || {}).some(([t, r]) => rank[r] > rank[c.tiers[t]]) || Object.values(op.tools || {}).some((r) => rank[r] > 0);
         return [loosens, () => { Object.assign(c.tiers, op.tiers); Object.assign(c.tools, op.tools); for (const k in c.tools) if (c.tools[k] === 'default') delete c.tools[k]; if ('enabled' in op) c.enabled = op.enabled; }];
@@ -154,11 +157,31 @@
       default: return null;
     }
   }
+  const names = { claude: 'Claude Code', 'claude-code': 'Claude Code', codex: 'Codex', forge: 'Forge', grok: 'Grok bot' }, app = (n) => names[n] || n;
+  const labelled = (n) => { const label = state.hub.agents[n]?.label || n; return label === n ? n : `${label} [${n}]`; }, party = (n) => (n === '@grok' ? 'Grok bot' : n[0] === '@' ? `your ${app(n.slice(1))} windows` : labelled(n));
+  const mode = (m, each = 'time') => (m === 'allow' ? ' WITHOUT asking you' : `, after you approve each ${each}`), first = (o) => Object.entries(o || {})[0] || [];
+  const does = { read: 'look at your screen, windows and pages', control: 'click and type', dangerous: 'run programs, use the clipboard and write files' }, does2 = { read: 'read files', change: 'change files', run: 'run commands and do everything else' };
+  /** The server's sentences, for the changes that the tests ask for. */
+  const sentence = (o) => ({
+    unlock: () => 'Unlock ccu, so agents can work again', hub: () => 'Turn on messages between agents, following your rules under Permissions',
+    pair_set: () => `Let ${app(o.caller)} start and message ${labelled(o.target)}${mode(o.mode, 'message')}`, talk_set: () => `Let ${party(o.sender)} message ${party(o.receiver)}${mode(o.mode, 'message')}`,
+    client_add: () => `Let ${app(o.name)} connect to ccu, from this computer only. Its key never runs out. It may use no tool of this computer until you allow it`,
+    client_rules: () => { const [t, m] = first(o.tiers), [x, d] = first(o.tools); return t ? `Let ${app(o.name)} ${does[t]}${mode(m)}` : x ? `Let ${app(o.name)} use the tool ${x}${mode(d)}` : `Let ${app(o.name)} use ccu again`; },
+    window_rules: () => { const { op: _op, app: a, ...rules } = o, [what, m] = first(rules); return `Let your ${app(a)} windows ${does2[what]}${mode(m)}`; },
+    limits: () => (o.runs ? `Let ${o.runs} agents work at the same time` : o.minutes ? `Let each agent work for ${o.minutes} minutes` : `Let each agent send ${o.messages} messages, and let each of your windows take ${o.messages} before you type in it again`),
+    agent_set: () => `Turn on the agent ${o.label ? `${o.label} [${o.name}]` : labelled(o.name)}`, project_set: () => `Let agents work in ${o.name}: ${o.path || state.hub.projects[o.name]?.path}`, reduced_protection: () => 'Turn on reduced protection',
+  }[o.op]());
   let serial = 0;
-  const asked = (ops, how) => ask('change', ops.length === 1 ? ops[0].op : `${ops.length} changes`, how, { changes: ops, ...(ops.length === 1 && { op: ops[0].op }) });
+  const asked = (ops, how) => ask('change', ops.length === 1 ? ops[0].op : `${ops.length} changes`, how, { changes: ops, ...(ops.length === 1 && { op: ops[0].op }), message: ops.map(sentence).join('\n'), limits: { changes: ops.length } });
+  /** A change that waits ends when what it would change isn't as it was any more. */
+  function end(done) {
+    const what = ['op', 'caller', 'target', 'sender', 'receiver', 'app', 'name'], clash = (a, b) => what.every((k) => a[k] === b[k]) && Object.keys(a).some((k) => !what.includes(k) && k in b);
+    for (const r of state.requests.filter((x) => x.changes)) if (r.changes.some((o) => !plan(o) || done.some((d) => clash(o, d)))) finish(r.id, 'voided');
+  }
   function ask(kind, target, how, more = {}) {
     const id = `req_ui${++serial}`;
-    apply[id] = how; state.requests.push({ ...request(id, kind, state.me, target, { message: 'Asked from this app' }), expires: Date.now() / 1000 + 600, ...more }); changed();
+    const { message = 'Asked from this app', limits = {}, ...rest } = more;
+    apply[id] = how; state.requests.push({ ...request(id, kind, state.me, target, { message, limits }), expires: Date.now() / 1000 + 600, ...rest }); changed();
     return { status: 200, body: { status: 'awaiting_approval', id } };
   }
   const done = () => { changed(); return { status: 200, body: { status: 'done' } }; };
@@ -171,7 +194,9 @@
 
   const dev = window.ccuDev = {
     opened: [], copied: [], saves: true, signIns: 0, paired: 0, calls: [], down: s === 'down' ? 'not_running' : null,
-    get state() { return state; },
+    get state() { return state; }, get audit() { return audit; },
+    /** What an agent writes, and maybe that it is over, in one go. */
+    write(text, status) { output.push({ n: output.length + 1, kind: 'text', text }); if (status) { state.runs[0].status = status; changed(); } },
     settle(outcome) { finish(state.requests.at(-1).id, outcome); },
     change(fn) { fn(state); changed(); },
     drop(reason) { dev.down = reason; emit({ type: 'connection', connected: false, reason }); },
@@ -181,6 +206,7 @@
   function answer(method, path, body = {}) {
     if (path === '/host/start') { dev.down = null; return { status: 200, body: { status: 'done' } }; }
     if (path === '/host/login-item') return platform === 'phone' ? { status: 404, body: { error: 'not here' } } : { status: 200, body: { on: Boolean(body?.on) } };
+    if (path === '/host/private' && platform === 'desktop') return { status: 200, body: { on: body.on } };
     if (path === '/host/copy' && platform === 'desktop') { dev.copied.push(body.text); return { status: 200, body: { status: 'done' } }; }
     if (dev.down) return { status: 0, body: { error: "can't reach ccu", reason: dev.down } };
     if (s === 'error') return { status: 500, body: { error: 'The policy file is damaged' } };
@@ -193,19 +219,19 @@
       if (p === '/v1/audit') return { status: 200, body: { entries: copy(audit) } };
       if (p === '/v1/setup') return { status: 200, body: copy(setup) };
       if (/^\/v1\/requests\//.test(p)) return outcomes[id] ? { status: 200, body: { status: outcomes[id] } } : state.requests.some((r) => r.id === id) ? { status: 200, body: { status: 'awaiting_approval' } } : { status: 404, body: { error: 'unknown request' } };
-      if (/\/output$/.test(p)) { const after = Number(url.searchParams.get('after') || 0); return { status: 200, body: { items: output.filter((i) => i.n > after), next: String(output.at(-1).n), done: id !== 'run_live' } }; }
+      if (/\/output$/.test(p)) { const after = Number(url.searchParams.get('after') || 0); return { status: 200, body: { items: output.filter((i) => i.n > after), next: String(output.at(-1).n), done: !['starting', 'working', 'waiting'].includes(state.runs.find((r) => r.id === id)?.status) } }; }
     }
     if (p === '/v1/change') {
       const plans = (body.changes || [body]).map(plan);
       if (!plans.every(Boolean)) return { status: 400, body: { error: 'an agent is one of claude, codex, forge' } };
       const how = () => plans.forEach(([, fn]) => fn());
       if (plans.some(([loosens]) => loosens)) return asked(body.changes || [body], how);
-      how(); return done();
+      how(); end(body.changes || [body]); return done();
     }
     if (p === '/v1/connect') {
       const c = state.connect.find((x) => x.name === body.name);
       if (body.on === false) { c.connected = false; delete state.clients[c.name]; return done(); }
-      const r = ask('change', 'client_add', () => { c.connected = true; state.clients[c.name] = { ...copy(state.clients['claude-code']), tiers: { read: 'deny', control: 'deny', dangerous: 'deny' } }; }, { op: 'client_add', changes: [{ op: 'client_add', name: c.name }] });
+      const r = ask('change', 'client_add', () => { c.connected = true; state.clients[c.name] = { ...copy(state.clients['claude-code']), tiers: { read: 'deny', control: 'deny', dangerous: 'deny' } }; }, { op: 'client_add', changes: [{ op: 'client_add', name: c.name }], message: sentence({ op: 'client_add', name: c.name }), limits: { changes: 1 } });
       if (c.name === 'forge') Object.assign(r.body, { url: 'http://127.0.0.1:8830/mcp', token: 'example-key-not-real' });
       return r;
     }
@@ -220,12 +246,16 @@
     if (p === '/v1/remote/disconnect') { state.remote.connected = false; return done(); }
     if (p === '/v1/remote' || p === '/v1/screen') {
       const key = p.slice(4), set = () => { state[key] = { ...state[key], on: body.on, level: body.level, until: body.on ? Date.now() / 1000 + body.minutes * 60 : null, url: body.on && key === 'remote' ? address : null }; };
-      if (body.on) return ask(`${key}_on`, 'grok', set);
+      if (body.on) return ask(`${key}_on`, 'grok', set, { limits: { minutes: body.minutes, level: body.level } });
       set(); return done();
     }
     if (/\/deny$/.test(p)) return finish(id, 'denied') ? { status: 200, body: { status: 'denied' } } : { status: 400, body: { error: 'unknown or already used request' } };
     if (/^\/v1\/runs\/.*\/stop$/.test(p)) { state.runs.find((r) => r.id === id).status = 'stopped'; return done(); }
-    if (/^\/v1\/devices\//.test(p)) { state.phones = state.phones.filter((x) => x.id !== id); return done(); }
+    if (/^\/v1\/devices\//.test(p)) {
+      if (state.phones.length === 1) return { status: 400, body: { error: 'This is your only phone. Pair another first, or run `ccu reset-phones` as administrator' } };
+      const phone = state.phones.find((x) => x.id === id);
+      return ask('remove_phone', phone.name, () => { state.phones = state.phones.filter((x) => x !== phone); }, { message: `Remove the phone ${phone.name} (check code ${phone.mark}, added 2026-01-02 03:04).` });
+    }
     if (p === '/v1/pair/start') return { status: 200, body: { code: 'K7PM-X2QD', expires: Date.now() / 1000 + 299, computer: 'pc_7fK2', host: '100.101.102.103', port: 8834, fingerprint: '0123456789abcdef'.repeat(4) } };
     if (/^\/v1\/setup\//.test(p)) { const i = setup.items.find((x) => x.actions.some((a) => a.id === decodeURIComponent(id))); i.busy = true; setTimeout(() => { Object.assign(i, { busy: false, found: true, last_result: 'Finished' }); }, 4000); return { status: 200, body: { status: 'started' } }; }
     return { status: 404, body: { error: 'not found' } };

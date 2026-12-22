@@ -1,6 +1,6 @@
 import { h } from '../dom.js';
-import { applyCommand, clock, diffLines, hm, isLive, nameOf, runWord, timeLeft, toSeconds, visible, whoName, whyWords } from '../view.js';
-import { copyable, dot, group, note, status, text } from '../parts.js';
+import { applyCommand, clock, diffLines, hm, isLive, nameOf, runWord, timeLeft, toSeconds, visible, whoName, whySaid } from '../view.js';
+import { copyable, dot, group, note, quote, status, text } from '../parts.js';
 
 export const runTitle = (c) => { const r = c.st?.runs.find((x) => x.id === c.ui.id); return r ? `${nameOf(c.st, r.target)} on ${visible(r.project)}` : 'Not listed any more'; };
 
@@ -8,10 +8,10 @@ export const runTitle = (c) => { const r = c.st?.runs.find((x) => x.id === c.ui.
 export default function run(c) {
   const r = c.st.runs.find((x) => x.id === c.ui.id);
   if (!r) return h('p', { class: 'lead' }, 'ccu keeps only the latest ones.');
-  const o = c.s.output.get(r.id), key = `stop:${r.id}`, live = isLive(r), start = toSeconds(r.started), by = whoName(c.st, r.caller), end = toSeconds(r.ends);
+  const o = c.s.output.get(r.id), key = `stop:${r.id}`, live = isLive(r), start = toSeconds(r.started), by = whoName(c.st, r.caller), end = toSeconds(r.ends), why = whySaid(r.why);
   const facts = [start === null ? `Asked for by ${by}.` : `Asked for by ${by}, started ${clock(start, c.now)}.`, live && end && `${timeLeft(end, c.now)}${start ? ` of ${hm(end - start)}` : ''}.`, r.messages > 0 && `${r.messages} message${r.messages === 1 ? '' : 's'} with other agents.`].filter(Boolean).join(' ');
   return h('div', { class: 'cl one' },
-    h('div', { class: 'ch' }, h('div', { class: 'tx' }, dot(live ? 'on' : 'off', runWord(c.st, r)), h('p', { class: 'lead' }, facts), r.why && h('p', { class: 'lead' }, text(whyWords(r.why))),
+    h('div', { class: 'ch' }, h('div', { class: 'tx' }, dot(live ? 'on' : 'off', runWord(c.st, r)), h('p', { class: 'lead' }, facts), why.words && h('p', { class: 'lead' }, text(why.words)), why.said && quote(why.said.by, why.said.text),
       r.status === 'awaiting_approval' && h('p', { class: 'lead' }, 'It starts once you approve it on your phone.'), r.text === 'awaiting_approval' && h('p', { class: 'lead' }, `${by} wants to send it a message, which needs your OK.`), status(c, key)),
     live && h('button', { class: 'btn r', disabled: c.offline || c.s.busy.has(key), on: { click: () => c.stopRun(r.id) } }, 'Stop it')),
     !live && r.changes > 0 && changes(c, r),
