@@ -150,7 +150,29 @@ def test_finished_patch_is_saved_for_the_owner(web, hub):
     hub.poll([])
     hub.events([{"run": run, "type": "started"}, {"run": run, "type": "diff", "b64": "ZGlmZiAtLWdpdCBhL3ggYi94Cg=="}])
     r = web.get(f"/v1/runs/{run}/patch", headers=auth("desktop"))
-    assert r.text == "diff --git a/x b/x\n"
+    assert r.content == b"diff --git a/x b/x\n" and r.headers["content-type"].startswith("text/plain")
+    assert run in [r["run"] for r in tool("agent_list")["runs"] if r["changes"] == 1]
+
+
+def test_the_phone_door_has_the_output_but_not_the_patch():
+    from fastapi import FastAPI
+
+    def paths(install):
+        app = FastAPI()
+        install(app)
+        return set(app.openapi()["paths"])
+
+    assert "/v1/runs/{run}/patch" in paths(service.install)
+    phone = paths(service.install_owner)
+    assert "/v1/runs/{run}/output" in phone and "/v1/runs/{run}/patch" not in phone
+
+
+def test_the_state_says_why_agents_cannot_run(web, hub, monkeypatch):
+    from claude_computer_use.security import files
+
+    assert web.get("/v1/state", headers=auth("desktop")).json()["hub"]["problem"] is None
+    monkeypatch.setattr(files, "exposed", lambda: "Other accounts can open config.yaml")
+    assert "config.yaml" in web.get("/v1/state", headers=auth("desktop")).json()["hub"]["problem"]
 
 
 def test_a_run_the_runner_no_longer_has_is_failed(hub):

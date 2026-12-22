@@ -177,10 +177,11 @@ class Setup:
         return out
 
     def _apps(self) -> list[dict]:
-        found = _apps()
-        about = {"forge_app": "Connected to ccu" if forge.paired() else
+        found, paired = _apps(), forge.paired()
+        about = {"forge_app": "Connected to ccu" if paired else
                  "Not connected. In Forge, open Settings, Phone access, copy the link, then run: ccu pair-forge <link>"}
-        return [self._item(i, n, "app", i in found, found.get(i), detail=about.get(i, "") if i in found else "")
+        return [self._item(i, n, "app", i in found, found.get(i), paired if i in found and i == "forge_app" else None,
+                           about.get(i, "") if i in found else "")
                 for i, n in _APP_NAMES.items()]
 
     def _tools(self) -> list[dict]:

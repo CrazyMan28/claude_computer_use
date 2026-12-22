@@ -12,6 +12,8 @@
     ccu client list|set|rotate|remove
     ccu pair-phone          show a QR code for the ccu app on your phone
     ccu lock / ccu unlock   kill switch: deny every agent call
+    ccu agent add|list|remove, ccu patch RUN
+                            coding agents, and the changes they made
     ccu audit               show recent tool calls and decisions
 
 Everything uses ccu-only names so it can run next to other computer-use
@@ -29,6 +31,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -82,9 +85,13 @@ def _info(msg: str) -> None:
 
 # ----------------------------------------------------------------- helpers
 
+# Always straight to this computer: a system proxy must never see the owner's token.
+_direct = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+
+
 def health(port: int, timeout: float = 2.0) -> dict | None:
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=timeout) as r:
+        with _direct(f"http://127.0.0.1:{port}/health", timeout=timeout) as r:
             return json.loads(r.read().decode())
     except (urllib.error.URLError, OSError, ValueError):
         return None
@@ -94,6 +101,10 @@ POLL_SECONDS = 1.0
 
 
 def _core(method: str, path: str, body: dict | None = None, timeout: float = 10) -> dict:
+    return json.loads(_fetch(method, path, body, timeout))
+
+
+def _fetch(method: str, path: str, body: dict | None = None, timeout: float = 10) -> bytes:
     """Call the running server as this computer's owner. ConnectionError if it's down."""
     port = int(cfgmod.load_config()["port"])
     req = urllib.request.Request(
@@ -101,12 +112,12 @@ def _core(method: str, path: str, body: dict | None = None, timeout: float = 10)
         data=None if body is None else json.dumps(body).encode(),
         headers={"Authorization": f"Bearer {cfgmod.role_token('desktop')}", "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode())
+        with _direct(req, timeout=timeout) as r:
+            return r.read()
     except urllib.error.HTTPError as exc:
         try:
             why = json.loads(exc.read().decode())["error"]
-        except (ValueError, KeyError):
+        except (ValueError, KeyError, TypeError):
             why = f"the server answered {exc.code}"
         raise SystemExit(f"ccu: {why}") from None
     except (urllib.error.URLError, OSError) as exc:
@@ -206,11 +217,15 @@ def server_problem(port: int, token: str) -> str | None:
         return f"ccu {h.get('version', '(unknown)')} is answering on port {port}, not {__version__}"
     import asyncio
 
+    import httpx
     from mcp import ClientSession
     from mcp.client.streamable_http import streamablehttp_client
 
+    def direct(headers=None, timeout=None, auth=None) -> httpx.AsyncClient:
+        return httpx.AsyncClient(headers=headers, timeout=timeout, auth=auth, trust_env=False)
+
     async def call() -> bool:
-        async with streamablehttp_client(f"http://127.0.0.1:{port}/mcp",
+        async with streamablehttp_client(f"http://127.0.0.1:{port}/mcp", httpx_client_factory=direct,
                                          headers={"Authorization": f"Bearer {token}"}) as (read, write, _):
             async with ClientSession(read, write) as s:
                 await s.initialize()
@@ -331,11 +346,31 @@ def start_server(port: int) -> bool:
     return wait_healthy(port) is not None
 
 
+def _started(pid: int) -> float | None:
+    """When a process started, or None if there is no such process."""
+    try:
+        if IS_WIN:
+            import win32api
+            import win32process
+
+            h = win32api.OpenProcess(0x1000, False, pid)  # may only ask about it
+            return win32process.GetProcessTimes(h)["CreationTime"].timestamp()
+        ticks = int(Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[19])
+        boot = next(line for line in Path("/proc/stat").read_text().splitlines() if line.startswith("btime"))
+        return int(boot.split()[1]) + ticks / os.sysconf("SC_CLK_TCK")
+    except Exception:  # noqa: BLE001 - gone, or not ours
+        return None
+
+
 def stop_server() -> bool:
     """Stop the server recorded in the pid file (only ever OUR server)."""
     try:
-        pid = int(pid_file().read_text().strip())
+        pid, written = int(pid_file().read_text().strip()), pid_file().stat().st_mtime
     except (OSError, ValueError):
+        return False
+    began = _started(pid)
+    if began is None or began > written + 1:  # the number now belongs to a program that started later
+        pid_file().unlink(missing_ok=True)
         return False
     try:
         if IS_WIN:
@@ -824,11 +859,49 @@ def cmd_lock(args) -> int:
     if not args.on:
         return 0 if _change("unlock") else 1
     try:
-        _core("POST", "/v1/stop")
-    except ConnectionError:
-        policy.update_policy(lambda pol: pol.__setitem__("kill_switch", True))
-        audit.record("cli", "stop", "done", "server was not running")
+        failed = int(_core("POST", "/v1/stop").get("failed") or 0)
+    except (Exception, SystemExit):  # noqa: BLE001 - whatever is wrong with it, it has to end
+        failed = 0
+        stopped = stop_server()  # and the agents with it
+        try:
+            policy.save_lock()
+        except Exception as exc:  # noqa: BLE001
+            print(f"The lock could not be saved in {policy.policy_file()} ({type(exc).__name__}). "
+                  + ("The server was stopped; fix that file before you start it again." if stopped else
+                     "No server was found to stop. Fix that file, then run ccu lock again."))
+            return 1
+        audit.record("cli", "stop", "done", "the server was stopped" if stopped else "the server was not running")
     print("Locked. Every agent is stopped and every call is refused until you unlock on your phone.")
+    if failed:
+        print(f"{failed} parts reported a problem while stopping. Run ccu stop to end everything.")
+    return 1 if failed else 0
+
+
+def cmd_agent(args) -> int:
+    from claude_computer_use.security import policy
+
+    if args.action == "list":
+        for name, a in policy.load_policy()["hub"]["agents"].items():
+            print(f"{name:16} {a.get('kind'):7} {'on ' if a.get('enabled') else 'off'}  {a.get('label', name)}")
+        return 0
+    if not args.name:
+        raise SystemExit("agent name required")
+    if args.action == "remove":
+        return 0 if _change("agent_remove", name=args.name) else 1
+    if not args.kind:
+        raise SystemExit("--kind is claude, codex or forge")
+    label = {"label": args.label} if args.label else {}
+    return 0 if _change("agent_set", name=args.name, kind=args.kind, enabled=True, **label) else 1
+
+
+def cmd_patch(args) -> int:
+    try:
+        data = _fetch("GET", f"/v1/runs/{urllib.parse.quote(args.run, safe='')}/patch")
+    except ConnectionError:
+        raise SystemExit("ccu: the server isn't running, and it keeps changes only while it runs") from None
+    out = Path(args.output or f"{args.run}.diff")
+    out.write_bytes(data)
+    print(f"Saved {out}. Read it, then in the project's folder run: git apply \"{out.resolve()}\"")
     return 0
 
 
@@ -904,6 +977,17 @@ def build_parser() -> argparse.ArgumentParser:
     iso.add_argument("--sign-in", metavar="AGENT", help="sign an agent in under its new account")
     iso.add_argument("--undo", action="store_true", help="remove the accounts again")
     iso.set_defaults(fn=cmd_isolate)
+
+    ag = sub.add_parser("agent", help="coding agents ccu may start")
+    ag.add_argument("action", choices=["add", "list", "remove"])
+    ag.add_argument("name", nargs="?")
+    ag.add_argument("--kind", choices=["claude", "codex", "forge"])
+    ag.add_argument("--label", help="the name people see")
+    ag.set_defaults(fn=cmd_agent)
+    pa = sub.add_parser("patch", help="save the file changes a run made")
+    pa.add_argument("run")
+    pa.add_argument("-o", "--output", help="where to save it (default RUN.diff)")
+    pa.set_defaults(fn=cmd_patch)
 
     sub.add_parser("lock", help="emergency stop: stop agents and refuse every call").set_defaults(fn=cmd_lock, on=True)
     sub.add_parser("unlock", help="let agents work again (approve on your phone)").set_defaults(fn=cmd_lock, on=False)

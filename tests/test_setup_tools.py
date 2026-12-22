@@ -104,3 +104,15 @@ def test_an_action_runs_once_at_a_time_and_reports_back(box, monkeypatch):
 def test_windows_installs_pin_the_exact_package(box):
     for argv in st.INSTALLS.values():
         assert argv[1] == "install" and "--exact" in argv and "--source" in argv
+
+
+def test_forge_says_whether_it_is_connected(box, monkeypatch):
+    box.found["apps"] = {"forge_app": None}
+    monkeypatch.setattr(st.forge, "paired", lambda: False)
+    assert item(box, "forge_app")["signed_in"] is False
+    box._cache = (0.0, [])
+    monkeypatch.setattr(st.forge, "paired", lambda: True)
+    assert item(box, "forge_app")["signed_in"] is True
+    box._cache = (0.0, [])
+    box.found["apps"] = {}
+    assert item(box, "forge_app")["signed_in"] is None

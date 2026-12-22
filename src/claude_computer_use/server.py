@@ -43,7 +43,7 @@ from mcp.server.transport_security import TransportSecuritySettings  # noqa: E40
 from claude_computer_use import __version__, auth, session, tools_browser, tools_desktop, worker  # noqa: E402
 from claude_computer_use.browser_bridge import bridge  # noqa: E402
 from claude_computer_use.config import load_config, role_token  # noqa: E402
-from claude_computer_use.hub import access, service as hub  # noqa: E402
+from claude_computer_use.hub import access, connect, service as hub  # noqa: E402
 from claude_computer_use.security import api, device_api, devices, listeners, policy  # noqa: E402
 from claude_computer_use.setup_tools import Setup  # noqa: E402
 from claude_computer_use.security.core import CoreError, ToolDenied, get_core  # noqa: E402
@@ -282,6 +282,12 @@ async def remove_phone(device_id: str):
                        message=f"Remove the phone {device['name']} (key {devices.mark(device['approval_key'])}, "
                                f"added {added}). It can't approve anything after this.")
     return {"status": "awaiting_approval", "id": rid}
+
+
+@app.post("/v1/connect")
+async def connect_app(request: Request):
+    body = await api.json_body(request)
+    return connect.connect(_whole_core(), "desktop", body.get("name"), body.get("on", True))
 
 
 _setup = Setup(lambda: bridge.connected)
