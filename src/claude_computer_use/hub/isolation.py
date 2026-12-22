@@ -183,11 +183,16 @@ def _protect() -> None:
 
 # ------------------------------------------------------------------ Windows
 
+def ps_env() -> dict[str, str]:
+    """Started from PowerShell 7, Windows PowerShell would look for its modules in the wrong place and find none."""
+    return {k: v for k, v in os.environ.items() if k.lower() != "psmodulepath"}
+
+
 def _powershell(step: str, data: dict) -> None:
     ps = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     # Passwords go through stdin, so they never show up in a process list.
     r = subprocess.run([str(ps), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SCRIPT), "-Step", step],
-                       input=json.dumps(data), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                       input=json.dumps(data), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ps_env())
     if r.returncode:
         raise OSError(f"{step}: {r.stdout.strip()[-600:]}")
 
@@ -296,23 +301,28 @@ def isolate(port: int, copy: bool = True) -> dict[str, str]:
 
 
 def sign_in_command(agent: str, kind: str) -> list[str]:
-    """What signs an agent in as ccu-agents, in a window the owner can see."""
-    from claude_computer_use.hub.agents import Codex
-
+    """What signs an agent in as ccu-agents, in a window the owner can see. Its folder is made by that
+    account itself, not here: an administrator writes nothing in there."""
     exe = str(ROOT / "agents" / kind / (kind + (".exe" if WIN else "")))
     if kind == "claude":
         return [exe, "auth", "login"]
-    home = Codex.env(ROOT / "state" / "agents" / "homes" / agent)["CODEX_HOME"]
-    if WIN:
-        return ["cmd.exe", "/c", f'set "CODEX_HOME={home}" && "{exe}" login']
-    return ["env", f"CODEX_HOME={home}", exe, "login"]
+    home = ROOT / "state" / "agents" / "homes" / agent
+    login = "login -c cli_auth_credentials_store=file"
+    if WIN:  # /d: no start-up command that an agent may have left behind
+        return ["cmd.exe", "/d", "/c", f'(if not exist "{home}" mkdir "{home}") & set "CODEX_HOME={home}"&& "{exe}" {login}']
+    return ["env", f"CODEX_HOME={home}", "sh", "-c", f'mkdir -p "$CODEX_HOME" && exec "$0" {login}', exe]
+
+
+def command_line(argv: list[str]) -> str:
+    """For Windows. cmd takes everything after /c as it is, so that part must not be quoted again."""
+    return f"{argv[0]} /d /c \"{argv[3]}\"" if argv[0] == "cmd.exe" else subprocess.list2cmdline(argv)
 
 
 def sign_in(passwords: dict[str, str], agent: str, kind: str) -> None:
     argv = sign_in_command(agent, kind)
     if WIN:
         _powershell("signin", {**_script_data({AGENTS: passwords[AGENTS]}), "file": argv[0],
-                               "args": subprocess.list2cmdline(argv[1:]) if kind == "claude" else f"/c {argv[2]}"})
+                               "args": command_line(argv).removeprefix(subprocess.list2cmdline(argv[:1])).lstrip()})
     else:
         d = ROOT / "state" / "agents"
         _sh("runuser", "-u", AGENTS, "--", "env", f"HOME={d.as_posix()}/home", *argv)

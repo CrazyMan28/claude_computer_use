@@ -390,6 +390,7 @@ TERMINAL = ("WindowsTerminal.exe", "")
 class Desk:
     def __init__(self):
         self.ran, self.front, self.at, self.banner, self.during = [], CHROME, None, True, None
+        self.windows = {"win:1": CHROME, "win:2": TERMINAL, "win:3": ("1Password.exe", "")}
 
     async def run(self, tool, args, guard):
         if self.during:
@@ -402,7 +403,7 @@ class Desk:
 def screen(rig):
     d = Desk()
     s = sc.Screen(rig, run=d.run, foreground=lambda: d.front, window_at=lambda x, y: d.at or d.front,
-                  here=lambda: d.at or d.front, bounds=lambda: (0, 0, 1920, 1080),
+                  here=lambda: d.at or d.front, window_of=lambda i: d.windows.get(i), bounds=lambda: (0, 0, 1920, 1080),
                   banner=lambda on, text: d.banner)
     s.desk = d
     rig.screen = s
@@ -486,6 +487,8 @@ def test_only_looking_where_windows_cannot_be_recognised(screen):
 @pytest.mark.parametrize("front", [
     TERMINAL, ("powershell.exe", ""), ("CMD.EXE", ""), ("explorer.exe", "#32770"),
     ("1Password.exe", ""), ("KeePassXC.exe", ""), ("tailscale-ipn.exe", ""), ("ccu.exe", ""),
+    ("Antigravity IDE.exe", "Chrome_WidgetWin_1"), ("sublime_text.exe", ""), ("VSCodium.exe", ""), ("msrdc.exe", ""),
+    ("keeperpasswordmanager.exe", ""), ("smartscreen.exe", ""), ("never-heard-of-it.exe", ""),
     ("SearchHost.exe", ""), ("Code.exe", ""), ("regedit.exe", ""), ("", ""), None,
     ("anything.exe", "ConsoleWindowClass"), ("anything.exe", "CASCADIA_HOSTING_WINDOW_CLASS"),
     ("anything.exe", "VirtualConsoleClass"), ("anything.exe", "PseudoConsoleWindow"), ("anything.exe", "mintty"),
@@ -740,3 +743,22 @@ def test_the_real_bar_appears_and_goes(tmp_path, monkeypatch):
     b(False, "")
     time.sleep(0.5)
     assert not (access.window_at_pixel(middle, 5) or ("", ""))[1].startswith("Tk") and pid
+
+
+@pytest.mark.parametrize("window,ok", [("win:1", True), ("win:2", False), ("win:3", False), ("win:9", False), (None, False)])
+def test_grok_cannot_bring_an_off_limits_window_to_the_front(screen, window, ok):
+    """It could then drop something on it, or read what the owner had minimised."""
+    grant(screen, "control")
+    if ok:
+        use(screen, "window_activate", {"window_id": window})
+    else:
+        with pytest.raises(coremod.CoreError, match="window"):
+            use(screen, "window_activate", {"window_id": window})
+    assert bool(screen.desk.ran) is ok
+
+
+@pytest.mark.parametrize("exe", ["chrome.exe", "msedge.exe", "FIREFOX.EXE", "WINWORD.EXE", "EXCEL.EXE", "notepad.exe"])
+def test_browsers_and_office_can_be_used(screen, exe):
+    grant(screen, "control")
+    screen.desk.front = (exe, "")
+    use(screen, "type_text", {"text": "x"})

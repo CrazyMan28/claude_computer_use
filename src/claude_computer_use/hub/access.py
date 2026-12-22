@@ -117,6 +117,18 @@ def _here() -> Window:
     return window_at_pixel(*at) if at else None
 
 
+def _window_of(window_id) -> Window:
+    """The window with this id from window_list."""
+    if sys.platform != "win32":
+        return None
+    from claude_computer_use.win.win_platform import _resolve_hwnd
+
+    try:
+        return _describe(_resolve_hwnd(window_id))
+    except Exception:  # noqa: BLE001 - no such window, or not an id at all
+        return None
+
+
 def _bounds() -> tuple[int, int, int, int]:
     from claude_computer_use import screen
 
@@ -175,7 +187,7 @@ def get_remote() -> Remote:
     if _remote is None or _remote.core is not core:
         _remote = Remote(core, lambda: service.isolated(), _tailscale, _spawn,
                          later=lambda fn: threading.Thread(target=fn, daemon=True).start())
-        _remote.screen = Screen(_remote, _run, foreground, _window_at, _here, _bounds, Banner(), service.release_input,
+        _remote.screen = Screen(_remote, _run, foreground, _window_at, _here, _window_of, _bounds, Banner(), service.release_input,
                                 can_control=sys.platform == "win32")
         core.state_parts["remote"] = lambda: get_remote().state()
         core.state_parts["screen"] = lambda: get_remote().screen.state()

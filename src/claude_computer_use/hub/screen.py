@@ -1,8 +1,8 @@
 """Grok on the real screen: only sometimes, only for minutes, only by signature.
 
-"look" sees the screen. "control" also moves the mouse and types, except into
-windows that could run commands, hold passwords or change ccu itself. That list
-lowers the risk; it can't remove it, and the approval text says so.
+"look" sees the screen. "control" also moves the mouse and types, but only in
+browsers, Office and a few other ordinary programs. That lowers the risk; it
+can't remove it, and the approval text says so.
 
 Everything is checked before a tool starts, and the switch and the window again
 right before each key and click (see ``_guard``), because both can change while
@@ -34,25 +34,14 @@ _POINTS = {"mouse_click": [("x", "y")], "mouse_drag": [("x1", "y1"), ("x2", "y2"
            "scroll": [("x", "y")]}
 _REGION = ("region_x", "region_y", "region_w", "region_h")
 
-_SENSITIVE = {
-    # run commands
-    "windowsterminal", "wt", "openconsole", "conhost", "cmd", "powershell", "powershell_ise", "pwsh", "wsl",
-    "wslhost", "bash", "mintty", "git-bash", "alacritty", "wezterm-gui", "putty", "tabby", "hyper", "warp",
-    "ubuntu", "explorer", "searchhost", "searchapp", "startmenuexperiencehost", "shellexperiencehost",
-    "textinputhost", "powertoys.powerlauncher", "raycast", "code", "code - insiders", "cursor", "windsurf", "zed",
-    "devenv", "idea64", "pycharm64", "studio64", "rider64", "webstorm64", "claude", "codex", "chatgpt", "forge",
-    "python", "pythonw", "node", "java", "javaw", "wscript", "cscript", "mshta",
-    # change the computer
-    "regedit", "mmc", "taskmgr", "msiexec", "consent", "credentialuibroker", "logonui", "lockapp", "control",
-    "systemsettings", "applicationframehost", "sechealthui", "msconfig", "services", "gpedit", "rundll32",
-    "mstsc", "anydesk", "teamviewer",
-    # hold secrets
-    "1password", "keepass", "keepassxc", "bitwarden", "lastpass", "dashlane", "protonpass", "proton pass",
-    "nordpass", "enpass", "authy desktop", "ledger live", "exodus",
-    # are ccu or its way in
-    "tailscale-ipn", "tailscale", "ccu", "ccu-desktop",
+# The only programs Grok may click and type in. A list of bad ones would always miss some:
+# every code editor has a terminal, and there is always one more password manager.
+_ALLOWED = {
+    "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "zen",
+    "winword", "excel", "powerpnt", "outlook", "olk", "onenote",
+    "notepad", "mspaint", "acrobat", "acrord32", "spotify", "vlc",
 }
-# Programs that show a console under another name still use one of these windows.
+# Dialogs, where files are opened and saved, and consoles, whatever program they belong to.
 _CLASSES = {"#32770", "consolewindowclass", "cascadia_hosting_window_class", "virtualconsoleclass",
             "pseudoconsolewindow", "mintty", "putty"}
 
@@ -77,11 +66,8 @@ Window = Optional[tuple[str, str]]  # (program file name, window class)
 
 
 def sensitive(w: Window) -> bool:
-    """Unknown counts as sensitive."""
-    if not w or not w[0]:
-        return True
-    exe = w[0].lower().removesuffix(".exe")
-    return exe in _SENSITIVE or exe.startswith(("1password", "bitwarden")) or w[1].lower() in _CLASSES
+    """Whatever isn't known to be fine is off limits."""
+    return not w or w[0].lower().removesuffix(".exe") not in _ALLOWED or w[1].lower() in _CLASSES
 
 
 class Refused(CoreError):
@@ -105,12 +91,12 @@ def _whole(args: dict, name: str, low: int, high: int) -> None:
 class Screen:
     def __init__(self, remote, run: Callable[[str, dict, Callable[[str], None]], Awaitable[dict]],
                  foreground: Callable[[], Window], window_at: Callable[[float, float], Window],
-                 here: Callable[[], Window], bounds: Callable[[], tuple[int, int, int, int]],
+                 here: Callable[[], Window], window_of: Callable[[Any], Window], bounds: Callable[[], tuple[int, int, int, int]],
                  banner: Callable[[bool, str], bool], release: Callable[[], Any] = lambda: None,
                  can_control: bool = True) -> None:
         self.remote, self.can_control = remote, can_control
         self._run, self._foreground, self._window_at, self._here = run, foreground, window_at, here
-        self._bounds, self._banner, self._release = bounds, banner, release
+        self._window_of, self._bounds, self._banner, self._release = window_of, bounds, banner, release
         self._asked, self._turn = "", 0  # the turn goes up with every on and off, so a slow start can't undo a stop
         self._level: Optional[str] = None
         self._until, self._grant, self._text = 0.0, "", ""
@@ -143,8 +129,8 @@ class Screen:
         message = (f"Let Grok see your screen for {minutes} minutes. It sees everything on it, private messages and "
                    "passwords included." if level == "look" else
                    f"Give Grok full control of your mouse and keyboard for {minutes} minutes. It can act as you in "
-                   "any app and website you are signed in to. ccu blocks terminals, password managers and settings, "
-                   "but can't catch everything. Stay and watch.")
+                   "any website you are signed in to. It can click and type only in browsers, Office and a few "
+                   "ordinary programs, but that is still a lot. Stay and watch.")
         self.remote.core.withdraw(self._asked)
         self._asked = rid = self.remote.core.request(
             kind="screen_on", actor=actor, target="grok", ttl=300, message=message,
@@ -253,8 +239,8 @@ class Screen:
                 raise CoreError(f"{tool} needs coordinates")
             if tool != "mouse_move" and sensitive(self._window_at(x, y)):
                 raise CoreError(_OFF_LIMITS)
-        if not points and tool != "window_activate" and \
-                sensitive(self._here() if tool == "scroll" else self._foreground()):
+        if not points and sensitive(self._window_of(args.get("window_id")) if tool == "window_activate" else
+                                    self._here() if tool == "scroll" else self._foreground()):
             raise CoreError(_OFF_LIMITS)
         return args
 

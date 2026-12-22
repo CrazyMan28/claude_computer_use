@@ -125,11 +125,13 @@ A separate switch, at most 15 minutes, signed on your phone, for the sign-in tha
 exists at that moment. A red bar stays on the screen; its Stop button, the app or
 the phone ends it. **Look** gives screenshots, the window list and finding text.
 **Control** adds the mouse and ordinary keys. ccu checks the switch and the window
-before every key and click, refuses terminals, code editors, password managers,
-system settings and ccu itself, and allows only a short list of shortcuts.
+before every key and click, and before a drag is dropped. Grok can click and type
+only in browsers, Office, Notepad, Paint, Acrobat, Spotify and VLC, and use only a
+short list of shortcuts. Everything else is refused: terminals, code editors,
+password managers, system settings, file dialogs and ccu itself.
 
 This lowers the risk but can't remove it. With control, Grok can act as you in
-any app and website where you are signed in, and a web page it reads can try to
+any website where you are signed in, and a web page it reads can try to
 talk it into something. Stay and watch.
 
 ## Known limits
@@ -144,6 +146,9 @@ talk it into something. Stay and watch.
 - Tailscale runs the Funnel's servers. Your computer ends the encryption, but
   Tailscale controls your address's name and could in theory impersonate it.
 - On Linux Grok can only look, because ccu can't tell which window is in front.
+- `ccu isolate --sign-in` opens a window of the agents' account on your desktop.
+  If you think an agent went rogue, run `ccu isolate --undo` first, then set the
+  accounts up again before you sign in.
 - After an update, separate accounts count again only once you rerun `ccu isolate`.
 - The separate accounts, Linux, a real Grok sign-in and a real phone have been
   tested with stand-ins only so far.

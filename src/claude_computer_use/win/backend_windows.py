@@ -467,6 +467,16 @@ def drag(x1: float, y1: float, x2: float, y2: float, button: str = "left",
             _mouse_move_abs(px, py)
             _agent_bus.publish(px, py, button=button, kind="drag", session=session_tag)
             time.sleep(0.02)
+        guard = GUARD.get()
+        if guard is not None:
+            guard("mouse")  # letting go is always allowed, but here it drops something
+    except BaseException:
+        mine = GUARD.set(None)
+        try:
+            _mouse_move_abs(*g1)  # so it is let go where it came from
+        finally:
+            GUARD.reset(mine)
+        raise
     finally:
         time.sleep(0.1)
         _send(_mouse_input(0, 0, 0, up))

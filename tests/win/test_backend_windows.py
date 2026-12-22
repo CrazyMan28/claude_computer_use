@@ -427,7 +427,34 @@ def test_a_held_button_is_always_let_go(sent, monkeypatch):
     monkeypatch.setattr(bw._screen, "map_to_desktop", lambda x, y, *a: (x, y))
     asked = guarded(lambda: bw.drag(0, 0, 0, 0), stop_after=2)
     assert asked == ["move", "mouse", "move", "stopped"]
-    assert len(sent) == 3  # move, down, up
+    assert len(sent) == 4  # move, down, back to the start, up
+
+
+@pytest.mark.parametrize("fits", [True, False])
+def test_a_drag_is_dropped_only_where_a_click_is_allowed(sent, monkeypatch, fits):
+    monkeypatch.setattr(bw._screen, "map_to_desktop", lambda x, y, *a: (x, y))
+    did, move, make, w = [], bw._mouse_move_abs, bw._mouse_input, bw._winapi()
+    monkeypatch.setattr(bw, "_mouse_move_abs", lambda x, y: (did.append((x, y)), move(x, y)))
+    monkeypatch.setattr(bw, "_mouse_input", lambda *a: (did.append("up") if a[3] & w.MOUSEEVENTF_LEFTUP else None, make(*a))[1])
+    clicks = []
+
+    def guard(kind):
+        clicks.append(kind) if kind == "mouse" else None
+        if len(clicks) == 2 and not fits:  # the button went down fine; what is under the mouse now is off limits
+            raise Stopped(kind)
+
+    import contextvars
+
+    def go():
+        bw.GUARD.set(guard)
+        bw.drag(1, 2, 90, 80)
+
+    if fits:
+        contextvars.copy_context().run(go)
+    else:
+        with pytest.raises(Stopped):
+            contextvars.copy_context().run(go)
+    assert len(clicks) == 2 and did[-2:] == [(90, 80) if fits else (1, 2), "up"]
 
 
 def test_long_text_goes_out_in_pieces_only_when_guarded(sent):

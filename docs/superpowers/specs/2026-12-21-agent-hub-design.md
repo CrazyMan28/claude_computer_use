@@ -126,8 +126,8 @@ Off by default, signed, 15 minutes maximum, bound to one OAuth grant that core
 issued. Two levels: look only (default), and look plus click and type.
 
 Click and type is close to full control of the computer, and the approval screen
-says so. Core checks the foreground window before every input and refuses
-terminals, the Run dialog, ccu's own windows, password managers and Tailscale.
+says so. Core checks the window before every input and allows only a short list
+of programs: browsers, Office and a few ordinary ones. Everything else is refused.
 This lowers the risk; it doesn't remove it. `browser_eval`, `browser_cdp` and
 `app_launch` are blocked. A banner shows on screen.
 

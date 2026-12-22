@@ -15,6 +15,19 @@ function Get-Ours([string]$name) {
 function Stop-Ours([string]$name) {
     Get-ScheduledTask -TaskPath '\ccu\' -TaskName $name -ErrorAction SilentlyContinue | Stop-ScheduledTask
 }
+# Ends everything that runs as this account, and keeps it from starting more. Until that has worked,
+# an administrator must not touch its folders: it could swap one for a link at the right moment.
+function Close-Ours([string]$name) {
+    Disable-LocalUser -Name $name
+    Stop-Ours $name
+    for ($i = 0; $i -lt 40; $i++) {
+        $left = @(Get-Process -IncludeUserName | Where-Object UserName -EQ "$env:COMPUTERNAME\$name")
+        if (-not $left) { return }
+        $left | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 250
+    }
+    throw "Something that runs as $name is still running and could not be ended. Restart the computer and try again"
+}
 function Get-Secret([string]$name) { ConvertTo-SecureString $d.passwords.$name -AsPlainText -Force }
 
 try {
@@ -22,10 +35,11 @@ try {
         'accounts' {
             foreach ($n in $names) { $null = Get-Ours $n }
             foreach ($n in $names) {
-                Stop-Ours $n
-                Get-Process -IncludeUserName | Where-Object UserName -EQ "$env:COMPUTERNAME\$n" |
-                    Stop-Process -Force -ErrorAction SilentlyContinue
-                if (Get-Ours $n) { Set-LocalUser -Name $n -Password (Get-Secret $n) }
+                if (Get-Ours $n) {
+                    Close-Ours $n
+                    Set-LocalUser -Name $n -Password (Get-Secret $n)
+                    Enable-LocalUser -Name $n
+                }
                 else {
                     $null = New-LocalUser -Name $n -Password (Get-Secret $n) -Description $mark `
                         -PasswordNeverExpires -UserMayNotChangePassword -AccountNeverExpires
@@ -78,8 +92,8 @@ try {
         }
         'undo' {
             Get-NetFirewallRule -Group 'ccu' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+            foreach ($n in $names) { if (Get-Ours $n) { Close-Ours $n } }
             foreach ($n in $names) {
-                Stop-Ours $n
                 Get-ScheduledTask -TaskPath '\ccu\' -TaskName $n -ErrorAction SilentlyContinue |
                     Unregister-ScheduledTask -Confirm:$false
                 $u = Get-Ours $n

@@ -319,3 +319,103 @@ def test_both_services_read_their_settings_from_the_closed_folder():
     assert "\\settings\\$state.json" in script and "$state\\settings.json" not in script
     for name, text in isolation.linux_units().items():
         assert f"/settings/{name[4:-8]}.json" in text
+
+
+# ---- nothing of the two accounts may still run while an administrator works on their folders
+
+FAKES = r"""
+$global:left = {left}
+function say($x) {{ Add-Content -LiteralPath '{log}' $x }}
+function Get-LocalUser {{ [pscustomobject]@{{ Description = 'Made by ccu isolate. Runs with few rights.'; SID = [pscustomobject]@{{ Value = 'S-1' }} }} }}
+function Disable-LocalUser {{ say 'disable' }}
+function Enable-LocalUser {{ say 'enable' }}
+function Set-LocalUser {{ say 'password' }}
+function Remove-LocalUser {{ say 'remove user' }}
+function Get-ScheduledTask {{ 'task' }}
+function Stop-ScheduledTask {{ say 'stop task' }}
+function Unregister-ScheduledTask {{ say 'remove task' }}
+function Get-Process {{ if ($global:left -gt 0) {{ [pscustomobject]@{{ UserName = "$env:COMPUTERNAME\ccu-agents"; Id = 5 }} }} }}
+function Stop-Process {{ say 'kill'; $global:left-- }}
+function Start-Sleep {{ }}
+function Get-NetFirewallRule {{ }}
+function Remove-NetFirewallRule {{ }}
+function Get-CimInstance {{ 'profile' }}
+function Remove-CimInstance {{ say 'remove profile' }}
+function Remove-ItemProperty {{ }}
+function Get-LocalGroupMember {{ param($SID) if ($SID -like '*-545') {{ 'member' }} }}
+function Test-Path {{ $true }}
+function New-ItemProperty {{ }}
+& '{script}' -Step {step}
+exit $LASTEXITCODE
+"""
+
+
+def pretend(tmp_path, step, left):
+    """The real script, with every command that would change this computer replaced."""
+    log, run = tmp_path / "log.txt", tmp_path / "run.ps1"
+    log.write_text("")
+    run.write_text(FAKES.format(left=left, log=log, script=isolation.SCRIPT, step=step), encoding="utf-8")
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(run)], text=True,
+                       input=json.dumps({"root": "x", "python": "x", "passwords": {"ccu-agents": "pw"}}),
+                       capture_output=True, timeout=60, env=isolation.ps_env())
+    return r, log.read_text().split("\n")[:-1]
+
+
+@pytest.mark.skipif(not WIN, reason="PowerShell")
+@pytest.mark.parametrize("step,after", [("undo", "remove profile"), ("accounts", "password")])
+def test_an_accounts_programs_are_ended_before_anything_of_it_is_changed(tmp_path, step, after):
+    r, did = pretend(tmp_path, step, left=2)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert did.index("disable") < did.index("kill") and did.count("kill") == 2  # it can't start a new one meanwhile
+    assert len(did) - did[::-1].index("kill") <= did.index(after)
+    assert ("enable" in did) is (step == "accounts")
+
+
+@pytest.mark.skipif(not WIN, reason="PowerShell")
+@pytest.mark.parametrize("step", ["undo", "accounts"])
+def test_nothing_is_changed_while_a_program_of_the_account_will_not_end(tmp_path, step):
+    r, did = pretend(tmp_path, step, left=9999)
+    assert r.returncode == 1 and "still running" in r.stdout
+    assert not {"remove profile", "remove user", "password"} & set(did)
+
+
+def test_undo_deletes_no_folder_when_the_accounts_could_not_be_ended(monkeypatch):
+    keep = isolation.ROOT / "state" / "agents"
+    keep.mkdir(parents=True)
+
+    def stuck(*_a, **_k):
+        raise OSError("still running")
+
+    monkeypatch.setattr(isolation, "_powershell", stuck)
+    monkeypatch.setattr(isolation, "_sh", stuck)
+    with pytest.raises(OSError):
+        isolation.undo()
+    assert keep.exists()
+
+
+@pytest.mark.parametrize("kind", ["claude", "codex"])
+def test_the_administrator_writes_nothing_into_the_agents_folder_to_sign_in(kind):
+    home = isolation.ROOT / "state" / "agents" / "homes" / "codex-1"
+    argv = isolation.sign_in_command("codex-1", kind)
+    assert not (isolation.ROOT / "state").exists()
+    if kind == "codex":
+        assert str(home) in " ".join(argv) and "cli_auth_credentials_store=file" in " ".join(argv)
+        assert not WIN or argv[:2] == ["cmd.exe", "/d"]  # no start-up command that an agent may have left
+
+
+@pytest.mark.skipif(not WIN, reason="cmd.exe")
+def test_the_codex_sign_in_command_works_as_written(tmp_path):
+    exe = isolation.ROOT / "agents" / "codex" / "codex.cmd"
+    exe.parent.mkdir(parents=True)
+    exe.write_text(f"@echo %CODEX_HOME%> \"{tmp_path / 'out.txt'}\"\n@echo %*>> \"{tmp_path / 'out.txt'}\"\n")
+    argv = [a.replace("codex.exe", "codex.cmd") for a in isolation.sign_in_command("codex-1", "codex")]
+    subprocess.run(isolation.command_line(argv), check=True, timeout=20)
+    home = isolation.ROOT / "state" / "agents" / "homes" / "codex-1"
+    said = (tmp_path / "out.txt").read_text().split("\n")
+    assert said[0].strip() == str(home) and home.is_dir()
+    assert said[1].strip() == "login -c cli_auth_credentials_store=file"
+
+
+def test_the_setup_script_finds_its_modules_when_started_from_powershell_7(monkeypatch):
+    monkeypatch.setenv("PSModulePath", "C:\\Program Files\\PowerShell\\7\\Modules")
+    assert not [k for k in isolation.ps_env() if k.lower() == "psmodulepath"] and "PATH" in {k.upper() for k in isolation.ps_env()}
