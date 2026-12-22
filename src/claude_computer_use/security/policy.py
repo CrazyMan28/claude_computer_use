@@ -272,6 +272,11 @@ def proxied(headers) -> bool:
     return any(h in headers for h in PROXY_HEADERS)
 
 
+def is_local(host: Optional[str], headers) -> bool:
+    """From this PC directly, not through a proxy or Funnel."""
+    return (_is_loopback(host) or host == "testclient") and not proxied(headers)
+
+
 def peer_allowed(host: Optional[str], pol: Optional[dict] = None) -> bool:
     pol = pol or load_policy()
     try:

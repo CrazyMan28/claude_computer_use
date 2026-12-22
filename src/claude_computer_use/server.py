@@ -136,7 +136,32 @@ async def lifespan(app: FastAPI):
                 pass
 
 
+class HostGuard:
+    """Refuse requests for a host name that isn't ours (DNS rebinding), on every
+    route and WebSocket, not only /mcp."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket") and not self._ok(scope):
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 4401})
+            else:
+                await JSONResponse({"error": "wrong host"}, status_code=421)(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+    @staticmethod
+    def _ok(scope) -> bool:
+        host = next((v.decode("latin-1") for k, v in scope["headers"] if k == b"host"), "")
+        return any(host == h or (h.endswith(":*") and host.rsplit(":", 1)[0] == h[:-2]
+                                 and host != h[:-2]) or host == h.removesuffix(":*")
+                   for h in _allowed_hosts())
+
+
 app = FastAPI(title="Claude Computer Use", lifespan=lifespan)
+app.add_middleware(HostGuard)
 
 
 @app.middleware("http")

@@ -70,6 +70,15 @@ DEFAULT_CONFIG = {
 }
 
 
+# One token per role, so a leaked one opens only its own door. ``bearer_token``
+# keeps its old name because Claude Code is already registered with it.
+ROLE_KEYS = {
+    "claude": "bearer_token",
+    "extension": "extension_token",
+    "desktop": "desktop_token",
+}
+
+
 def _write(cfg: dict) -> None:
     path = config_file()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -85,16 +94,17 @@ def load_config() -> dict:
     """Load config from YAML, creating it (with a random token) on first run."""
     path = config_file()
     if not path.exists():
-        cfg = dict(DEFAULT_CONFIG)
-        cfg["bearer_token"] = secrets.token_urlsafe(32)
+        cfg = {**DEFAULT_CONFIG, **{k: secrets.token_urlsafe(32) for k in ROLE_KEYS.values()}}
         _write(cfg)
         return cfg
 
     with open(path, encoding="utf-8") as f:
         cfg = {**DEFAULT_CONFIG, **(yaml.safe_load(f) or {})}
 
-    if not cfg["bearer_token"]:
-        cfg["bearer_token"] = secrets.token_urlsafe(32)
+    missing = [k for k in ROLE_KEYS.values() if not cfg.get(k)]
+    if missing:
+        for k in missing:
+            cfg[k] = secrets.token_urlsafe(32)
         _write(cfg)
     return cfg
 
@@ -107,9 +117,14 @@ def save_config(updates: dict) -> dict:
 
 
 def rotate_token() -> str:
-    token = secrets.token_urlsafe(32)
-    save_config({"bearer_token": token})
-    return token
+    """New tokens for every role. Returns Claude Code's."""
+    return str(save_config({k: secrets.token_urlsafe(32) for k in ROLE_KEYS.values()})["bearer_token"])
+
+
+def role_token(role: str) -> str:
+    if role not in ROLE_KEYS:
+        raise ValueError(f"unknown role {role!r}")
+    return str(load_config()[ROLE_KEYS[role]])
 
 
 def get_bearer_token() -> str:

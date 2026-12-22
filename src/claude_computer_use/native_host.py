@@ -46,10 +46,10 @@ def write_message(stream: BinaryIO, msg: dict) -> None:
 def handle(msg: dict) -> dict:
     op = (msg or {}).get("op")
     if op == "pair":
-        from claude_computer_use.config import load_config
+        from claude_computer_use.config import load_config, role_token
 
         cfg = load_config()
-        return {"ok": True, "port": int(cfg["port"]), "token": str(cfg["bearer_token"])}
+        return {"ok": True, "port": int(cfg["port"]), "token": role_token("extension")}
     if op == "ping":
         from claude_computer_use import __version__
 

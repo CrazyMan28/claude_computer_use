@@ -41,7 +41,8 @@ MCP_NAME = "ccu"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE = "CCU Server"
 # Ports other local agents are known to use; ccu never takes them.
-RESERVED_PORTS = {8790, 8791, 8792, 8793, 8794}
+# 8831-8834: approvals, hub (public, local) and the phone listener.
+RESERVED_PORTS = {8790, 8791, 8792, 8793, 8794, 8831, 8832, 8833, 8834}
 PORT_RANGE = range(cfgmod.DEFAULT_PORT, cfgmod.DEFAULT_PORT + 20)
 
 # Native messaging registration locations (per user, no admin needed).
@@ -494,7 +495,7 @@ def cmd_pair(args) -> int:
     cfg = cfgmod.load_config()
     if args.show:
         print(f"port:  {cfg['port']}")
-        print(f"token: {cfg['bearer_token']}")
+        print(f"token: {cfgmod.role_token('extension')}  (Chrome extension only)")
         return 0
     print("The CCU Bridge extension pairs itself through the native host "
           f"{native_host.HOST_NAME} (registered: {'yes' if native_host_registered() else 'no'}).")
