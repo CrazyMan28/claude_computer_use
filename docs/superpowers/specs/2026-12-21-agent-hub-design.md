@@ -202,6 +202,49 @@ Grok's real sign-in, fingerprint and overnight pings on the owner's phone, the
 isolated Windows account (needs elevation), and desktop packages on real Linux.
 These are reported as untested until someone runs them.
 
+## As built: where the code differs from the text above
+
+Where the two disagree, this section is right.
+
+**Processes**
+- There is no local hub on 8833. Local agents use `/mcp` on 8830, which core serves.
+- Agent runs belong to a separate **runner** process that pulls work from core.
+  It has its own token, and stops every run when core goes quiet.
+- The public process (127.0.0.1:8832) holds no permissions. It checks tokens and
+  passes calls to core with the hub token, which opens `/hub/v1/*` only.
+- With isolation on, the runner and public process run from an admin-owned copy in
+  `C:\Program Files\ccu`, with their state in `C:\Program Files\ccu\state`. Core
+  checks the owner of the marker file `isolated.json` before trusting it.
+- Projects reach the runner as a Git bundle, so it never reads the owner's folder.
+
+**Grok sign-in**
+- Several sign-ins can wait at once (100 in total, 10 per address). One at a time
+  would let a stranger block the owner.
+- The first signed grant fixes the callback address. There is no built-in list,
+  because Grok's address isn't documented.
+- A refresh token used twice within 30 seconds is refused without an alarm, since
+  a client may just retry. After that, reuse closes remote access.
+- Ten wrong codes on the phone mean a five-minute wait.
+
+**Agents**
+- Claude Code asks permission through `--permission-prompt-tool stdio`.
+- Limits: at most 6 runs at once and 120 minutes each. Defaults are 2 and 30.
+- Forge's bridge runs in core, because Forge's token must stay away from agents.
+  Forge works in the owner's real folder, not a copy, and its approvals go to the
+  phone.
+
+**Screen control**
+- Look: `desktop_screenshot`, `window_list`, `screen_find_text`. Control adds
+  `mouse_move`, `mouse_click`, `mouse_drag`, `scroll`, `key_press`, `type_text` and
+  `window_activate`. Nothing else is offered. No banner, no access.
+
+**Known limits**
+- Running a project's tests runs code the agent wrote, as `ccu-agents`. That code
+  can reach the account's runner token and agent sign-ins.
+- Agents can read files that any normal Windows user can read, outside `C:\Users`.
+  Codex can read whatever its account can.
+- The setup scan can't tell whether a separate account's sign-in still works.
+
 ## Review record
 
 One adversarial review on 2026-12-21 raised 20 findings (6 blockers). All were
