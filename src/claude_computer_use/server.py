@@ -42,7 +42,7 @@ from mcp.server.transport_security import TransportSecuritySettings  # noqa: E40
 from claude_computer_use import __version__, auth, session, tools_browser, tools_desktop  # noqa: E402
 from claude_computer_use.browser_bridge import bridge  # noqa: E402
 from claude_computer_use.config import load_config, role_token  # noqa: E402
-from claude_computer_use.hub import service as hub  # noqa: E402
+from claude_computer_use.hub import access, service as hub  # noqa: E402
 from claude_computer_use.security import api, device_api, listeners, policy  # noqa: E402
 from claude_computer_use.setup_tools import Setup  # noqa: E402
 from claude_computer_use.security.core import CoreError, ToolDenied, get_core  # noqa: E402
@@ -186,6 +186,10 @@ async def auth_middleware(request: Request, call_next):
         if policy.is_local(peer, request.headers) and hub.runner_token_ok(_bearer(request.headers) or ""):
             return await call_next(request)
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    if request.url.path.startswith("/hub/"):
+        if policy.is_local(peer, request.headers) and access.hub_token_ok(_bearer(request.headers) or ""):
+            return await call_next(request)
+        return JSONResponse(status_code=401, content={"error": "Unauthorized"})
     if request.url.path.startswith("/v1/"):
         # The desktop app. A web page always sends Origin on these; the app never does.
         if "origin" in request.headers:
@@ -225,8 +229,17 @@ async def ws_extension(websocket: WebSocket):
     await bridge.handle(websocket)
 
 
-app.include_router(api.router(get_core, lambda _r: "desktop", tool_names))
+def _whole_core():
+    """Core with the hub, remote access and screen attached. Made on first use, never on import."""
+    hub.get_broker()
+    access.get_remote()
+    return get_core()
+
+
+app.include_router(api.router(_whole_core, lambda _r: "desktop", tool_names))
 hub.install(app)
+app.include_router(access.hub_routes())
+app.include_router(access.owner_routes(lambda _r: "desktop"))
 
 
 @app.post("/v1/requests/{rid}/deny")
@@ -237,6 +250,7 @@ async def deny_request(rid: str):
 
 @app.post("/v1/pair/start")
 async def pair_start():
+    access.check_pairing()
     ip = await asyncio.to_thread(listeners.tailscale_ip)
     return {**device_api.pairing(get_core()).start(), "host": ip, "port": listeners.DEVICE_PORT,
             "fingerprint": listeners.certificate().fingerprint}
@@ -307,8 +321,11 @@ async def _serve_all(host: str, port: int) -> None:
     # access_log=False: keeps the extension's ?token= out of logs.
     main_server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning",
                                                 access_log=False, proxy_headers=False))
-    phone_app = device_api.build_app(get_core(), tool_names)
+    phone_app = device_api.build_app(_whole_core(), tool_names)
     hub.install_owner(phone_app)
+    phone_app.include_router(access.owner_routes(lambda r: r.state.device))
+    phone_app.include_router(access.phone_routes())
+    remote = asyncio.create_task(access.supervise())
     runner = asyncio.create_task(hub.RunnerProcess(hub.get_broker(), port).supervise())
     phone = asyncio.create_task(listeners.supervise(
         listeners.tailscale_ip, lambda ip: listeners.serve_device(phone_app, ip)))
@@ -316,9 +333,9 @@ async def _serve_all(host: str, port: int) -> None:
     try:
         await main_server.serve()
     finally:
-        phone.cancel()
-        runner.cancel()
-        await asyncio.gather(phone, runner, return_exceptions=True)
+        for task in (remote, phone, runner):
+            task.cancel()
+        await asyncio.gather(remote, phone, runner, return_exceptions=True)
 
 
 def main() -> None:

@@ -46,6 +46,9 @@ class Pairing:
         audit.record("desktop", "pairing", "opened")
         return {"code": code, "expires": self._expires, "computer": self.core.computer_id}
 
+    def cancel(self) -> None:
+        self._hash = ""
+
     def _use(self, code: str) -> None:
         live = self._hash and time.time() < self._expires and self._guesses < MAX_GUESSES
         if not live or not hmac.compare_digest(self._hash, _h(code)):

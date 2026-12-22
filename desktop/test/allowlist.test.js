@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { allowed } from '../src/allowlist.js';
+
+const yes = [
+  ['GET', '/v1/state'], ['GET', '/v1/audit?limit=200'], ['GET', '/v1/audit'], ['GET', '/v1/requests/req_x-1'],
+  ['GET', '/v1/runs/run_x/output'], ['GET', '/v1/runs/run_x/output?after=abc%3D1'], ['GET', '/v1/setup'],
+  ['POST', '/v1/stop'], ['POST', '/v1/runs/run_x/stop'], ['POST', '/v1/requests/req_x/deny'],
+  ['POST', '/v1/pair/start'], ['POST', '/v1/devices/dev_x/remove'], ['POST', '/v1/setup/install-codex'],
+  ['POST', '/v1/change', { op: 'lock' }], ['POST', '/v1/remote', { on: true, minutes: 60 }],
+  ['POST', '/v1/screen', { on: true, level: 'look', minutes: 5 }],
+];
+const no = [
+  ['POST', '/v1/requests/req_x/resolve', {}], ['POST', '/v1/pair', {}], ['POST', '/v1/login', {}], ['POST', '/v1/login/challenge', {}],
+  ['POST', '/v1/signin/lookup', {}], ['GET', '/v1/events'], ['GET', '/health'], ['GET', '/mcp'], ['POST', '/v1/state'], ['DELETE', '/v1/state'],
+  ['GET', '/v1/state?x=1'], ['GET', '/v1/audit?limit=1&x=2'], ['GET', '/v1/audit?limit=99999'], ['GET', '/v1/state/'], ['GET', '//evil.test/v1/state'],
+  ['GET', 'http://evil.test/v1/state'], ['GET', '/v1/requests/../state'], ['GET', '/v1/requests/%2e%2e'], ['GET', '/v1/requests/a%2Fb'],
+  ['GET', '/v1/requests/..'], ['GET', '/v1/state\r\nX: y'], ['GET', '/v1/state#x'], ['get', '/v1/state'], ['GET', null], [null, '/v1/state'],
+  ['POST', '/v1/change', { op: 'client_add', name: 'x' }], ['POST', '/v1/change', {}], ['POST', '/v1/change'], ['POST', '/v1/change', []],
+  ['POST', '/v1/change', { op: 'constructor' }], ['POST', '/v1/remote', 'on'], ['GET', '/v1/requests/' + 'a'.repeat(200)],
+  ['POST', '/v1/change', { op: 'limits', pad: 'x'.repeat(70000) }],
+];
+for (const c of yes) test(`allows ${c[0]} ${c[1]}`, () => assert.equal(allowed(...c), true));
+for (const c of no) test(`refuses ${c[0]} ${JSON.stringify(c[1])?.slice(0, 50)} ${JSON.stringify(c[2])?.slice(0, 40) ?? ''}`, () => assert.equal(allowed(...c), false));
+test('refuses a body that cannot be JSON', () => { const a = { op: 'lock' }; a.a = a; assert.equal(allowed('POST', '/v1/change', a), false); });

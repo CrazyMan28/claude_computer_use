@@ -124,6 +124,20 @@ def call(client: Optional[str], name: str, args: dict) -> dict:
     return _slim(TOOLS[name](client, **args))
 
 
+def call_remote(name: str, args: dict) -> dict:
+    """A hub tool for Grok. The caller's name is fixed here and never comes from outside."""
+    if policy.load_policy().get("kill_switch"):
+        raise HubError("ccu is locked")
+    if name not in TOOLS or not isinstance(args, dict):
+        raise HubError("not allowed")
+    params = list(inspect.signature(TOOLS[name]).parameters.values())[1:]
+    types = {p.name: int if p.name == "after" else str for p in params}
+    need = {p.name for p in params if p.default is p.empty}
+    if not need <= set(args) <= set(types) or any(type(v) is not types[k] for k, v in args.items()):
+        raise HubError(f"{name} takes: {', '.join(types) or 'nothing'}")
+    return _slim(TOOLS[name]("grok", **args))
+
+
 def _slim(v):
     """Drop what the calling agent already knows. It pays for every word."""
     if isinstance(v, dict):
@@ -132,8 +146,17 @@ def _slim(v):
     return [_slim(x) for x in v] if isinstance(v, list) else v
 
 
+_server = None
+
+
+def mcp_server():
+    return _server
+
+
 def register(mcp, client_name) -> None:
     """Add the tools to an MCP server. ``client_name()`` says who is calling."""
+    global _server
+    _server = mcp
     def wrap(fn):
         def tool(**kw):
             return call(client_name(), fn.__name__, kw)
