@@ -85,7 +85,7 @@ class Pairing:
         mark = devices.mark(keys[0])
         rid = self.core.request(
             kind="pair_phone", actor="desktop", target=name, ttl=CODE_TTL, on_done=done,
-            message=f"Add another phone, {name} (key {mark}). It will be able to approve everything, like this one.")
+            message=f"Add another phone, {name} (check code {mark}). It will be able to approve everything, like this one.")
         slot["request"] = rid
         self._pending = {**dict(list(self._pending.items())[-9:]), _h(poll): slot}
         return 202, {"request": rid, "poll": poll, "computer": self.core.computer_id, "mark": mark}

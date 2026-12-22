@@ -9,6 +9,7 @@ from starlette.testclient import TestClient
 from claude_computer_use import cli, config as cfg
 from claude_computer_use.security import core as coremod
 from claude_computer_use.security import policy
+import signed
 from fakephone import Phone
 
 
@@ -20,10 +21,10 @@ def core(tmp_path, monkeypatch):
     from claude_computer_use import server
 
     web = TestClient(server.app, headers={"host": "127.0.0.1:8830"})
+    web.auth = signed.As("desktop")
 
     def fetch(method, path, body=None, timeout=10):
-        r = web.request(method, path, json=body,
-                        headers={"Authorization": f"Bearer {cfg.role_token('desktop')}"})
+        r = web.request(method, path, json=body)
         if r.status_code >= 400:
             raise SystemExit(f"ccu: {r.json()['error']}")
         return r.content

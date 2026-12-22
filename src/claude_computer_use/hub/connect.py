@@ -128,7 +128,7 @@ def connect(core: Core, actor: str, name, on=True) -> dict:
     got = core.change(actor, {"op": "client_add", "name": name, "token_sha256": policy.hash_token(token),
                               "preset": "deny", "ttl_days": 0, "loopback_only": True, "reset": True},
                       first=lambda: _edit_codex(entry) if name == "codex" else None,
-                      note="It may use no desktop or browser tool until you allow that, whatever it was allowed before."
+                      note="Whatever it was allowed on this computer before is taken away."
                            + (f" ccu adds its entry to {_codex_file()}." if name == "codex" else ""))
     _asked[name] = got["id"]
     return got if name == "codex" else {**got, "url": entry["url"], "token": token}

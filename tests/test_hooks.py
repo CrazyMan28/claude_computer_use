@@ -29,7 +29,8 @@ def desk(tmp_path, monkeypatch):
     hooks.ran.clear()
     from claude_computer_use import server
 
-    c = TestClient(server.app, base_url="http://127.0.0.1:8830", headers={"Authorization": f"Bearer {cfg.role_token('desktop')}"})
+    c = TestClient(server.app, base_url="http://127.0.0.1:8830")
+    c.auth = signed.As("desktop")
     c.core, c.phone = coremod.get_core(), Phone()
     c.phone.pair(c.core.registry)
     c.files = {"claude-code": tmp_path / "claude" / "settings.json", "codex": tmp_path / "codex" / "hooks.json"}
@@ -419,7 +420,7 @@ def test_only_the_hooks_token_opens_the_hooks_door(desk, role):
     assert signed.call(c, "hook", "POST", "/hook/v1/event", body).status_code == 200
     hook = {"Authorization": f"Bearer {cfg.role_token('hook')}"}
     for path in ("/v1/state", "/mcp"):
-        assert c.get(path, headers=hook).status_code == 401
+        assert c.get(path, headers=hook).status_code == 401 and c.get(path, auth=signed.As("hook")).status_code == 401
 
 
 def test_the_command_that_is_installed_really_runs(desk):

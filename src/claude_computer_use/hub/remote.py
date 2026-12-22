@@ -32,7 +32,7 @@ SERVER_SEEN = 20
 WRONG_CODES, WRONG_WINDOW = 10, 300
 GRANT_TTL = 30 * 86400
 # The internet side only names what happened. The words are ours, so it can't put its own in the app.
-NOTES = {"flood": "Many wrong requests are coming from the internet. Nothing got in. Turn remote access off if you "
+NOTES = {"flood": "Many wrong requests are coming from the internet. Nothing got in. Close internet access if you "
                   "don't need it now",
          "replay": "An old Grok sign-in token was used again"}
 ODD = "The part of ccu that faces the internet reported a problem it has no name for"
@@ -128,7 +128,7 @@ class Remote:
         if pol.get("kill_switch"):
             return "ccu is locked"
         if not pol["hub"]["enabled"]:
-            return "Turn the hub on first"
+            return "Turn on messages between agents first"
         if self.clock() - self._seen > SERVER_SEEN:
             return "The public server isn't running"
         return None
@@ -305,14 +305,14 @@ class Remote:
 
     def open_pairing(self) -> dict:
         if not self.on:
-            raise CoreError("Turn remote access on first")
+            raise CoreError("Open internet access first")
         self._pairing_until = self.clock() + PAIRING_TTL
         self.core.notify()
         return {"status": "done"}
 
     def signin(self, code: str, client: str, callback: str, peer: str = "") -> str:
         if not self.on:
-            raise CoreError("remote access is off")
+            raise CoreError("internet access is closed")
         now, home, net = self.clock(), home_of(peer), network_of(peer)
         self._signins = {k: v for k, v in self._signins.items() if v["until"] > now}
         mine = [k for k, v in self._signins.items() if v["net"] == net]
@@ -414,7 +414,7 @@ class Remote:
         from claude_computer_use.hub import service
 
         if not self.on:
-            raise CoreError("remote access is off")
+            raise CoreError("internet access is closed")
         if not self.signed_in(grant):
             raise CoreError("not signed in")
         if tool not in service.ALL:

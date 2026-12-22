@@ -187,7 +187,7 @@ def test_runner_api_takes_only_the_runner_token(web, role):
 
 
 def test_runner_token_opens_nothing_else(web):
-    assert web.get("/v1/state", headers=auth("runner")).status_code == 401
+    assert web.get("/v1/state", auth=signed.As("runner")).status_code == 401
     assert web.post("/mcp", json={}, headers={**auth("runner"), **H}).status_code == 401
     assert signed.call(web, "runner", "POST", "/runner/v1/poll", {"alive": []},
                        headers={"x-forwarded-for": "1.1.1.1"}).status_code == 401
@@ -195,20 +195,20 @@ def test_runner_token_opens_nothing_else(web):
 
 def test_owner_sees_and_stops_every_run_without_a_signature(web, hub):
     run = begin()
-    state = web.get("/v1/state", headers=auth("desktop")).json()
+    state = web.get("/v1/state", auth=signed.As("desktop")).json()
     assert run in [r["id"] for r in state["runs"]]
     agent = state["hub"]["agents"]["codex-1"]
     assert agent["can"] and state["hub"]["pairs"] == {"claude-code>codex-1": "allow"}
-    assert web.get(f"/v1/runs/{run}/output", headers=auth("desktop")).status_code == 200
-    assert web.post(f"/v1/runs/{run}/stop", headers=auth("desktop")).json() == {"status": "done"}
-    assert web.post("/v1/runs/run_nope/stop", headers=auth("desktop")).status_code == 400
+    assert web.get(f"/v1/runs/{run}/output", auth=signed.As("desktop")).status_code == 200
+    assert web.post(f"/v1/runs/{run}/stop", auth=signed.As("desktop")).json() == {"status": "done"}
+    assert web.post("/v1/runs/run_nope/stop", auth=signed.As("desktop")).status_code == 400
 
 
 def test_finished_patch_is_saved_for_the_owner(web, hub):
     run = begin()
     hub.poll([])
     hub.events([{"run": run, "type": "started"}, {"run": run, "type": "diff", "b64": "ZGlmZiAtLWdpdCBhL3ggYi94Cg=="}])
-    r = web.get(f"/v1/runs/{run}/patch", headers=auth("desktop"))
+    r = web.get(f"/v1/runs/{run}/patch", auth=signed.As("desktop"))
     assert r.content == b"diff --git a/x b/x\n" and r.headers["content-type"].startswith("text/plain")
     assert run in [r["run"] for r in tool("agent_list")["runs"] if r["changes"] == 1]
 
@@ -229,9 +229,9 @@ def test_the_phone_door_has_the_output_but_not_the_patch():
 def test_the_state_says_why_agents_cannot_run(web, hub, monkeypatch):
     from claude_computer_use.security import files
 
-    assert web.get("/v1/state", headers=auth("desktop")).json()["hub"]["problem"] is None
+    assert web.get("/v1/state", auth=signed.As("desktop")).json()["hub"]["problem"] is None
     monkeypatch.setattr(files, "exposed", lambda: "Other accounts can open config.yaml")
-    assert "config.yaml" in web.get("/v1/state", headers=auth("desktop")).json()["hub"]["problem"]
+    assert "config.yaml" in web.get("/v1/state", auth=signed.As("desktop")).json()["hub"]["problem"]
 
 
 def test_a_run_the_runner_no_longer_has_is_failed(hub):

@@ -9,7 +9,7 @@ import pytest
 
 from claude_computer_use.hub import service
 from claude_computer_use.hub.broker import HubError
-from claude_computer_use.security import policy
+from claude_computer_use.security import audit, policy
 from policyhelp import add_client, edit
 from test_broker import broker, commands, core, phone, repo  # noqa: F401
 from test_talk import begin, talk
@@ -52,6 +52,14 @@ def test_a_message_waits_until_the_window_can_show_it(b):
     got = event(b, "Stop")
     assert "hello" in got["context"] and shown(b)[0] == {**shown(b)[0], "id": w, "waiting": 0, "busy": True}
     assert not event(b, "Stop")["context"] and shown(b)[0]["busy"] is False
+
+
+def test_the_log_says_who_wrote_to_whom_but_not_what(b):
+    w = opened(b)
+    say(b, w, "The bank code is 4471")
+    (entry,) = [e for e in audit.tail() if e["tool"] == "agent_message"]
+    assert entry["outcome"] == "sent" and w in entry["args"]["to"] and entry["args"]["length"] == "21"
+    assert "4471" not in audit.audit_file().read_text(encoding="utf-8")
 
 
 def test_it_is_also_shown_with_what_the_owner_types_next(b):
@@ -345,6 +353,9 @@ def test_ask_waits_for_the_phone_and_shows_the_whole_command(b, core, phone, ans
     assert (seen[0]["kind"], seen[0]["actor"], seen[0]["target"]) == ("window_tool", "claude-code", "Bash")
     assert "npm publish" in seen[0]["message"] and seen[0]["project"] == "C:\\code\\music-app"
     assert got["decision"] == ("allow" if answer == "approve" else "deny")
+    (entry,) = [e for e in audit.tail() if e["tool"] in ("Bash", "window_tool")]  # one answer, one entry
+    assert entry["outcome"] == ("approved" if answer == "approve" else "denied") and entry["target"] == "Bash"
+    assert entry["args"]["folder"]
 
 
 def test_what_cannot_be_shown_whole_is_refused(b):
@@ -371,6 +382,7 @@ def test_loosening_what_windows_may_do_needs_the_phone(core, phone):  # noqa: F8
     got = core.change("desktop", {"op": "window_rules", "app": CC, "run": "ask"})
     assert got["status"] == "awaiting_approval"
     body = json.loads(core.raw(got["id"]))
-    assert body["message"] == "Claude Code windows: run commands and everything else changes from deny to ask"
+    assert body["message"] == "Let your Claude Code windows run commands and everything else, after you approve each time"
+    assert body["limits"] == {"changes": 1}
     phone.approve(core, got["id"])
     assert policy.load_policy()["hub"]["windows"][CC]["run"] == "ask"

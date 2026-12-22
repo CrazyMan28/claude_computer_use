@@ -2,9 +2,10 @@
 
 One JSON API, two doors:
 
-- **Desktop:** `http://127.0.0.1:<port>` (port and `desktop_token` in `~/.ccu/config.yaml`),
-  `Authorization: Bearer <desktop token>`. Never send an `Origin` header: call it
-  from the Electron main process, not a page. Can read, tighten, deny and *ask*.
+- **Desktop:** `http://127.0.0.1:<port>` (port and `desktop_token` in `~/.ccu/config.yaml`).
+  Every request and every answer is signed with that token, and nobody sends it: see
+  "Signing" below. Never send an `Origin` header: call it from the Electron main
+  process, not a page. Can read, tighten, deny and *ask*.
 - **Phone:** `https://<tailscale ip>:8834`, self-signed certificate pinned by the
   SHA-256 of its DER bytes. Can also approve, with a signature.
 
@@ -14,6 +15,28 @@ The phone door takes bodies up to 64 KiB.
 
 Both doors refuse a `Host` that isn't theirs (421) and any `Origin` (403). The desktop door's names are
 `127.0.0.1:<port>`, `localhost:<port>` and whatever the owner allowed; the phone door takes only an IP address.
+
+## Signing (desktop)
+
+While ccu is away, any program can take its port. So the app and the `ccu` command prove that they have
+the token without sending it, and believe only answers that prove the same. `mac` is HMAC-SHA256 with the
+token as its key, over the parts joined by `\n`, in hex.
+
+| Header | In a request |
+|---|---|
+| `x-ccu-nonce` | 32 random hex digits, good for one request |
+| `x-ccu-time` | seconds since 1970, at most 60 away from ccu's clock |
+| `x-ccu-body` | SHA-256 of the body in hex, also for an empty one |
+| `x-ccu-proof` | `mac("ask", method, path with its query, nonce, time, body hash)` |
+
+The answer carries `x-ccu-proof: mac("answer", nonce, status, SHA-256 of the body)`. `GET /v1/events` never
+ends, so its answer is signed as if it were empty; the events that follow arrive on that same connection.
+A 401 isn't signed.
+
+Send `POST /v1/hello` first and the real request on the same connection, never on a new one. Then a
+stranger doesn't get to see the request either. The hooks, the runner and the internet process use the
+same signing at `/hook/`, `/runner/` and `/hub/`, each with its own token. The code is in
+`src/claude_computer_use/proof.py` and `desktop/src/proof.js`.
 
 ## Pairing (phone)
 
@@ -37,7 +60,7 @@ base64 of DER ECDSA with SHA-256. Check that `computer` equals the paired one.
 |---|---|
 | `GET /v1/state` | Everything the UI shows, below |
 | `GET /v1/events` | Server-sent events: `ready`, `changed` (fetch state again), comments as heartbeat every 25 s |
-| `GET /v1/audit?limit=` | `{entries: [{ts, client, tool, outcome, reason, args}]}` newest first |
+| `GET /v1/audit?limit=` | `{entries: [{ts, client, tool, outcome, reason, args, target?, run?, request?}]}` newest first. `target` is the agent or tool it was about, `run` the run, `request` what the phone was asked. A sent message has `args: {to, length}`, never its text |
 | `POST /v1/change <op>` | `{status:"done"}` or `{status:"awaiting_approval", id}` |
 | `POST /v1/change {changes: [<op>, ...]}` | 1 to 20 operations, all or nothing, with one approval that lists everything they allow |
 | `GET /v1/requests/{id}` | `{status: awaiting_approval, approved, denied, voided or expired}` |
@@ -45,7 +68,7 @@ base64 of DER ECDSA with SHA-256. Check that `computer` equals the paired one.
 | `GET /v1/runs/{id}/output?after=<cursor>` | `{items:[{n, kind, text}], next, done}`. Untrusted text |
 | `POST /v1/runs/{id}/stop` | `{status:"done"}` |
 | `POST /v1/remote {on, minutes}` | Public access for Grok. On needs approval, max 480 minutes |
-| `POST /v1/remote/pairing` | Lets a new Grok sign-in start for 10 minutes. Only while remote access is on |
+| `POST /v1/remote/pairing` | Lets a new Grok sign-in start for 10 minutes. Only while internet access is open |
 | `POST /v1/remote/disconnect` | Signs Grok out everywhere. No approval needed |
 | `POST /v1/screen {on, level, minutes}` | `level` is `look` or `control`. On needs approval, max 15 minutes |
 
@@ -162,12 +185,14 @@ message, limits, created, expires}`. Kinds: `tool`, `change`, `agent_start`, `ag
 `grok_sign_in`. In `agent_message` the actor and target are written as in `hub.talk`, `project` is the sender's project or empty, and
 `limits` has `from` and `to` (a `run_` or `win_` id; `from` is empty when there is nobody to answer, as with Grok) and, for a message from a run, `started_by`: the app that started it. In `window_tool` the actor is the app, the target its tool, `project` the
 window's folder as a full path (at most 300 characters) and the message the tool's input. In `hook_on` and `hook_off` the actor is `desktop`, the target is `<app>/<hook>` and the message says exactly what
-changes in which file. A `grok_sign_in`
+changes in which file.
+`limits.labels` has the owner's names for the agents of ccu's that the request is about: `{"codex-1": "Codex (work)"}`. A rename needs no phone, so show the exact name too when the owner approves. A `change` has one sentence per line in `message` and says in `limits.changes` how many there are; a line after those is a note. `ui/test/titles.json` lists what each kind is called, and the tests of both apps read it.
+A `grok_sign_in`
 message does not contain the code: the phone asks the owner to type the code shown in the browser, sends it as
 `POST /v1/signin/lookup {code}` -> `{request}`, and then shows that request to sign.
 
 When the owner changes a permission, waiting `change` requests stay if their message would still be word for word the
-same, and waiting `tool` requests stay if that call still has to be asked. Every other waiting request is voided.
+same and the settings they change are as they were, and waiting `tool` requests stay if that call still has to be asked. Every other waiting request is voided.
 
 Run status: `awaiting_approval`, `denied`, `starting`, `working`, `waiting`, `done`, `failed`, `stopped`.
 Optional fields: `why` (how it ended, or why the last text was refused; an agent's own words follow

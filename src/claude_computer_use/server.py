@@ -28,7 +28,6 @@ if sys.platform == "win32":
     from claude_computer_use import platform_boot  # noqa: F401
 
 import asyncio  # noqa: E402
-import hmac  # noqa: E402
 import logging  # noqa: E402
 import time  # noqa: E402
 from contextlib import asynccontextmanager  # noqa: E402
@@ -221,24 +220,30 @@ app.add_middleware(api.BodyLimit, seconds=60, each=64,
                           "/hook/": 4 * 1024 * 1024})
 
 
-INNER = ("runner", "hub", "hook")  # the doors for ccu's own programs. Each has the token with its name
+# The doors for ccu's own programs, and whose token opens them. "v1" is for the desktop app and the ccu command.
+INNER = {"runner": "runner", "hub": "hub", "hook": "hook", "v1": "desktop"}
 
 
 async def _between_us(request: Request, call_next, path: str, token: str):
     """Both sides prove that they have the token, and neither sends it. See proof.py."""
-    nonce = proof.accept(token, request.method, path, request.headers) if policy.is_local(
+    query = request.scope.get("query_string") or b""
+    asked = (request.scope.get("raw_path") or path.encode()) + (b"?" + query if query else b"")  # as it was sent
+    nonce = proof.accept(token, request.method, asked.decode("latin-1"), request.headers) if policy.is_local(
         request.client.host if request.client else None, request.headers) else None
     if nonce is None:  # BodyLimit compares the body, once it knows that it isn't too big
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
-    status, raw, kind = 200, b"", "application/json"
+    status, raw, headers = 200, b"", {"content-type": "application/json"}
     if path.count("/") != 2 or not path.endswith("/hello"):
         try:
             r = await call_next(request)
-            status, raw, kind = r.status_code, b"".join([c async for c in r.body_iterator]), r.headers.get("content-type", kind)
+            if r.headers.get("content-type", "").startswith("text/event-stream"):  # it never ends, so its start is signed
+                r.headers[proof.PROOF] = proof.answer(token, nonce, r.status_code, b"")
+                return r
+            status, raw, headers = r.status_code, b"".join([c async for c in r.body_iterator]), dict(r.headers)
         except Exception:  # noqa: BLE001 - signed too, or it would look like a stranger's answer
             logging.getLogger("uvicorn.error").exception("ccu: %s failed", path)
             status, raw = 500, b'{"error": "ccu had a problem"}'
-    return Response(raw, status, headers={"content-type": kind, proof.PROOF: proof.answer(token, nonce, status, raw)})
+    return Response(raw, status, headers={**headers, proof.PROOF: proof.answer(token, nonce, status, raw)})
 
 
 @app.middleware("http")
@@ -253,13 +258,7 @@ async def auth_middleware(request: Request, call_next):
     if path == "/health":
         return await call_next(request)
     if (role := path.split("/")[1]) in INNER:
-        return await _between_us(request, call_next, path, role_token(role))
-    if path.startswith("/v1/"):  # the desktop app
-        token = _bearer(request.headers) or ""
-        if not (policy.is_local(peer, request.headers)
-                and hmac.compare_digest(token.encode(), role_token("desktop").encode())):
-            return JSONResponse(status_code=401, content={"error": "Unauthorized"})
-        return await call_next(request)
+        return await _between_us(request, call_next, path, role_token(INNER[role]))
     if policy.resolve_client(_bearer(request.headers), peer, request.headers) is None:
         if not (path == "/mcp" and policy.is_local(peer, request.headers)
                 and hub.get_broker().talk.run_of(_bearer(request.headers))):
@@ -342,7 +341,7 @@ async def remove_phone(device_id: str):
 
     added = time.strftime("%Y-%m-%d %H:%M", time.localtime(device["added"]))
     rid = core.request(kind="remove_phone", actor="desktop", target=device["name"], ttl=600, on_done=done,
-                       message=f"Remove the phone {device['name']} (key {devices.mark(device['approval_key'])}, "
+                       message=f"Remove the phone {device['name']} (check code {devices.mark(device['approval_key'])}, "
                                f"added {added}). It can't approve anything after this.")
     return {"status": "awaiting_approval", "id": rid}
 

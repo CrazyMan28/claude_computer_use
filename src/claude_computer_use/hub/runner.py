@@ -68,7 +68,8 @@ class Session:
         self.ws = Workspace.create(self.runner.root / self.id, self.runner.link.bundle(self.id))
         if self._stopping:
             raise WorkspaceError("stopped")
-        env, key = cls.env(self.runner.homes / self.cmd["agent"]), self.cmd.get("talk")
+        key = self.cmd.get("talk")
+        env = {**cls.env(self.runner.homes / self.cmd["agent"]), "PYTHONDONTWRITEBYTECODE": "1"}  # those files are not changes
         if key:
             env[agents.KEY] = key
         self.proc = Contained(cls.argv(base, self.runner.link.mcp if key else None), cwd=self.ws.work, env=clean_env(env))
