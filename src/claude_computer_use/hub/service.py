@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import Field
 
 from claude_computer_use import config as cfgmod
+from claude_computer_use.hub import forge
 from claude_computer_use.hub.broker import Broker, HubError
 from claude_computer_use.hub.contain import Contained, clean_env
 from claude_computer_use.hub.workspace import WorkspaceError, make_bundle
@@ -28,7 +29,8 @@ CAN = {
     "codex": ["Read and edit files in its own copy of a project", "Run that project's test commands",
               "Look at other files its account can read, without asking",
               "Ask you before any other command, the internet or changes outside its copy"],
-    "forge": ["Start, text and stop chats inside Forge", "Forge's own permission settings apply there"],
+    "forge": ["Work in the project's real folder, not a copy", "Do what Forge's own settings allow without asking",
+              "Ask you on your phone whenever Forge would ask"],
 }
 _broker: Broker | None = None
 
@@ -44,6 +46,7 @@ def get_broker() -> Broker:
     core = get_core()
     if _broker is None or _broker.core is not core:
         _broker = Broker(core, make_bundle, isolated)
+        _broker.bridges["forge"] = forge.Bridge(_broker)
         core.state_parts["hub"] = lambda: hub_state(core)
         core.state_parts["runs"] = lambda: get_broker().list(None)["runs"]
     return _broker

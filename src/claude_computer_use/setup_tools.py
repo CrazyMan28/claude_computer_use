@@ -20,7 +20,7 @@ from typing import Callable, Optional
 from claude_computer_use import config as cfgmod
 from claude_computer_use.hub.agents import Codex
 from claude_computer_use.hub.agents import command as agent_command
-from claude_computer_use.hub import service
+from claude_computer_use.hub import forge, service
 from claude_computer_use.hub.contain import clean_env
 from claude_computer_use.security import policy
 from claude_computer_use.security.listeners import tailscale_exe
@@ -178,7 +178,10 @@ class Setup:
 
     def _apps(self) -> list[dict]:
         found = _apps()
-        return [self._item(i, n, "app", i in found, found.get(i)) for i, n in _APP_NAMES.items()]
+        about = {"forge_app": "Connected to ccu" if forge.paired() else
+                 "Not connected. In Forge, open Settings, Phone access, copy the link, then run: ccu pair-forge <link>"}
+        return [self._item(i, n, "app", i in found, found.get(i), detail=about.get(i, "") if i in found else "")
+                for i, n in _APP_NAMES.items()]
 
     def _tools(self) -> list[dict]:
         out = []

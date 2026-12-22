@@ -698,6 +698,43 @@ def cmd_reset_phones(args) -> int:
     return 0
 
 
+def cmd_pair_forge(args) -> int:
+    from claude_computer_use.hub import forge
+    from claude_computer_use.hub.broker import HubError
+
+    try:
+        forge.pair(args.link)
+    except HubError as exc:
+        raise SystemExit(f"ccu: {exc}") from None
+    print("Connected to Forge. Add it as an agent in the ccu app to use it.")
+    return 0
+
+
+def cmd_remote(args) -> int:
+    if args.action == "status":
+        r = _ask_core("GET", "/v1/state")["remote"]
+        print(f"On until {time.strftime('%H:%M', time.localtime(r['until']))}: {r['url']}" if r["on"] else
+              f"Off. {r['blocked'] or r['problem'] or 'Ready to turn on'}")
+        return 0
+    if args.action == "off":
+        _ask_core("POST", "/v1/remote", {"on": False})
+        print("Off. Grok can't reach this computer.")
+        return 0
+    if args.action == "disconnect":
+        _ask_core("POST", "/v1/remote/disconnect")
+        print("Grok is signed out and has to sign in again.")
+        return 0
+    if not _settle(_ask_core("POST", "/v1/remote", {"on": True, "minutes": args.minutes})):
+        return 1
+    for _ in range(20):  # the tunnel opens just after the approval
+        r = _ask_core("GET", "/v1/state")["remote"]
+        if r["on"]:
+            print(f"On for {args.minutes} minutes. In Grok, add this MCP server: {r['url']}")
+            return 0
+        time.sleep(POLL_SECONDS)
+    raise SystemExit(f"ccu: it did not open. {r['problem'] or ''}".strip())
+
+
 def cmd_isolate(args) -> int:
     from claude_computer_use.hub import isolation
     from claude_computer_use.security import policy
@@ -801,6 +838,15 @@ def build_parser() -> argparse.ArgumentParser:
     pp.set_defaults(fn=cmd_pair_phone)
     sub.add_parser("reset-phones", help="lost phone: remove every phone (needs administrator)").set_defaults(
         fn=cmd_reset_phones)
+
+    pf = sub.add_parser("pair-forge", help="let the hub use the Forge app")
+    pf.add_argument("link", help="the forge://pair link from Forge's phone access settings")
+    pf.set_defaults(fn=cmd_pair_forge)
+
+    rem = sub.add_parser("remote", help="let Grok reach this computer over the internet, for a while")
+    rem.add_argument("action", choices=["on", "off", "status", "disconnect"])
+    rem.add_argument("--for", dest="minutes", type=int, default=60, metavar="MINUTES", help="1 to 480 (default 60)")
+    rem.set_defaults(fn=cmd_remote)
 
     iso = sub.add_parser("isolate", help="run agents and Grok's server under their own accounts (needs administrator)")
     iso.add_argument("--sign-in", metavar="AGENT", help="sign an agent in under its new account")

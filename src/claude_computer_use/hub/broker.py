@@ -79,6 +79,7 @@ class Broker:
         self._starts: OrderedDict[tuple[str, str], tuple[tuple, str]] = OrderedDict()
         self._queue: list[dict] = []
         self.wake: Callable[[], None] = lambda: None
+        self.bridges: dict = {}  # kind -> what runs it, for agents the runner doesn't
         core.on_stop(self.stop_all)
         core.on_event(self._recheck)
 
@@ -157,11 +158,13 @@ class Broker:
             def launch() -> None:
                 current = self._check(caller, target, project)
                 run.status, run.touched, run.path = "starting", time.time(), current["path"]
-                self._push({"cmd": "start", "run": run.id, "agent": target, "kind": run.kind,
+                self._push({"cmd": "start", "run": run.id, "agent": target, "kind": run.kind, "path": run.path,
                             "tests": tests, "minutes": minutes, "message": message})
 
             may = "Edit files in its own copy of the project" + (
                 " and run: " + "; ".join(tests) if tests else "") + ". Anything else asks you."
+            if run.kind == "forge":
+                may = "Work in the real folder, not a copy, as Forge's own settings allow. Forge's questions come to you."
             self._gate(run, "agent_start", message, launch,
                        {"minutes": minutes, "tests": tests, "may": may})
             return self._brief(run)
@@ -238,6 +241,8 @@ class Broker:
         once can mean its last report is still on the way."""
         with self._lock:
             for run in list(self._runs.values()):
+                if run.kind in self.bridges:
+                    continue
                 if run.status in ("working", "waiting") and run.id not in alive:
                     run.missing += 1
                     if run.missing > 1:
@@ -293,7 +298,7 @@ class Broker:
         with self._lock:
             self._queue = []
             for run in self._runs.values():
-                if run.status in ("starting", "working", "waiting"):
+                if run.status in ("starting", "working", "waiting") and run.kind not in self.bridges:
                     self._end(run, "failed", "the runner stopped", tell=False)
         self.core.notify()
 
@@ -394,6 +399,11 @@ class Broker:
         return self._runs[run_id]
 
     def _push(self, command: dict) -> None:
+        run = self._runs.get(command["run"])
+        bridge = self.bridges.get(run.kind) if run else None
+        if bridge:
+            return bridge.handle(command)
+        command.pop("path", None)  # the runner gets a copy, and no need to know from where
         self._queue.append(command)
         self.wake()
 

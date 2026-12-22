@@ -116,3 +116,25 @@ def test_reset_phones_needs_an_administrator(core, monkeypatch):
     monkeypatch.setattr(cli, "_elevated", lambda: True)
     assert run("reset-phones") == 0
     assert core.registry.list() == [] and policy.load_policy()["kill_switch"] is True
+
+
+def test_remote_on_waits_for_the_phone_and_prints_the_address(core, capsys):
+    from claude_computer_use.hub import access
+    from policyhelp import edit
+    from test_remote import Tail
+
+    phone = Phone()
+    phone.pair(core.registry)
+    edit("hub", enabled=True)
+    r, tail = access.get_remote(), Tail()
+    assert run("remote", "status") == 0 and "separate account" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="separate account"):
+        run("remote", "on")
+    r.isolated, r._tailscale, r._spawn, r._settle = lambda: True, tail.run, tail.spawn, 0
+    r.config()
+    answer(core, phone, phone.approve)
+    assert run("remote", "on", "--for", "30") == 0
+    assert "https://pc.tail.ts.net/mcp" in capsys.readouterr().out
+    assert run("remote", "off") == 0 and not r.on
+    answer(core, phone, phone.deny)
+    assert run("remote", "on") == 1 and not r.on
