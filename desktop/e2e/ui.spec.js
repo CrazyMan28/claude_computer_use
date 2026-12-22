@@ -654,6 +654,41 @@ test('hostile text is inert everywhere', async ({ page }) => {
   for (const at of PHONE) { await phone(page, at, 's=hostile'); await look(at); }
 });
 
+test('ccu travels inside the app: a computer without it gets one button that installs it', async ({ page }) => {
+  await open(page, 'connections', 's=down&install=install');
+  await expect(page.getByRole('heading', { name: "ccu isn't installed yet" })).toBeVisible();
+  await expect(button(page, 'Start ccu')).toHaveCount(0);
+  await dev(page, () => { ccuDev.slowInstall = true; ccuDev.installError = 'No internet. The details are in install.log'; });
+  await button(page, 'Install ccu').click();
+  await expect(page.getByRole('heading', { name: 'Installing ccu' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Install|Start/ })).toHaveCount(0);
+  await dev(page, () => ccuDev.finishInstall());
+  await expect(page.getByText('No internet. The details are in install.log')).toBeVisible();
+  await dev(page, () => { ccuDev.slowInstall = false; ccuDev.installError = null; });
+  await button(page, 'Install ccu').click();
+  await expect(page.locator('.pic')).toBeVisible();
+  await expect(button(page, 'Install ccu')).toHaveCount(0);
+});
+
+test('an older ccu gets an update from the app, and nothing else starts it meanwhile', async ({ page }) => {
+  await open(page, 'connections', 'install=update');
+  const bar = page.getByRole('status').filter({ hasText: 'ccu can be updated to 0.2.7' });
+  await expect(bar).toContainText('Agents stop');
+  await dev(page, () => { ccuDev.slowInstall = true; ccuDev.installError = 'The old version is back'; });
+  await button(bar, 'Update').click();
+  await expect(button(bar, 'Updating')).toBeDisabled();
+  await dev(page, () => ccuDev.drop('not_running'));
+  await expect(page.getByText('Updating ccu', { exact: true })).toBeVisible();
+  await expect(button(page, 'Start ccu')).toHaveCount(0);
+  await dev(page, () => { ccuDev.back(); ccuDev.finishInstall(); });
+  await expect(bar).toContainText('The old version is back');
+  await dev(page, () => { ccuDev.slowInstall = false; ccuDev.installError = null; });
+  await button(bar, 'Update').click();
+  await expect(bar).toHaveCount(0);
+  await phone(page, 'approvals', 'install=update');
+  await expect(page.getByText(/can be updated/)).toHaveCount(0);
+});
+
 test('not running: says so and offers to start it', async ({ page }) => {
   await open(page, 'connections', 's=down');
   await expect(page.getByRole('heading', { name: "ccu isn't running" })).toBeVisible();

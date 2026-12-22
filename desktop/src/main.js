@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createClient } from './client.js';
 import { readConfig } from './config.js';
+import { createInstaller } from './install.js';
 import { createNotifier } from './notifier.js';
 import { patchFile, patchText } from './patch.js';
 import { findCcu, loginItem, startCcu } from './system.js';
@@ -32,6 +33,10 @@ function run(normalize, requestTitle, waitingNow) {
   let win = null, tray = null, painted = null, quitting = false, connected = false, state = null;
   const login = loginItem(app, process.env, homedir(), existsSync);
   const client = createClient({ config: () => readConfig(process.env, homedir()), onEvent });
+  const installer = createInstaller({
+    dir: app.isPackaged ? join(process.resourcesPath, 'server') : process.env.CCU_SERVER_DIR, version: app.getVersion(),
+    env: process.env, log: join(app.getPath('userData'), 'install.log'), find: () => findCcu(process.env, homedir(), existsSync),
+  });
   const notifier = createNotifier({ title: requestTitle, show: notify });
 
   function notify({ title, body }) {
@@ -62,6 +67,12 @@ function run(normalize, requestTitle, waitingNow) {
     async 'POST /host/start'() {
       const file = findCcu(process.env, homedir(), existsSync);
       const problem = file ? await startCcu(file) : "ccu isn't installed where this app looks for it. Install ccu first, then try again.";
+      client.retryNow();
+      return problem ? { status: 500, body: { error: problem } } : { status: 200, body: { status: 'done' } };
+    },
+    'GET /host/install': async () => ({ status: 200, body: await installer.status() }),
+    async 'POST /host/install'() {
+      const problem = await installer.run();
       client.retryNow();
       return problem ? { status: 500, body: { error: problem } } : { status: 200, body: { status: 'done' } };
     },

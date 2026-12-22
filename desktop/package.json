@@ -13,7 +13,10 @@
     "test": "node --test test/*.test.js ../ui/test/*.test.js",
     "test:ui": "playwright test",
     "pack": "electron-builder --dir",
+    "bundle": "uv run --no-project --python 3.12 python ../scripts/bundle_server.py",
+    "predist:win": "npm run bundle",
     "dist:win": "electron-builder --win nsis",
+    "predist:linux": "npm run bundle",
     "dist:linux": "electron-builder --linux AppImage deb"
   },
   "devDependencies": {

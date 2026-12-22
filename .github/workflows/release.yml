@@ -1,0 +1,65 @@
+name: Release
+
+# Every pull request merged to main becomes a release: the same checks as on the
+# pull request, then the Windows, Linux and Android apps, on the Releases page.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Check and build
+    uses: ./.github/workflows/ci.yml
+
+  # The only job that sees the signing key. It runs one script of ours and Google's signing tool.
+  sign:
+    name: Sign the Android app
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unsigned-android
+      - id: sign
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [[ -z "$ANDROID_KEYSTORE" ]]; then
+            echo "::warning::There is no Android signing key in this repository's secrets, so this release has no Android app."
+            exit 0
+          fi
+          scripts/sign_apk.sh app-release-unsigned.apk ccu.apk
+          echo "done=yes" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.sign.outputs.done
+        with:
+          name: app-Android
+          path: ccu.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish
+    needs: sign
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # to make the release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: app-*
+          path: files
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/publish_release.sh files

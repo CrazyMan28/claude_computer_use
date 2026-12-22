@@ -76,3 +76,21 @@ def test_parser_has_all_commands():
     p = cli.build_parser()
     for cmd in ("setup", "doctor", "serve", "start", "stop", "pair", "uninstall"):
         assert p.parse_args([cmd]).cmd == cmd
+
+
+@pytest.mark.parametrize("code, says", [(0, True), (1, False)])
+def test_setup_says_the_path_is_on_the_clipboard_only_if_it_is(monkeypatch, capsys, code, says):
+    import subprocess
+
+    ran = []
+
+    def run(cmd, **kw):
+        ran.append(kw)
+        return subprocess.CompletedProcess(cmd, code, "", "ERROR: Access is denied.\n")
+
+    monkeypatch.setattr(cli, "IS_WIN", True)
+    monkeypatch.setattr(cli.subprocess, "run", run)
+    cli.print_extension_steps(open_browser=False)
+    out = capsys.readouterr()
+    assert ("on your clipboard" in out.out) is says
+    assert ran[0].get("capture_output"), "a locked screen blocks the clipboard, and that is no error of ccu's"

@@ -492,8 +492,8 @@ def print_extension_steps(open_browser: bool) -> None:
     _info("It pairs itself (no token to paste). Its toolbar badge shows ON when connected.")
     if IS_WIN:
         try:
-            subprocess.run(["clip"], input=path, text=True, check=False)
-            _info("(The folder path is on your clipboard.)")
+            if _run(["clip"], input=path).returncode == 0:  # not while the screen is locked
+                _info("(The folder path is on your clipboard.)")
         except OSError:
             pass
     if open_browser:

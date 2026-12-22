@@ -9,6 +9,13 @@
 #
 # Overrides (optional):  $env:CCU_SOURCE = path or URL to install from
 #                        $env:CCU_SETUP_ARGS = extra args for `ccu setup`
+#                        $env:CCU_APP = 1 when the desktop app runs this
+
+# Runs a program and hides what it says. Windows PowerShell would take any word on stderr for a failure.
+function Invoke-CcuQuiet($exe) {
+    $ErrorActionPreference = 'Continue'
+    & $exe @args *> $null
+}
 
 function Get-CcuPlaces {
     $data = if ($env:CCU_DATA_DIR) { $env:CCU_DATA_DIR } else { Join-Path $env:LOCALAPPDATA 'ccu' }
@@ -53,7 +60,7 @@ function Backup-Ccu($at) {
 
 function Restore-Ccu($at, $setupArgs) {
     $ccu = Join-Path $at.bin 'ccu.exe'
-    if (Test-Path $ccu) { & $ccu stop *> $null }
+    if (Test-Path $ccu) { Invoke-CcuQuiet $ccu stop }
     Copy-CcuFolder (Join-Path $at.backup 'tool') $at.tool -Exact
     Copy-Item (Join-Path $at.backup 'bin\*') $at.bin -Force
     if (Test-Path (Join-Path $at.backup 'config')) { Copy-CcuFolder (Join-Path $at.backup 'config') $at.config -Exact }
@@ -73,14 +80,18 @@ function Install-Ccu {
     Write-Host 'Claude Computer Use (ccu) installer' -ForegroundColor Cyan
 
     # 1. Claude Code
-    if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
+    if (Get-Command claude -ErrorAction SilentlyContinue) {
+        Write-Host '  [ok]   Claude Code found'
+    } elseif ($env:CCU_APP) {
+        # The desktop app can install Claude Code afterwards.
+        Write-Host '  [warn] Claude Code not found, so it is not connected yet' -ForegroundColor Yellow
+    } else {
         Write-Host ''
         Write-Host 'Claude Code (the `claude` command) was not found.' -ForegroundColor Yellow
         Write-Host 'Install it first, open a new terminal, then re-run this installer:'
         Write-Host '    irm https://claude.ai/install.ps1 | iex'
         return
     }
-    Write-Host '  [ok]   Claude Code found'
 
     # 2. uv (brings its own Python; no system Python needed)
     $uv = Get-Command uv -ErrorAction SilentlyContinue
@@ -101,7 +112,7 @@ function Install-Ccu {
     # 3. keep the version that works now
     $upgrade = (Test-Path (Join-Path $bin 'ccu.exe')) -and (Test-Path $at.tool)
     if ($upgrade) {
-        & (Join-Path $bin 'ccu.exe') stop *> $null
+        Invoke-CcuQuiet (Join-Path $bin 'ccu.exe') stop
         Backup-Ccu $at
         Write-Host "  [ok]   current version backed up ($($at.backup))"
     }
@@ -136,7 +147,8 @@ function Update-Ccu($source, $bin, $setupArgs) {
     if ($LASTEXITCODE -ne 0) { throw "uv tool install failed ($LASTEXITCODE)" }
     $ccu = Join-Path $bin 'ccu.exe'
     if (-not (Test-Path $ccu)) { throw "ccu.exe not found in $bin" }
-    & uv tool update-shell *> $null
+    # A folder of your own choice is yours to put on PATH.
+    if (-not $env:UV_TOOL_BIN_DIR) { Invoke-CcuQuiet uv tool update-shell }
     if (-not ($env:Path -split ';' | Where-Object { $_ -eq $bin })) { $env:Path = "$bin;$env:Path" }
     Write-Host "  [ok]   ccu installed ($ccu)"
     Write-Host ''

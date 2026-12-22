@@ -12,6 +12,7 @@
 #
 # Overrides (optional):  CCU_SOURCE = path or URL to install from
 #                        CCU_SETUP_ARGS = extra args for `ccu setup`
+#                        CCU_APP = 1 when the desktop app runs this
 set -euo pipefail
 
 say() { echo "  $*"; }
@@ -52,7 +53,11 @@ main() {
   SOURCE="${CCU_SOURCE:-https://github.com/CrazyMan28/claude_computer_use/archive/refs/heads/main.zip}"
   read -r -a SETUP_ARGS <<< "${CCU_SETUP_ARGS:-}"
   echo "Claude Computer Use (ccu) installer"
-  command -v claude >/dev/null || die "Install Claude Code first: curl -fsSL https://claude.ai/install.sh | bash"
+  if ! command -v claude >/dev/null; then
+    # The desktop app can install Claude Code afterwards.
+    if [[ -n "${CCU_APP:-}" ]]; then say "[warn] Claude Code not found, so it is not connected yet"
+    else die "Install Claude Code first: curl -fsSL https://claude.ai/install.sh | bash"; fi
+  fi
   if ! command -v uv >/dev/null; then
     say "...    installing uv"
     curl -LsSf https://astral.sh/uv/install.sh | sh
