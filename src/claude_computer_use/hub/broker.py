@@ -21,6 +21,7 @@ from claude_computer_use.security.signing import MAX_MESSAGE, ApprovalError
 
 ASK_TTL = 600
 MAX_ASKS, ASKS_TIME = 20, 600  # how often one caller may ring the phone, and in how many seconds
+MAX_WAITING = 5  # requests one caller may have waiting on the phone
 MAX_QUESTIONS = 20
 BLIND = 3  # seconds the settings may be unreadable before runs are ended
 START_TIMEOUT = 120
@@ -147,6 +148,12 @@ class Broker:
             raise HubError("you asked the owner too often; try again in a few minutes")
         rang.append(now)
 
+    def _room(self) -> None:
+        """Only runs that are going count. One that waits for an answer keeps nobody out."""
+        most = policy.load_policy()["hub"]["limits"]["runs"]
+        if sum(r.status in ACTIVE and r.status != "awaiting_approval" for r in self._runs.values()) >= most:
+            raise HubError(f"{most} runs are already going; wait or stop one")
+
     def _own(self, caller: str, run_id: str) -> Run:
         run = self._runs.get(run_id)
         if run is None or run.caller != caller:
@@ -177,8 +184,9 @@ class Broker:
                 return self._brief(self._runs[seen[1]])
             self.tick()
             hub = policy.load_policy()["hub"]
-            if sum(r.status in ACTIVE for r in self._runs.values()) >= hub["limits"]["runs"]:
-                raise HubError(f"{hub['limits']['runs']} runs are already going; wait or stop one")
+            self._room()
+            if sum(r.status == "awaiting_approval" and r.caller == caller for r in self._runs.values()) >= MAX_WAITING:
+                raise HubError(f"{MAX_WAITING} of your requests are already waiting for the owner")
             self._ring(caller, target)
             run = Run(id="run_" + secrets.token_urlsafe(9), caller=caller, target=target, project=project,
                       kind=hub["agents"][target]["kind"], created=time.time(), touched=time.time())
@@ -190,6 +198,7 @@ class Broker:
 
             def launch() -> None:
                 current = self._check(caller, target, project)
+                self._room()  # others may have started while this one waited for its answer
                 run.status, run.touched, run.path = "starting", time.time(), current["path"]
                 self._push({"cmd": "start", "run": run.id, "agent": target, "kind": run.kind, "path": run.path,
                             "tests": tests, "minutes": minutes, "message": message})

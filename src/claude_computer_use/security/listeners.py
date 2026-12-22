@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Awaitable, Callable, NamedTuple, Optional
 
 from claude_computer_use import config as cfgmod
+from claude_computer_use.security import sockets
 
 DEVICE_PORT = 8834
 _NETS = [ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48")]
@@ -116,8 +117,8 @@ async def serve_device(app, ip: str, port: int = DEVICE_PORT,
         sock.bind((ip, port))
         server = uvicorn.Server(uvicorn.Config(
             app, log_level="warning", access_log=False, proxy_headers=False, server_header=False,
-            ssl_certfile=str(c.cert), ssl_keyfile=str(c.key), limit_concurrency=64,
-            timeout_graceful_shutdown=2))
+            ssl_certfile=str(c.cert), ssl_keyfile=str(c.key), timeout_graceful_shutdown=2,
+            **sockets.OPTIONS))
 
         async def watch():
             while await asyncio.to_thread(find_ip) == ip:

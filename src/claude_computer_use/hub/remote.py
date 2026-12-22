@@ -19,7 +19,7 @@ from typing import Any, Callable, Optional
 
 from claude_computer_use import config as cfgmod
 from claude_computer_use.hub import isolation
-from claude_computer_use.hub.public import home_of
+from claude_computer_use.hub.public import PER_NETWORK, SIGN_INS, home_of, network_of
 from claude_computer_use.security import audit, files, policy
 from claude_computer_use.security.core import Core, CoreError
 
@@ -31,7 +31,11 @@ SIGN_IN_TTL = 300
 SERVER_SEEN = 20
 WRONG_CODES, WRONG_WINDOW = 10, 300
 GRANT_TTL = 30 * 86400
-PER_ADDRESS, SIGN_INS = 10, 100
+# The internet side only names what happened. The words are ours, so it can't put its own in the app.
+NOTES = {"flood": "Many wrong requests are coming from the internet. Nothing got in. Turn remote access off if you "
+                  "don't need it now",
+         "replay": "An old Grok sign-in token was used again"}
+ODD = "The part of ccu that faces the internet reported a problem it has no name for"
 NEW = {"epoch": 0, "grant": "", "since": 0.0}
 
 
@@ -102,7 +106,9 @@ class Remote:
     def config(self) -> dict:
         self._seen = self.clock()
         return {"url": self._url, "open_until": self._until, "pairing_until": self._pairing_until,
-                "epoch": self._saved["epoch"], "grant": self.grant}
+                "epoch": self._saved["epoch"],
+                # Only its hash: whoever steals the token for this could otherwise act as Grok.
+                "grant": hashlib.sha256(self.grant.encode()).hexdigest() if self.grant else ""}
 
     @property
     def grant(self) -> str:
@@ -268,12 +274,12 @@ class Remote:
         self._sign_out()
 
     def warn(self, what: str) -> None:
-        self.problem = _plain(what, 200)
+        self.problem = NOTES.get(what, ODD)
         self._changed("warning")
 
     def alarm(self, what: str) -> None:
         self.close()
-        self.problem = f"Closed for safety: {_plain(what, 200)}"
+        self.problem = f"Closed for safety: {NOTES.get(what, ODD)}"
         self._changed("alarm")
 
     def tick(self) -> None:
@@ -307,15 +313,15 @@ class Remote:
     def signin(self, code: str, client: str, callback: str, peer: str = "") -> str:
         if not self.on:
             raise CoreError("remote access is off")
-        now, home = self.clock(), home_of(peer)
+        now, home, net = self.clock(), home_of(peer), network_of(peer)
         self._signins = {k: v for k, v in self._signins.items() if v["until"] > now}
-        mine = [k for k, v in self._signins.items() if v["home"] == home]
-        for k in mine[:max(0, len(mine) - PER_ADDRESS + 1)]:  # one address can't crowd out the others
+        mine = [k for k, v in self._signins.items() if v["net"] == net]
+        for k in mine[:max(0, len(mine) - PER_NETWORK + 1)]:  # one address can't crowd out the others
             del self._signins[k]
         if len(self._signins) >= SIGN_INS:
             raise CoreError("too many sign-ins at once")
         sid = "signin_" + os.urandom(12).hex()
-        self._signins[sid] = {"code": _hash(code), "client": _plain(client, 60) or "An app", "home": home,
+        self._signins[sid] = {"code": _hash(code), "client": _plain(client, 60) or "An app", "home": home, "net": net,
                               "peer": _plain(peer, 64), "callback": _plain(callback, 500),
                               "until": now + SIGN_IN_TTL, "status": "waiting"}
         return sid
@@ -337,11 +343,12 @@ class Remote:
                     for p in (got.get("Peer") or {}).values() if p.get("UserID") == me.get("UserID")}
         except (OSError, ValueError, AttributeError, TypeError, subprocess.SubprocessError):
             pass
+        same = "A link that somebody sent you looks the same."
         start = f"It was started from {s['peer'] or 'an unknown address'}, "
         if s["home"] and s["home"] in here:
-            return start + "the same internet connection as this computer."
+            return start + "the same internet connection as this computer. " + same
         if s["home"] and s["home"] in mine:
-            return start + "the same internet connection as one of your other devices."
+            return start + "the same internet connection as one of your other devices. " + same
         return start + ("which is NOT an internet connection that ccu knows as yours. Don't approve unless you "
                         "know why.")
 
@@ -384,6 +391,15 @@ class Remote:
         with self._lock:
             self._signins.clear()
             self._save(epoch=self._saved["epoch"] + 1, grant="", since=0.0)
+
+    def signed_out(self, grant: str) -> None:
+        """Grok ended its own sign-in."""
+        if not self.signed_in(grant):
+            return
+        if self.screen is not None:
+            self.screen.off()
+        self._save(grant="", since=0.0)
+        self._changed("signed out", "Grok ended its sign-in")
 
     def disconnect(self, actor: str) -> dict:
         """Forget Grok's sign-in."""

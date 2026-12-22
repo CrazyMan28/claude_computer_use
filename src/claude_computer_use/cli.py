@@ -844,7 +844,9 @@ def cmd_isolate(args) -> int:
     _ok("ccu-agents runs the agents and can't reach your files or home network")
     if args.sign_in:
         kind = agents.get(args.sign_in, "claude")
-        print("A window opens now. Follow it to sign in; paste its link into your browser if none opens.", flush=True)
+        print("The sign-in runs in the background and shows here. Open its link in your browser. If the page gives "
+              "you a code, paste it here and press Enter. ccu shows only links to Claude's and OpenAI's own pages.",
+              flush=True)
         isolation.sign_in(passwords, args.sign_in, kind)
         _ok(f"{args.sign_in} is signed in")
     else:

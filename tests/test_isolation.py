@@ -10,7 +10,7 @@ import pytest
 
 from claude_computer_use import __version__, cli
 from claude_computer_use import config as cfg
-from claude_computer_use.hub import agents, isolation, service
+from claude_computer_use.hub import agents, isolation, service, signin
 from claude_computer_use.security import files, policy
 
 WIN = sys.platform == "win32"
@@ -337,6 +337,11 @@ function Unregister-ScheduledTask {{ say 'remove task' }}
 function Get-Process {{ if ($global:left -gt 0) {{ [pscustomobject]@{{ UserName = "$env:COMPUTERNAME\ccu-agents"; Id = 5 }} }} }}
 function Stop-Process {{ say 'kill'; $global:left-- }}
 function Start-Sleep {{ }}
+function Start-Process {{ say 'window' }}
+function New-ScheduledTaskAction {{ 'action' }}
+function New-ScheduledTaskSettingsSet {{ 'settings' }}
+function Register-ScheduledTask {{ param($TaskPath, $TaskName, $Action, $Settings, $User, $Password, $RunLevel, [switch]$Force) say "register $TaskName as $User $RunLevel" }}
+function Start-ScheduledTask {{ param($TaskPath, $TaskName) say "start $TaskName" }}
 function Get-NetFirewallRule {{ }}
 function Remove-NetFirewallRule {{ }}
 function Get-CimInstance {{ 'profile' }}
@@ -356,7 +361,7 @@ def pretend(tmp_path, step, left):
     log.write_text("")
     run.write_text(FAKES.format(left=left, log=log, script=isolation.SCRIPT, step=step), encoding="utf-8")
     r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(run)], text=True,
-                       input=json.dumps({"root": "x", "python": "x", "passwords": {"ccu-agents": "pw"}}),
+                       input=json.dumps({"root": "x", "python": "x", "args": "x", "passwords": {"ccu-agents": "pw"}}),
                        capture_output=True, timeout=60, env=isolation.ps_env())
     return r, log.read_text().split("\n")[:-1]
 
@@ -393,27 +398,101 @@ def test_undo_deletes_no_folder_when_the_accounts_could_not_be_ended(monkeypatch
     assert keep.exists()
 
 
+# ---- signing in never puts the agents' account on the owner's desktop
+
+def play(monkeypatch, script, kind="codex", typed=b"", token=None):
+    """Both halves over a real connection, with a stand-in for the agent."""
+    import socket
+    import threading
+
+    monkeypatch.setattr(isolation, "sign_in_command", lambda agent, kind: ([sys.executable, "-u", "-c", script], {}))
+    door = socket.create_server(("127.0.0.1", 0))
+    t = threading.Thread(target=signin.main, args=([str(door.getsockname()[1]), "secret", "codex-1", kind],))
+    t.start()
+    said, lines = [], [typed] if typed else []
+    try:
+        code = signin.host(door, token or "secret", said.append, lambda: lines.pop() if lines else b"", patience=10)
+    finally:
+        door.close()
+        t.join(15)
+    assert not t.is_alive()
+    return code, "".join(said)
+
+
+def test_signing_in_shows_the_link_and_passes_the_code_on(monkeypatch):
+    code, said = play(monkeypatch, "print('Visit: https://claude.ai/oauth/authorize?x=1&y=2'); "
+                                   "print('got ' + input('Paste code here > '))", typed=b"abc#1\n")
+    assert code == 0 and "https://claude.ai/oauth/authorize?x=1&y=2" in said
+    assert "Paste code here > " in said and "got abc#1" in said
+
+
+def test_a_failed_sign_in_says_so(monkeypatch):
+    assert play(monkeypatch, "print('no'); raise SystemExit(3)")[0] == 3
+
+
+def test_only_the_program_we_started_is_listened_to(monkeypatch):
+    with pytest.raises(OSError, match="did not start"):
+        monkeypatch.setattr(signin, "START", 1)
+        play(monkeypatch, "print('Visit: https://claude.ai/x')", token="another")
+
+
+@pytest.mark.parametrize("raw,shown", [
+    ("Go to https://auth.openai.com/oauth/authorize?a=b", "Go to https://auth.openai.com/oauth/authorize?a=b"),
+    ("Go to https://claude.com/cai/x and wait", "Go to https://claude.com/cai/x and wait"),
+    ("server on http://localhost:1455.", "server on http://localhost:1455."),
+    ("Go to https://evil.example/login", "Go to [hidden: not a sign-in page ccu knows]"),
+    ("https://claude.ai.evil.example/x", "[hidden: not a sign-in page ccu knows]"),
+    ("https://claude.ai@evil.example/x", "[hidden: not a sign-in page ccu knows]"),
+    ("ps://evil.example/x", "[hidden: not a sign-in page ccu knows]"),
+    ("http://localhost:1455@evil.example", "[hidden: not a sign-in page ccu knows]"),
+    ("\x1b]52;c;ZXZpbA==\x07\x1b[2J\x1b[31mred\x1b[0m\rx\x08", "redx"),
+    ("\u202egnp.exe", "gnp.exe"),
+])
+def test_what_an_agent_prints_cannot_fool_the_console(raw, shown):
+    assert signin.plain(raw) == shown
+
+
+def test_half_a_link_is_never_shown(monkeypatch):
+    code, said = play(monkeypatch, "import sys, time; w = sys.stdout.write; w('see https://evi'); sys.stdout.flush(); "
+                                   "time.sleep(1); w('l.example/x\\n')")
+    assert "evi" not in said and "hidden" in said
+
+
 @pytest.mark.parametrize("kind", ["claude", "codex"])
-def test_the_administrator_writes_nothing_into_the_agents_folder_to_sign_in(kind):
-    home = isolation.ROOT / "state" / "agents" / "homes" / "codex-1"
-    argv = isolation.sign_in_command("codex-1", kind)
-    assert not (isolation.ROOT / "state").exists()
+def test_the_sign_in_command_uses_the_closed_copy_and_the_agents_own_folder(monkeypatch, kind):
+    exe = isolation.ROOT / "agents" / kind / (kind + (".exe" if WIN else ""))
+    argv, env = isolation.sign_in_command("codex-1", kind)
+    assert argv[0] == str(exe) and "login" in argv
     if kind == "codex":
-        assert str(home) in " ".join(argv) and "cli_auth_credentials_store=file" in " ".join(argv)
-        assert not WIN or argv[:2] == ["cmd.exe", "/d"]  # no start-up command that an agent may have left
+        home = isolation.ROOT / "state" / "agents" / "homes" / "codex-1"
+        assert env == {"CODEX_HOME": str(home)} and "store" in (home / "config.toml").read_text()
 
 
-@pytest.mark.skipif(not WIN, reason="cmd.exe")
-def test_the_codex_sign_in_command_works_as_written(tmp_path):
-    exe = isolation.ROOT / "agents" / "codex" / "codex.cmd"
-    exe.parent.mkdir(parents=True)
-    exe.write_text(f"@echo %CODEX_HOME%> \"{tmp_path / 'out.txt'}\"\n@echo %*>> \"{tmp_path / 'out.txt'}\"\n")
-    argv = [a.replace("codex.exe", "codex.cmd") for a in isolation.sign_in_command("codex-1", "codex")]
-    subprocess.run(isolation.command_line(argv), check=True, timeout=20)
-    home = isolation.ROOT / "state" / "agents" / "homes" / "codex-1"
-    said = (tmp_path / "out.txt").read_text().split("\n")
-    assert said[0].strip() == str(home) and home.is_dir()
-    assert said[1].strip() == "login -c cli_auth_credentials_store=file"
+def test_the_administrator_only_starts_it_and_cleans_up(monkeypatch):
+    steps = []
+    monkeypatch.setattr(isolation, "_powershell", lambda step, data: steps.append((step, data)))
+    if not WIN:
+        monkeypatch.setattr(isolation, "_start_sign_in", lambda pw, args: steps.append(("start", args)))
+    monkeypatch.setattr(signin, "host", lambda door, token, say, typed: 0 if len(token) >= 32 else 1)
+    isolation.sign_in({"ccu-agents": "pw"}, "codex-1", "codex")
+    assert not (isolation.ROOT / "state").exists()  # an administrator writes nothing in there
+    assert len(steps) == (2 if WIN else 1)
+    if WIN:
+        assert [s for s, _ in steps] == ["signin", "signed"] and "hub.signin" in steps[0][1]["args"]
+    monkeypatch.setattr(signin, "host", lambda *a: 1)
+    with pytest.raises(OSError, match="not signed in"):
+        isolation.sign_in({"ccu-agents": "pw"}, "codex-1", "codex")
+    assert not WIN or steps[-1][0] == "signed"
+
+
+@pytest.mark.skipif(not WIN, reason="PowerShell")
+def test_signing_in_opens_no_window_of_the_agents_account(tmp_path):
+    r, did = pretend(tmp_path, "signin", left=0)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert did == ["register ccu-signin as ccu-agents Limited", "start ccu-signin"]
+    r, did = pretend(tmp_path, "signed", left=0)
+    assert r.returncode == 0 and did == ["stop task", "remove task"]
+    assert "Start-Process" not in isolation.SCRIPT.read_text(encoding="utf-8")
 
 
 def test_the_setup_script_finds_its_modules_when_started_from_powershell_7(monkeypatch):

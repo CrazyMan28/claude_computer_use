@@ -240,3 +240,19 @@ def test_a_text_whose_delivery_failed_reaches_the_runner_after_all(web, hub, mon
         link.poll([run])
     assert [c["message"] for c in link.poll([run])] == ["more"]
     assert link.poll([run]) == []
+
+
+@pytest.mark.parametrize("role,path,limit", [("hub", "/hub/v1/warn", 300_000), ("runner", "/runner/v1/events", 40_000_000)])
+def test_a_huge_body_is_refused_before_it_is_read(web, hub, role, path, limit):
+    assert web.post(path, headers=auth(role), content=b"x" * limit).status_code == 413
+    assert web.post(path, headers=auth("desktop"), content=b"x" * limit).status_code == 401
+
+
+def test_a_large_patch_still_fits(web, hub):
+    from claude_computer_use.hub import workspace
+
+    r = begin()
+    hub.events([{"run": r, "type": "started"}])
+    body = {"events": [{"run": r, "type": "diff", "b64": "QUFB" * (workspace.MAX_PATCH // 3)}]}
+    assert web.post("/runner/v1/events", headers=auth("runner"), json=body).status_code == 200
+    assert len(hub.patch(r)) >= workspace.MAX_PATCH - 3

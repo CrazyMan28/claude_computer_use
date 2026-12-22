@@ -63,20 +63,18 @@ def _thumb(which: str) -> bytes | None:
         from PIL import Image as PILImage
 
         from . import screen
-        # take_screenshot() records LAST_SHOT, the origin/scale the mouse tools use to
+        # take_screenshot() records the last shot, the origin/scale the mouse tools use to
         # turn the model's image coordinates into desktop pixels. This verification
         # frame is a whole-desktop thumbnail (on a 3-monitor desktop: 6400px wide ->
-        # scale ~0.08); if it were left as LAST_SHOT, every image-space click AFTER
+        # scale ~0.08); if it were left as the last shot, every image-space click AFTER
         # the first action would be mapped with the thumbnail's origin/scale and land
         # far from where the model aimed. Save and restore the model's reference.
-        with screen._LOCK:
-            saved = screen.LAST_SHOT
+        saved = screen.last_shot()
         try:
             png, _meta = screen.take_screenshot(
                 max_width=_THUMB_CAPTURE_WIDTH, which=which)
         finally:
-            with screen._LOCK:
-                screen.LAST_SHOT = saved
+            screen.set_last_shot(saved)
         img = PILImage.open(BytesIO(png)).convert("L").resize((32, 32), PILImage.BOX)
         return img.tobytes()
     except Exception:

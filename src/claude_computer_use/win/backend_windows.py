@@ -12,7 +12,7 @@ Mechanism per primitive:
     ``input._KEY_CODES``) for combos, and ``KEYEVENTF_UNICODE`` for text (full
     Unicode, no clipboard dependency).
   * screen -> ``mss`` + Pillow, reusing the engine's downscale/crop contract and
-    setting ``screen.LAST_SHOT`` so the UNCHANGED ``screen.map_to_desktop`` keeps
+    calling ``screen.set_last_shot`` so the UNCHANGED ``screen.map_to_desktop`` keeps
     working.
   * session -> a single ``SessionInfo(kind="windows")`` whose monitors come from
     ``mss`` (EnumDisplayMonitors under the hood).
@@ -21,7 +21,7 @@ ctypes / pywin32 / mss are imported LAZILY inside functions and guarded by
 ``sys.platform == 'win32'`` so ``import backend_windows`` succeeds on Linux (for
 the test-suite) with no Win32 present. The engine dataclasses
 (``SessionInfo`` / ``Output``) and the OS-agnostic ``screen.map_to_desktop`` /
-``screen.Rect`` / ``screen.LAST_SHOT`` are imported from the engine and reused
+``screen.Rect`` / ``screen.set_last_shot`` are imported from the engine and reused
 verbatim -- imported, never modified.
 
 Windows v2 -- the isolated "beside-you" agent desktop (see windows/isolation/):
@@ -48,7 +48,7 @@ import sys
 import threading
 import time
 
-# Engine modules: imported (never modified). map_to_desktop / Rect / LAST_SHOT /
+# Engine modules: imported (never modified). map_to_desktop / Rect / set_last_shot /
 # the _LOCK and the SessionInfo/Output dataclasses are all OS-agnostic and reused.
 # agent_bus is the pointer-event bus (~/.local/share/ccu/agent_pointer.jsonl)
 # the desktop sidebar tails to auto-arm the "the agent is using your computer"
@@ -1007,7 +1007,7 @@ def take_screenshot(output: str | None = None, region: dict | None = None,
                     max_width: int | None = None, include_cursor: bool = False,
                     which: str = "active") -> tuple[bytes, dict]:
     """Capture + downscale; returns (png_bytes, metadata). Mirrors the engine's
-    contract and sets screen.LAST_SHOT so map_to_desktop keeps working."""
+    contract and sets the last shot so map_to_desktop keeps working."""
     from PIL import Image as PILImage
 
     info = get_session(which)
@@ -1075,8 +1075,7 @@ def take_screenshot(output: str | None = None, region: dict | None = None,
         "image_h": scaled_h,
         "taken_at": time.time(),
     }
-    with _screen._LOCK:
-        _screen.LAST_SHOT = shot
+    _screen.set_last_shot(shot)
 
     meta = {
         "coord_space": "image",

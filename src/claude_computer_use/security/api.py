@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from claude_computer_use import __version__
 from claude_computer_use.security import audit, devices, policy
 from claude_computer_use.security.core import Core, CoreError
+from claude_computer_use.security.sockets import Uploads
 from claude_computer_use.security.tiers import tier_of
 
 MAX_BODY = 64 * 1024
@@ -41,23 +42,22 @@ def is_address(host: str) -> bool:
 
 
 class BodyLimit:
-    """Refuse big bodies before anything reads them."""
+    """Refuse big and slow bodies before anything reads them. ``paths`` limits it to those, each with its own size."""
 
-    def __init__(self, app, limit: int = MAX_BODY) -> None:
-        self.app, self.limit = app, limit
+    def __init__(self, app, limit: int = MAX_BODY, seconds: float = 15, each: int = 8,
+                 paths: Optional[dict[str, int]] = None) -> None:
+        self.app, self.each, self.paths = app, each, paths or {"/": limit}
+        self.uploads = Uploads(limit, seconds)
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or not self.applies(scope):
+        part = next((p for p in self.paths if scope["type"] == "http" and scope["path"].startswith(p)), None)
+        if part is None:
             return await self.app(scope, receive, send)
-        body, more = b"", True
-        while more:
-            msg = await receive()
-            if msg["type"] == "http.disconnect":
-                return
-            body += msg.get("body", b"")
-            more = msg.get("more_body", False)
-            if len(body) > self.limit:
-                return await JSONResponse({"error": "too big"}, status_code=413)(scope, receive, send)
+        who = f"{(scope.get('client') or [''])[0]} {part}"
+        body = await self.uploads.read(receive, who, self.each, limit=self.paths[part])
+        if isinstance(body, int):
+            return await JSONResponse({"error": {413: "too big", 408: "too slow"}.get(body, "slow down")}, body,
+                                      headers={"Connection": "close"})(scope, receive, send)
         sent = False
 
         async def replay():
@@ -68,9 +68,6 @@ class BodyLimit:
             return {"type": "http.request", "body": body, "more_body": False}
 
         await self.app(scope, replay, send)
-
-    def applies(self, scope) -> bool:
-        return True
 
 
 async def json_body(request: Request) -> dict:

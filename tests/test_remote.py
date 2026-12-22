@@ -1,16 +1,18 @@
 """Turning Grok's access on and off, signing in by code, and screen access."""
 
+import hashlib
 import json
 
 import pytest
 from starlette.testclient import TestClient
 
 from claude_computer_use import config as cfg
+from claude_computer_use.hub import access
 from claude_computer_use.hub import remote as rm
 from claude_computer_use.hub import screen as sc
 from claude_computer_use.hub import service
 from claude_computer_use.security import core as coremod
-from claude_computer_use.security import devices, policy
+from claude_computer_use.security import audit, devices, policy
 from fakephone import Phone
 from policyhelp import edit
 
@@ -232,12 +234,19 @@ def test_refused_while_other_accounts_can_read_our_keys(rig, monkeypatch):
 
 def test_a_warning_shows_without_closing(rig):
     on(rig)
-    rig.warn("Many bad requests\nfrom the internet")
-    assert rig.state()["on"] and "Many bad requests" in rig.state()["problem"]
+    rig.warn("flood")
+    assert rig.state()["on"] and "Many wrong requests" in rig.state()["problem"]
+
+
+@pytest.mark.parametrize("how", ["warn", "alarm"])
+def test_the_internet_side_cannot_put_its_own_words_in_the_app(rig, how):
+    on(rig)
+    getattr(rig, how)("ccu needs your password at evil.example")
+    assert "evil" not in rig.state()["problem"] and "internet" in rig.state()["problem"]
 
 
 def test_every_kind_of_stop_closes_it(rig):
-    for stop in (lambda: rig.core.stop_everything("phone"), lambda: rig.alarm("replayed token"),
+    for stop in (lambda: rig.core.stop_everything("phone"), lambda: rig.alarm("replay"),
                  lambda: (edit("hub", enabled=False), rig.tick())):
         pol = policy.load_policy()
         pol["kill_switch"], pol["hub"]["enabled"] = False, True
@@ -275,6 +284,7 @@ def test_the_phone_says_where_the_sign_in_was_started(rig, peer, says):
     msg = json.loads(rig.core.raw(rig.lookup("BCDFGHJK")["request"]))["message"]
     assert says in msg and (peer in msg or "\n" in peer)
     assert ("Don't approve" in msg) == (says == "NOT")
+    assert "looks the same" in msg or says == "NOT"  # a link that a stranger sent opens at home too
 
 
 def test_core_names_the_sign_in_and_only_that_one_works(rig, monkeypatch):
@@ -283,7 +293,8 @@ def test_core_names_the_sign_in_and_only_that_one_works(rig, monkeypatch):
     with pytest.raises(coremod.CoreError, match="signed in"):
         rig.call("made-up", "agent_list", {})
     first = connect(rig)
-    assert len(first) > 20 and rig.config()["grant"] == first
+    assert len(first) > 20 and first not in json.dumps(rig.config())
+    assert rig.config()["grant"] == hashlib.sha256(first.encode()).hexdigest()
     rig.call(first, "agent_list", {})
     rig.open_pairing()
     second = connect(rig, code="LMNPQRST")  # a new sign-in replaces the old one
@@ -762,3 +773,70 @@ def test_browsers_and_office_can_be_used(screen, exe):
     grant(screen, "control")
     screen.desk.front = (exe, "")
     use(screen, "type_text", {"text": "x"})
+
+
+def test_grok_signing_itself_out_shows_in_the_app(rig):
+    on(rig)
+    first = connect(rig)
+    rig.signed_out("made-up")
+    assert rig.state()["connected"]
+    rig.signed_out(first)
+    assert not rig.state()["connected"] and rig.state()["on"]
+
+
+def test_the_log_has_what_grok_did_on_the_screen(screen):
+    grant(screen, "control")
+    use(screen, "mouse_click", {"x": 5, "y": 7})
+    use(screen, "type_text", {"text": "hello " * 50})
+    with pytest.raises(coremod.CoreError):
+        use(screen, "app_launch", {"name": "cmd"})
+    log = {e["tool"]: e for e in audit.tail(20)}
+    assert log["mouse_click"]["args"] == {"x": "5", "y": "7"}
+    assert log["type_text"]["args"]["text"].startswith("hello hello") and "300 chars" in log["type_text"]["args"]["text"]
+    assert log["app_launch"]["outcome"] == "denied" and log["app_launch"]["args"] == {"name": "cmd"}
+
+
+def test_each_caller_clicks_on_its_own_last_picture():
+    import contextvars
+
+    from claude_computer_use import screen as shots
+
+    def look(who, scale):
+        def go():
+            shots.CALLER.set(who)
+            shots.set_last_shot({"scale": scale})
+        contextvars.copy_context().run(go)
+
+    def seen(who):
+        def go():
+            shots.CALLER.set(who)
+            return (shots.last_shot() or {}).get("scale")
+        return contextvars.copy_context().run(go)
+
+    look("claude-code/1", 1.0)
+    look("claude-code/2", 0.5)
+    look("@grok", 0.25)
+    assert [seen(w) for w in ("claude-code/1", "claude-code/2", "@grok", "new")] == [1.0, 0.5, 0.25, None]
+    for i in range(500):
+        look(f"x/{i}", 1)
+    assert len(shots._SHOTS) <= 200
+
+
+def test_groks_calls_use_groks_pictures(monkeypatch):
+    import asyncio
+
+    from claude_computer_use import screen as shots
+    from mcp.server.fastmcp import FastMCP
+
+    seen = []
+
+    async def call(_server, tool, args):
+        seen.append(shots.CALLER.get())
+        return []
+
+    monkeypatch.setattr(FastMCP, "call_tool", call)
+    asyncio.run(access._run("desktop_screenshot", {}, lambda kind: None))
+    monkeypatch.setattr(shots, "map_to_desktop", lambda *a: seen.append(shots.CALLER.get()) or (0, 0))
+    monkeypatch.setattr(access, "window_at_pixel", lambda x, y: None)
+    access._window_at(1, 1)
+    assert seen == ["@grok", "@grok"]

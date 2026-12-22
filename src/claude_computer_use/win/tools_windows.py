@@ -72,13 +72,11 @@ def _thumb(region: dict | None, which: str) -> bytes | None:
         return selfheal._thumb(which)
     try:
         from PIL import Image as PILImage
-        with screen._LOCK:
-            saved = screen.LAST_SHOT
+        saved = screen.last_shot()
         try:
             png, _meta = screen.take_screenshot(region=region, max_width=256, which=which)
         finally:
-            with screen._LOCK:
-                screen.LAST_SHOT = saved
+            screen.set_last_shot(saved)
         img = PILImage.open(io.BytesIO(png)).convert("L").resize((32, 32), PILImage.BOX)
         return img.tobytes()
     except Exception:

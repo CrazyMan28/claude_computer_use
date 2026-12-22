@@ -479,3 +479,13 @@ def test_a_refusal_is_not_tried_again(monkeypatch):
     with pytest.raises(Stopped):
         selfheal.run("type_text", "active", act)
     assert len(tries) == 1
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows screens")
+def test_grok_can_ask_for_a_part_of_the_real_screens():
+    from claude_computer_use import platform_boot
+    from claude_computer_use.hub import access
+
+    platform_boot.apply_patches()
+    x, y, w, h = access._bounds()
+    assert w > 0 and h > 0 and all(type(v) is int for v in (x, y, w, h))

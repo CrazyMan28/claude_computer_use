@@ -17,6 +17,7 @@ import json
 import os
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -300,32 +301,42 @@ def isolate(port: int, copy: bool = True) -> dict[str, str]:
     return passwords
 
 
-def sign_in_command(agent: str, kind: str) -> list[str]:
-    """What signs an agent in as ccu-agents, in a window the owner can see. Its folder is made by that
-    account itself, not here: an administrator writes nothing in there."""
+def sign_in_command(agent: str, kind: str) -> tuple[list[str], dict[str, str]]:
+    """What signs an agent in. Only ccu-agents itself calls this, so it makes its own folder."""
+    from claude_computer_use.hub.agents import Codex
+
     exe = str(ROOT / "agents" / kind / (kind + (".exe" if WIN else "")))
     if kind == "claude":
-        return [exe, "auth", "login"]
-    home = ROOT / "state" / "agents" / "homes" / agent
-    login = "login -c cli_auth_credentials_store=file"
-    if WIN:  # /d: no start-up command that an agent may have left behind
-        return ["cmd.exe", "/d", "/c", f'(if not exist "{home}" mkdir "{home}") & set "CODEX_HOME={home}"&& "{exe}" {login}']
-    return ["env", f"CODEX_HOME={home}", "sh", "-c", f'mkdir -p "$CODEX_HOME" && exec "$0" {login}', exe]
+        return [exe, "auth", "login"], {}
+    return [exe, "login"], Codex.env(ROOT / "state" / "agents" / "homes" / agent)
 
 
-def command_line(argv: list[str]) -> str:
-    """For Windows. cmd takes everything after /c as it is, so that part must not be quoted again."""
-    return f"{argv[0]} /d /c \"{argv[3]}\"" if argv[0] == "cmd.exe" else subprocess.list2cmdline(argv)
+def _start_sign_in(password: str, args: list[str]) -> None:
+    """In the background, as ccu-agents. It gets no window here and no terminal of ours."""
+    if WIN:
+        _powershell("signin", {**_script_data({AGENTS: password}), "args": subprocess.list2cmdline(args)})
+        return
+    home = ROOT / "state" / "agents" / "home"
+    subprocess.Popen(["runuser", "-u", AGENTS, "--", "env", f"HOME={home.as_posix()}", str(python()), *args],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     cwd="/", start_new_session=True)
 
 
 def sign_in(passwords: dict[str, str], agent: str, kind: str) -> None:
-    argv = sign_in_command(agent, kind)
-    if WIN:
-        _powershell("signin", {**_script_data({AGENTS: passwords[AGENTS]}), "file": argv[0],
-                               "args": command_line(argv).removeprefix(subprocess.list2cmdline(argv[:1])).lstrip()})
-    else:
-        d = ROOT / "state" / "agents"
-        _sh("runuser", "-u", AGENTS, "--", "env", f"HOME={d.as_posix()}/home", *argv)
+    from claude_computer_use.hub import signin
+
+    token = secrets.token_hex(24)
+    with socket.create_server(("127.0.0.1", 0)) as door:
+        try:
+            _start_sign_in(passwords[AGENTS], ["-I", "-m", "claude_computer_use.hub.signin",
+                                               str(door.getsockname()[1]), token, agent, kind])
+            code = signin.host(door, token, lambda text: print(text, end="", flush=True),
+                               lambda: os.read(sys.stdin.fileno(), 4096))
+        finally:
+            if WIN:
+                _powershell("signed", _script_data({AGENTS: ""}))
+    if code:
+        raise OSError(f"{agent} was not signed in. Run the same command to try again")
 
 
 def undo() -> None:

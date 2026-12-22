@@ -493,3 +493,29 @@ def test_orders_that_never_arrived_are_given_again(core, broker):
     broker.stop("claude-code", r)
     assert [c["cmd"] for c in broker.batch(broker.poll([r]), got=again["n"])["commands"]] == ["stop"] and gone
     assert broker.batch(broker.poll([]), got=0)["commands"] == []  # a new runner starts clean
+
+
+# ---- waiting for an answer takes nobody's place
+
+def test_unanswered_requests_do_not_use_up_the_places(broker):
+    for i in range(3):
+        assert start(broker, key=f"k{i}")["status"] == "awaiting_approval"
+    assert start(broker, "claude-code", "codex-1")["status"] == "starting"
+
+
+def test_the_limit_is_checked_again_when_the_owner_answers(broker, core, phone):
+    edit("limits", runs=1)
+    waiting = start(broker)["run"]
+    start(broker, "claude-code", "codex-1")
+    with pytest.raises(HubError, match="already going"):
+        start(broker, "claude-code", "codex-1", key="k2", message="another")
+    phone.approve(core, core.waiting()[0]["id"])
+    got = broker.status("grok", waiting)
+    assert got["status"] == "denied" and "already going" in got["why"]
+
+
+def test_one_caller_can_only_have_a_few_requests_waiting(broker):
+    for i in range(5):
+        start(broker, key=f"k{i}")
+    with pytest.raises(HubError, match="waiting"):
+        start(broker, key="k9")

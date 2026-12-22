@@ -1,5 +1,5 @@
 # Run by `ccu isolate` as administrator. Data, passwords included, arrives as JSON on stdin.
-param([Parameter(Mandatory)][ValidateSet('accounts', 'services', 'signin', 'undo')][string]$Step)
+param([Parameter(Mandatory)][ValidateSet('accounts', 'services', 'signin', 'signed', 'undo')][string]$Step)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $d = [Console]::In.ReadToEnd() | ConvertFrom-Json
@@ -85,17 +85,26 @@ try {
             }
         }
         'signin' {
-            $cred = New-Object pscredential "$env:COMPUTERNAME\ccu-agents", (Get-Secret 'ccu-agents')
-            $p = Start-Process -FilePath $d.file -ArgumentList $d.args -Credential $cred -LoadUserProfile `
-                -WorkingDirectory $d.root -Wait -PassThru
-            if ($p.ExitCode) { throw "the sign-in ended with code $($p.ExitCode)" }
+            # A task has no window and no desktop: what runs in it can't see or touch the owner's screen.
+            $action = New-ScheduledTaskAction -Execute $d.python -Argument $d.args -WorkingDirectory $d.root
+            $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 20) `
+                -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+            $null = Register-ScheduledTask -TaskPath '\ccu\' -TaskName 'ccu-signin' -Action $action -Settings $settings `
+                -User 'ccu-agents' -Password $d.passwords.'ccu-agents' -RunLevel Limited -Force
+            Start-ScheduledTask -TaskPath '\ccu\' -TaskName 'ccu-signin'
+        }
+        'signed' {
+            $t = Get-ScheduledTask -TaskPath '\ccu\' -TaskName 'ccu-signin' -ErrorAction SilentlyContinue
+            if ($t) {
+                $t | Stop-ScheduledTask
+                $t | Unregister-ScheduledTask -Confirm:$false
+            }
         }
         'undo' {
             Get-NetFirewallRule -Group 'ccu' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
             foreach ($n in $names) { if (Get-Ours $n) { Close-Ours $n } }
+            Get-ScheduledTask -TaskPath '\ccu\' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false
             foreach ($n in $names) {
-                Get-ScheduledTask -TaskPath '\ccu\' -TaskName $n -ErrorAction SilentlyContinue |
-                    Unregister-ScheduledTask -Confirm:$false
                 $u = Get-Ours $n
                 if ($u) {
                     Get-CimInstance Win32_UserProfile -Filter "SID='$($u.SID.Value)'" | Remove-CimInstance

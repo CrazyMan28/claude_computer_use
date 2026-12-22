@@ -64,6 +64,8 @@ def _spawn(args: list[str]) -> _Child:
 
 # ------------------------------------------------------------------ the desktop
 
+GROK = "@grok"  # whose pictures its clicks are measured on. No client can have this name
+
 def _describe(hwnd) -> Window:
     import ctypes
     from ctypes import wintypes
@@ -106,6 +108,7 @@ def _window_at(x: float, y: float) -> Window:
     """Takes the coordinates Grok read off its last screenshot, as the click will."""
     from claude_computer_use import screen
 
+    screen.CALLER.set(GROK)
     return window_at_pixel(*screen.map_to_desktop(x, y, "image", "active"))
 
 
@@ -130,9 +133,11 @@ def _window_of(window_id) -> Window:
 
 
 def _bounds() -> tuple[int, int, int, int]:
-    from claude_computer_use import screen
+    from claude_computer_use import session
 
-    b = screen.get_session("active").bbox
+    b = session.get_session("active").bbox
+    if not b:
+        raise CoreError("the screens can't be read right now")
     return b["x"], b["y"], b["w"], b["h"]
 
 
@@ -167,11 +172,14 @@ async def _run(tool: str, args: dict, guard) -> dict:
     """The tools move to the desktop thread by themselves, and the guard goes with them."""
     from mcp.server.fastmcp import FastMCP
 
+    from claude_computer_use import screen
+
     if sys.platform == "win32":
         from claude_computer_use.win import backend_windows
 
         backend_windows.GUARD.set(guard)
     worker.STILL.set(lambda: guard("start"))
+    screen.CALLER.set(GROK)
     # Past the client policy: Screen has decided.
     got = await FastMCP.call_tool(service.mcp_server(), tool, args)
     if isinstance(got, tuple):
@@ -269,6 +277,11 @@ def hub_routes() -> APIRouter:
     @r.post("/warn")
     async def warn(request: Request):
         get_remote().warn(str((await api.json_body(request)).get("what", "")))
+        return {}
+
+    @r.post("/signed_out")
+    async def signed_out(request: Request):
+        get_remote().signed_out(str((await api.json_body(request)).get("grant", "")))
         return {}
 
     @r.post("/alarm")

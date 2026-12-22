@@ -84,7 +84,8 @@ Agents started through the hub are held in four ways:
 - **What:** agents get a copy of the project, never your folder. You see the
   changes and decide whether to apply them. Tests you listed for a project run
   without asking; the phone shows each one when you allow it.
-- **How long:** a time limit for each run and a limit on runs at once. When ccu
+- **How long:** a time limit for each run and a limit on runs at once. Requests
+  that wait for your answer take no place, and each caller can have five of them. When ccu
   goes quiet, the runner stops everything by itself.
 - **As whom:** `ccu isolate` makes two accounts with few rights. `ccu-agents` runs
   agents, and can't open connections to your home network or tailnet. `ccu-hub`
@@ -110,14 +111,17 @@ or 8834. ccu refuses to open its own while another one is on.
   that opens a handful of routes.
 - **Signing in** uses OAuth 2.1 with PKCE. Grok's page shows a code that you type
   on your phone. The phone shows which app asks, where it will be sent, and
-  whether it was started from your own internet connection. New apps can connect
+  whether it was started from your own internet connection. That proves little: a
+  link that somebody sent you and you opened at home looks the same. New apps can connect
   only for ten minutes after you open this, and it closes after the first one.
 - **One sign-in at a time.** Core names it and checks the name on every call. Access
   tokens last ten minutes, refresh tokens work once, and reusing an old one
   closes remote access. Disconnect and the emergency stop end it.
-- **Strangers** meet limits per internet connection on registering, sign-in pages,
-  failures and slow uploads, so they can't lock you or Grok out. A flood shows a
-  warning in the app.
+- **Strangers** meet limits per internet connection on registering, sign-in pages
+  and slow uploads. When the program is full, whoever has been silent or slow the
+  longest makes room, so a signed-in Grok keeps working. Someone with dozens of
+  networks can still keep a *new* app from connecting while you have that open. A
+  flood shows a warning in the app.
 
 ### Grok and your screen
 
@@ -146,9 +150,13 @@ talk it into something. Stay and watch.
 - Tailscale runs the Funnel's servers. Your computer ends the encryption, but
   Tailscale controls your address's name and could in theory impersonate it.
 - On Linux Grok can only look, because ccu can't tell which window is in front.
-- `ccu isolate --sign-in` opens a window of the agents' account on your desktop.
-  If you think an agent went rogue, run `ccu isolate --undo` first, then set the
-  accounts up again before you sign in.
+- The block on the home network covers what `ccu-agents` connects to itself.
+  Windows opens shared folders and looks up names on behalf of programs, under its
+  own account, so an agent may still reach a shared folder that asks for no
+  password, or leak a little through name lookups.
+- `ccu isolate --sign-in` shows text from the agents' account in your administrator
+  window. ccu strips commands from it and hides links that don't lead to Claude's
+  or OpenAI's own pages, but don't follow other instructions in it.
 - After an update, separate accounts count again only once you rerun `ccu isolate`.
 - The separate accounts, Linux, a real Grok sign-in and a real phone have been
   tested with stand-ins only so far.

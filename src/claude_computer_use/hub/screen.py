@@ -184,12 +184,13 @@ class Screen:
         return list(self.allowed()) if grant == self._grant else []
 
     async def call(self, grant: str, tool: str, args: dict) -> dict:
+        asked = dict(args)
         try:
             args = self._check(grant, tool, dict(args))
         except CoreError as exc:
-            audit.record("grok", tool, "denied", str(exc))
+            audit.record("grok", tool, "denied", str(exc), asked)
             raise
-        audit.record("grok", tool, "allowed", f"screen: {self._level}")
+        audit.record("grok", tool, "allowed", f"screen: {self._level}", args)
         guard = self._guard(grant, tool)
         got = await self._run(tool, args, guard)
         guard("result")  # what it saw is not handed over after the owner turned this off

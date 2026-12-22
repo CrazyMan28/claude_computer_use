@@ -33,7 +33,7 @@ class CoreLink:
         if not self.up:
             raise ConnectionError
         return {"url": URL, "open_until": self.open_until, "pairing_until": self.pairing_until,
-                "grant": self.grant}
+                "grant": hashlib.sha256(self.grant.encode()).hexdigest() if self.grant else ""}
 
     def signin(self, code, client, callback, peer):
         self.signins[code] = {"client": client, "callback": callback, "status": "waiting", "peer": peer}
@@ -52,6 +52,9 @@ class CoreLink:
 
     def warn(self, what):
         self.warnings.append(what)
+
+    def signed_out(self, grant):
+        self.gone = grant
 
     def tools(self, grant):
         return [{"name": "agent_list", "description": "d", "inputSchema": {"type": "object", "properties": {}}}]
@@ -225,13 +228,31 @@ def test_one_address_cannot_use_up_registration(web):
     assert register(web).status_code == 201
 
 
-def test_one_ipv6_connection_counts_as_one_address(web):
+def test_one_ipv6_customer_counts_as_one_address(web):
     codes = []
-    for i in range(20):
-        come_from(web, f"2001:db8:1:2::{i:x}")
+    for i in range(50):  # providers hand out up to a whole /48
+        come_from(web, f"2001:db8:1:{i:x}::1")
         codes.append(register(web).status_code)
     assert codes[0] == 201 and codes[-1] == 429
-    come_from(web, "2001:db8:1:3::1")
+    come_from(web, "2001:db8:2:1::1")
+    assert register(web).status_code == 201
+
+
+def test_a_handful_of_strangers_cannot_keep_grok_from_connecting(web, link):
+    for n in range(12):
+        come_from(web, f"6.6.6.{n}")
+        cid = [register(web) for _ in range(12)][0].json()["client_id"]
+        for _ in range(12):
+            authorize(web, cid)
+    come_from(web, "7.7.7.7")
+    r = register(web)
+    assert r.status_code == 201 and authorize(web, r.json()["client_id"]).status_code == 200
+
+
+def test_bad_calls_from_groks_own_address_do_not_stop_it_from_signing_in_again(web, link):
+    """Grok's servers are shared: somebody else's Grok can be pointed at this address."""
+    come_from(web, "6.6.6.6")
+    assert {rpc(web, "junk").status_code for _ in range(100)} == {401}  # a 429 would not make it refresh its token
     assert register(web).status_code == 201
 
 
@@ -249,7 +270,7 @@ def test_a_flood_of_registrations_does_not_drop_a_waiting_sign_in(web, link):
     link.approve(shown_code(r))
     q = parse_qs(urlparse(web.get("/authorize/wait").headers["location"]).query)
     assert exchange(web, cid, q["code"][0]).status_code == 200
-    assert len(json.loads(web.path.read_text())["clients"]) <= 52
+    assert len(json.loads(web.path.read_text())["clients"]) <= public.CLIENTS + 2
 
 
 # ---- authorize
@@ -384,7 +405,7 @@ def test_stolen_refresh_token_ends_the_grant_and_raises_the_alarm(web, link, sig
     n = refresh(web, cid, t["refresh_token"]).json()
     link.now += 60
     assert refresh(web, cid, t["refresh_token"]).status_code == 400
-    assert link.alarms and not json.loads(web.path.read_text())["grants"]
+    assert link.alarms == ["replay"] and not json.loads(web.path.read_text())["grants"]
     link.open_until, link.now = link.now + 3600, link.now + 3
     assert rpc(web, n["access_token"]).status_code == 401
 
@@ -432,6 +453,14 @@ def test_only_the_sign_in_core_knows_stays(web, link, signed_in):
     assert rpc(web, t["access_token"]).status_code == 401
 
 
+def test_core_hears_when_grok_signs_itself_out(web, link, signed_in):
+    cid, t = signed_in
+    web.post("/revoke", data={"client_id": "client_x", "token": t["access_token"]})
+    assert not hasattr(link, "gone")
+    web.post("/revoke", data={"client_id": cid, "token": t["access_token"]})
+    assert link.gone == link.grant
+
+
 def test_revoke(web, signed_in):
     cid, t = signed_in
     assert web.post("/revoke", data={"client_id": cid, "token": t["refresh_token"]}).status_code == 200
@@ -456,8 +485,8 @@ def test_token_in_the_url_is_not_accepted(web, signed_in):
 
 def test_junk_does_not_use_up_groks_share_or_close_anything(web, link, signed_in):
     cid, t = signed_in
-    junk = [rpc(web, "junk", **{"X-Forwarded-For": "6.6.6.6"}).status_code for _ in range(200)]
-    assert 429 in junk
+    for _ in range(200):
+        rpc(web, "junk", **{"X-Forwarded-For": "6.6.6.6"})
     for _ in range(100):
         web.post("/token", data={"grant_type": "refresh_token", "client_id": "junk", "refresh_token": "x"},
                  headers={"X-Forwarded-For": "6.6.6.6"})
@@ -476,7 +505,7 @@ def test_a_flood_from_many_addresses_still_leaves_grok_working(web, signed_in):
 def test_a_flood_warns_the_owner_once(web, link):
     for i in range(700):
         web.post("/token", data={"client_id": "junk"}, headers={"X-Forwarded-For": f"6.6.{i % 250}.{i // 250}"})
-    assert len(link.warnings) == 1 and "wrong requests" in link.warnings[0]
+    assert link.warnings == ["flood"]  # core has the words
 
 
 def test_big_bodies_and_odd_bodies(web, link, signed_in):
@@ -515,7 +544,8 @@ def test_slow_bodies_are_dropped(link, tmp_path):
     assert public.build_app(link, tmp_path / "g.json").body_timeout <= 3
 
 
-def test_one_address_can_only_hold_a_few_slow_bodies_open(link, tmp_path):
+@pytest.mark.parametrize("many", [False, True])
+def test_slow_bodies_only_push_each_other_out(link, tmp_path, many):
     app = public.build_app(link, tmp_path / "g.json", clock=lambda: link.now, body_timeout=0.3)
 
     async def quick():
@@ -523,7 +553,7 @@ def test_one_address_can_only_hold_a_few_slow_bodies_open(link, tmp_path):
 
     async def go():
         await raw(app, b"7.7.7.7", quick)[1]  # it has asked core once
-        slow = [raw(app, b"6.6.6.6", never) for _ in range(20)]
+        slow = [raw(app, f"6.6.{i if many else 6}.6".encode(), never) for i in range(100 if many else 20)]
         tasks = [asyncio.create_task(c) for _, c in slow]
         await asyncio.sleep(0.1)
         refused = sum(bool(s) and s[0]["status"] == 429 for s, _ in slow)
@@ -536,4 +566,4 @@ def test_one_address_can_only_hold_a_few_slow_bodies_open(link, tmp_path):
         return refused, sent[0]["status"], again[0]["status"]
 
     refused, other, after = asyncio.run(asyncio.wait_for(go(), 10))
-    assert refused >= 15 and other == 400 and after == 400
+    assert refused >= (70 if many else 15) and other == 400 and after == 400

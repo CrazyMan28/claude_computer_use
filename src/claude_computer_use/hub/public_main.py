@@ -15,6 +15,7 @@ import urllib.request
 from pathlib import Path
 
 from claude_computer_use.hub.public import Refused, build_app
+from claude_computer_use.security import sockets
 
 LISTEN = 8832
 
@@ -66,6 +67,9 @@ class HttpLink:
     def warn(self, what: str) -> None:
         self._call("/warn", {"what": what})
 
+    def signed_out(self, grant: str) -> None:
+        self._call("/signed_out", {"grant": grant})
+
     def alarm(self, what: str) -> None:
         self._call("/alarm", {"what": what})
 
@@ -96,7 +100,7 @@ def main() -> None:
     threading.Thread(target=poll, daemon=True).start()
     uvicorn.run(build_app(link, Path(cfg["data"]) / "grants.json"), host="127.0.0.1",
                 port=int(cfg.get("listen") or LISTEN), log_level="warning", access_log=False, proxy_headers=False,
-                server_header=False, limit_concurrency=64, timeout_keep_alive=5)
+                server_header=False, **sockets.OPTIONS)
 
 
 if __name__ == "__main__":

@@ -40,7 +40,7 @@ from mcp.server.fastmcp import FastMCP  # noqa: E402
 from mcp.server.fastmcp.exceptions import ToolError  # noqa: E402
 from mcp.server.transport_security import TransportSecuritySettings  # noqa: E402
 
-from claude_computer_use import __version__, auth, session, tools_browser, tools_desktop, worker  # noqa: E402
+from claude_computer_use import __version__, auth, screen, session, tools_browser, tools_desktop, worker  # noqa: E402
 from claude_computer_use.browser_bridge import bridge  # noqa: E402
 from claude_computer_use.config import load_config, role_token  # noqa: E402
 from claude_computer_use.hub import access, connect, service as hub  # noqa: E402
@@ -69,6 +69,12 @@ class SecureFastMCP(FastMCP):
         c = policy.resolve_client(_bearer(req.headers), peer, req.headers)
         return c.name if c else None
 
+    def _session_id(self) -> str:
+        try:
+            return self.get_context().request_context.request.headers.get("mcp-session-id") or ""
+        except (LookupError, ValueError, AttributeError):
+            return ""
+
     async def list_tools(self):
         tools = await super().list_tools()
         name = self._client_name()
@@ -95,6 +101,7 @@ class SecureFastMCP(FastMCP):
                 raise worker.Stopped(f"ccu: {name} is not allowed any more ({why})")
 
         worker.STILL.set(still)
+        screen.CALLER.set(f"{client}/{self._session_id()}")
         return await super().call_tool(name, arguments)
 
 
@@ -184,6 +191,11 @@ api.install_errors(app)
 
 def tool_names() -> list[str]:
     return [t.name for t in mcp._tool_manager.list_tools() if t.name not in hub.TOOLS]
+
+
+# Added before the check of who is asking, so it runs after that. A patch can be 10 MB, and grows on the way.
+app.add_middleware(api.BodyLimit, seconds=60, each=64,
+                   paths={"/hub/": 256 * 1024, "/runner/": 32 * 1024 * 1024, "/v1/": api.MAX_BODY})
 
 
 @app.middleware("http")
