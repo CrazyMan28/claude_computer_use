@@ -1,5 +1,7 @@
 package dev.ccu.phone.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -97,7 +99,7 @@ class MainActivity : ComponentActivity() {
         }
         key(crashes) {
             AndroidView({ context ->
-                WebUi(context, lifecycleScope, UiBridge(app.api(computer)::call, ::open)) { crashes++ }.also { view ->
+                WebUi(context, lifecycleScope, UiBridge(app.api(computer)::call, ::open, ::copy)) { crashes++ }.also { view ->
                     view.onHistory = { canGoBack = view.canGoBack() }
                     web = view
                 }
@@ -112,6 +114,10 @@ class MainActivity : ComponentActivity() {
             UiBridge.Screen.SignIn -> open(SignInActivity::class.java)
             UiBridge.Screen.Pair -> open(PairActivity::class.java)
         }
+    }
+
+    private fun copy(text: String) = runOnUiThread {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("ccu", text))
     }
 
     private fun open(activity: Class<*>) = startActivity(Intent(this, activity))

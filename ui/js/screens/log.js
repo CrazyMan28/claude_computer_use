@@ -1,5 +1,5 @@
 import { h } from '../dom.js';
-import { filterLog, isRefused, logWords, nameOf, toSeconds } from '../view.js';
+import { filterLog, isRefused, logWords, toSeconds, whoName } from '../view.js';
 import { choice, text } from '../parts.js';
 
 const day = (t) => new Date(t * 1000).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
@@ -21,6 +21,6 @@ export default function log(c) {
 
 function entry(c, e, key) {
   const w = logWords(e), t = toSeconds(e.ts), args = e.args && Object.keys(e.args).length ? JSON.stringify(e.args, null, 2) : '';
-  const head = [h('time', {}, t === null ? '' : time(t)), h('b', {}, nameOf(c.st, e.client)), w.known ? h('span', {}, w.action) : h('code', {}, text(e.tool)), h('span', { class: isRefused(e) ? 'refused' : 'went' }, w.outcome), e.reason && h('span', { class: 'reason' }, text(e.reason))];
+  const head = [h('time', {}, t === null ? '' : time(t)), h('b', {}, whoName(c.st, e.client)), w.known ? h('span', {}, w.action) : h('code', {}, text(e.tool)), h('span', { class: isRefused(e) ? 'refused' : 'went' }, w.outcome), e.reason && h('span', { class: 'reason' }, text(e.reason))];
   return h('li', { key }, args ? h('details', {}, h('summary', {}, head), h('pre', { tabindex: '0' }, text(args))) : h('div', { class: 'entry' }, head));
 }

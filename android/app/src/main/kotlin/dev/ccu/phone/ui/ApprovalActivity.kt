@@ -44,6 +44,8 @@ class ApprovalModel(application: Application) : AndroidViewModel(application) {
     val ui: StateFlow<ApprovalState> = state
     val key: String? get() = computer?.key
 
+    fun now(): Double = computer?.let { app.api(it).now() } ?: nowSeconds()
+
     fun open(request: String) {
         if (id.isNotEmpty()) return // kept across rotation
         id = request
@@ -56,7 +58,7 @@ class ApprovalModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             state.value = try {
                 val c = computer ?: throw CcuError(CcuError.Reason.REMOVED, "This phone isn't paired with a computer.")
-                when (val l = app.api(c).load(id, c.computer, nowSeconds())) {
+                when (val l = app.api(c).load(id, c.computer)) {
                     is Loaded.Ready -> ApprovalState.Ready(l.request, c.label, needsCode(l.request.kind)).also { raw = l.raw }
                     is Loaded.Unreadable -> ApprovalState.Unreadable(l.why).also { raw = l.raw }
                     is Loaded.Over -> over(l.outcome)
@@ -86,7 +88,7 @@ class ApprovalModel(application: Application) : AndroidViewModel(application) {
     fun approve(unlocked: Signature) {
         val shown = state.value as? ApprovalState.Ready ?: return
         val bytes = raw ?: return
-        if (shown.busy || needsCode(shown.request.kind) || nowSeconds() >= shown.request.expires) return
+        if (shown.busy || needsCode(shown.request.kind) || now() >= shown.request.expires) return
         send {
             val signature = try {
                 unlocked.run { update(Signing.approvalInput(Decision.APPROVE, bytes)); sign() }
@@ -165,7 +167,7 @@ class ApprovalActivity : SecureActivity() {
         setContent {
             CcuTheme {
                 val state by model.ui.collectAsStateWithLifecycle()
-                val now by produceState(nowSeconds()) { while (true) { delay(500); value = nowSeconds() } }
+                val now by produceState(model.now()) { while (true) { delay(500); value = model.now() } }
                 ApprovalScreen(state, now, actions)
             }
         }

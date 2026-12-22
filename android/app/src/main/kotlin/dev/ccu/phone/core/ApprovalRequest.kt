@@ -3,7 +3,7 @@ package dev.ccu.phone.core
 /** The request can't be shown honestly, so it can't be approved. The message is safe to show. */
 class BadRequest(message: String) : Exception(message)
 
-enum class Warning { SCREEN_CONTROL, REMOTE, PHONE }
+enum class Warning { SCREEN_CONTROL, REMOTE, PHONE, REDUCED, WITHOUT_ASKING }
 
 /** [does] completes "Grok wants to ...". */
 enum class Kind(val wire: String, val does: String) {
@@ -16,7 +16,7 @@ enum class Kind(val wire: String, val does: String) {
     REMOVE_PHONE("remove_phone", "remove a phone"),
     REMOTE_ON("remote_on", "turn on remote access"),
     SCREEN_ON("screen_on", "turn on screen control"),
-    GROK_SIGN_IN("grok_sign_in", "sign in");
+    GROK_SIGN_IN("grok_sign_in", "sign in as Grok");
 
     companion object {
         fun of(wire: String): Kind? = entries.find { it.wire == wire }
@@ -29,20 +29,27 @@ data class ApprovalRequest(
     val kind: Kind, val actor: String, val target: String, val project: String, val message: String,
     val limits: Map<String, Any?>, val created: Double, val expires: Double,
 ) {
-    /** Warns unless the request clearly says it is only for looking. */
-    val warning: Warning?
+    /** What the owner must not miss. One request can hold several changes, so there can be several. */
+    val warnings: List<Warning>
         get() = when (kind) {
-            Kind.REMOTE_ON -> Warning.REMOTE
-            Kind.PAIR_PHONE -> Warning.PHONE
-            Kind.SCREEN_ON -> Warning.SCREEN_CONTROL.takeUnless {
-                limits["level"] == "look" && "control" !in target && "control" !in message.lowercase()
-            }
-            else -> null
+            Kind.REMOTE_ON -> listOf(Warning.REMOTE)
+            Kind.PAIR_PHONE -> listOf(Warning.PHONE)
+            // Warns unless the request clearly says it is only for looking.
+            Kind.SCREEN_ON -> if (limits["level"] == "look" && "control" !in target && "control" !in message.lowercase()) emptyList()
+                else listOf(Warning.SCREEN_CONTROL)
+            // The computer writes one sentence per change, in security/changes.py.
+            Kind.CHANGE -> listOfNotNull(
+                Warning.REDUCED.takeIf { target == "reduced_protection" || message.lines().any { it.startsWith("Reduced protection", ignoreCase = true) } },
+                Warning.WITHOUT_ASKING.takeIf { message.lines().any(NO_ASKING::containsMatchIn) })
+            else -> emptyList()
         }
 
     companion object {
         const val MAX_MESSAGE = 8000
         private const val MAX_BYTES = 128 * 1024
+
+        /** "WITHOUT asking you", "change from ask to allow", "type_text is allow", "Rules: read: allow, ..." */
+        private val NO_ASKING = Regex("without asking|\\b(to|is) allow$|: allow(,|$)", RegexOption.IGNORE_CASE)
         private val FIELDS = setOf("v", "computer", "id", "nonce", "policy_revision", "kind", "actor", "target",
             "project", "message", "limits", "created", "expires")
 

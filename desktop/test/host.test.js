@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { findCcu, desktopEntry } from '../src/system.js';
 import { createNotifier } from '../src/notifier.js';
+import { patchFile, patchText } from '../src/patch.js';
 
 test('finds the installed ccu, never one in the current folder', () => {
   const home = process.platform === 'win32' ? 'C:\\u' : '/u';
@@ -32,5 +33,21 @@ test('a burst becomes one notification', () => {
 test('requests the owner made here are not news', () => {
   const got = []; const n = createNotifier({ title: () => 'x', show: (x) => got.push(x) });
   n.update({ requests: [{ id: 'a', actor: 'desktop' }] });
+  assert.equal(got.length, 0);
+});
+test('the file for a run gets a plain name, whatever the project is called', () => {
+  assert.equal(patchFile('music-app', 'run_ab12cd34ef'), 'music-app-run_ab12cd34ef.patch');
+  assert.equal(patchFile('..\\..\\evil:name/x\u202E', 'run_1'), 'evil-name-x-run_1.patch');
+  assert.equal(patchFile('', 'run_1'), 'changes-run_1.patch');
+  assert.equal(patchFile(undefined, 'run_1'), 'changes-run_1.patch');
+});
+test('a very long change is cut for reading, and says so', () => {
+  assert.deepEqual(patchText(Buffer.from('a\nb\n')), { text: 'a\nb\n', cut: false });
+  const long = patchText(Buffer.from('x\n'.repeat(300_000)));
+  assert.equal(long.cut, true); assert.ok(long.text.length <= 200_000);
+});
+test('requests that ran out are not news', () => {
+  const got = []; const n = createNotifier({ title: () => 'x', show: (x) => got.push(x), now: () => 100 });
+  n.update({ requests: [{ id: 'a', actor: 'grok', expires: 99 }] });
   assert.equal(got.length, 0);
 });

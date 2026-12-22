@@ -8,18 +8,25 @@ const ROUTES = [
   ['GET', new RegExp(`^/v1/requests/${ID}$`)],
   ['GET', new RegExp(`^/v1/runs/${ID}/output(\\?after=[A-Za-z0-9_.~%-]{1,200})?$`)],
   ['POST', /^\/v1\/(change|stop|remote|remote\/pairing|remote\/disconnect|screen|pair\/start)$/],
-  ['POST', new RegExp(`^/v1/(requests/${ID}/deny|runs/${ID}/stop|devices/${ID}/remove|setup/${ID})$`)],
+  ['POST', new RegExp(`^/v1/(requests/${ID}/deny|runs/${ID}/stop|devices/${ID}/remove)$`)],
+  ['POST', new RegExp(`^/v1/setup/${ID}((:|%3A)${ID})?$`)], // signin_codex:codex-1
+  ['POST', /^\/v1\/connect$/],
 ];
 const OPS = new Set(['lock', 'unlock', 'client_rules', 'client_remove', 'hub', 'agent_set', 'agent_remove',
   'project_set', 'project_remove', 'pair_set', 'limits', 'reduced_protection']);
-const MAX_BODY = 64 * 1024;
+const MAX_BODY = 64 * 1024, MAX_CHANGES = 20;
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isChange = (v) => isObject(v) && OPS.has(v.op) && !('changes' in v);
+const isChanges = (v) => isObject(v) && Object.keys(v).length === 1 && Array.isArray(v.changes)
+  && v.changes.length > 0 && v.changes.length <= MAX_CHANGES && v.changes.every(isChange);
+const isConnect = (v) => isObject(v) && ['codex', 'forge'].includes(v.name) && Object.keys(v).every((k) => k === 'name' || (k === 'on' && typeof v.on === 'boolean'));
 
 export function allowed(method, path, body) {
   if (typeof method !== 'string' || typeof path !== 'string') return false;
   if (!ROUTES.some(([m, re]) => m === method && re.test(path))) return false;
-  if (path === '/v1/change' && !(isObject(body) && OPS.has(body.op))) return false;
+  if (path === '/v1/change' && !isChange(body) && !isChanges(body)) return false;
+  if (path === '/v1/connect' && !isConnect(body)) return false;
   if (body === undefined || body === null) return true;
   if (!isObject(body)) return false;
   try { return Buffer.byteLength(JSON.stringify(body)) <= MAX_BODY; } catch { return false; }

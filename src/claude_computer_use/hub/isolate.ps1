@@ -23,6 +23,8 @@ try {
             foreach ($n in $names) { $null = Get-Ours $n }
             foreach ($n in $names) {
                 Stop-Ours $n
+                Get-Process -IncludeUserName | Where-Object UserName -EQ "$env:COMPUTERNAME\$n" |
+                    Stop-Process -Force -ErrorAction SilentlyContinue
                 if (Get-Ours $n) { Set-LocalUser -Name $n -Password (Get-Secret $n) }
                 else {
                     $null = New-LocalUser -Name $n -Password (Get-Secret $n) -Description $mark `
@@ -45,12 +47,13 @@ try {
                 $sid = (Get-LocalUser -Name $n).SID.Value
                 # Loopback is never filtered, so both can still reach core.
                 $to = if ($n -eq 'ccu-hub') { 'Any' }
-                      else { @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10') }
+                      else { @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10',
+                               'fc00::/7', 'fe80::/10', 'ff00::/8') }
                 $null = New-NetFirewallRule -DisplayName "$n outbound" -Group 'ccu' -Direction Outbound -Action Block `
                     -RemoteAddress $to -LocalUser "D:(A;;CC;;;$sid)"
                 $module, $state = $modules[$n]
                 $action = New-ScheduledTaskAction -Execute $d.python -WorkingDirectory "$($d.root)\state\$state" `
-                    -Argument "-I -m claude_computer_use.hub.$module --settings `"$($d.root)\state\$state\settings.json`""
+                    -Argument "-I -m claude_computer_use.hub.$module --settings `"$($d.root)\settings\$state.json`""
                 $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
                     -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
                     -MultipleInstances IgnoreNew -StartWhenAvailable

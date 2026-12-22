@@ -2,7 +2,7 @@
 
 import { h, patch } from './dom.js';
 import { createStore } from './store.js';
-import { clock, isLive } from './view.js';
+import { clock, isLive, marks, waitingNow } from './view.js';
 import { icon, signal, status, text } from './parts.js';
 import approvals from './screens/approvals.js';
 import runs from './screens/runs.js';
@@ -20,16 +20,19 @@ if (!window.ccu) {
 
 function start(ccu) {
   const s = createStore(ccu);
-  const ui = { screen: 'approvals', id: null, dialog: null, confirm: null, minutes: 60, level: 'look', screenMinutes: 5, client: null, query: '', show: 'all', project: null, pair: null, starting: null, login: null };
-  let queued = false, ticks = 0;
+  const ui = { screen: 'approvals', id: null, dialog: null, confirm: null, minutes: 60, level: 'look', screenMinutes: 5, client: null, query: '', show: 'all', project: null, agent: null, rename: null, pair: null, forge: null, patch: null, copied: null, starting: null, login: null };
+  let queued = false, ticks = 0, wish = null, unsay = null;
 
   const c = {
     s, ui, ccu, phone: s.platform === 'phone', wanted: new Map(),
-    get st() { return s.state; }, get offline() { return !s.conn.connected; }, now: Date.now() / 1000,
-    set(change) { Object.assign(ui, change); draw(); },
-    pending(key) {
-      const from = { remote: (r) => r.kind === 'remote_on', screen: (r) => r.kind === 'screen_on', lock: (r) => r.kind === 'change' && r.target === 'unlock' }[key];
-      return s.pending.get(key) || (from && s.state?.requests.find(from)) || null;
+    get st() { return s.state; }, get offline() { return !s.conn.connected; }, now: s.now(), waiting: [], marks: new Map(),
+    /** `focus` is the id of what should have the focus once this is drawn. */
+    set(change, focus) { Object.assign(ui, change); wish = focus || wish; draw(); },
+    pending: (key) => c.marks.get(key) || s.pending.get(key) || null,
+    async copy(value) {
+      if (c.phone) ccu.copy(value); else if (!(await s.call('POST', '/host/copy', { text: value })).ok) return;
+      c.set({ copied: value });
+      clearTimeout(unsay); unsay = setTimeout(() => c.set({ copied: null }), 4000);
     },
     async cancel(key, id) {
       s.pending.delete(key);
@@ -41,18 +44,40 @@ function start(ccu) {
     if (queued) return;
     queued = true;
     queueMicrotask(() => {
-      queued = false; c.now = Date.now() / 1000;
+      queued = false; c.now = s.now();
+      const want = wish; wish = null;
+      c.waiting = s.state ? waitingNow(s.state, c.now) : [];
+      c.marks = s.state ? marks({ ...s.state, requests: c.waiting }) : new Map();
+      const path = []; for (let e = document.activeElement; e && e !== document.body; e = e.parentElement) path.push(e);
       const out = root.querySelector('.output'), follow = !out || out.scrollHeight - out.scrollTop - out.clientHeight < 60;
       patch(root, shell(c));
       const after = root.querySelector('.output');
       if (after && follow) after.scrollTop = after.scrollHeight;
+      queueMicrotask(() => keepFocus(path, want)); // after anything new has taken it
     });
+  }
+
+  /** What had the focus may be gone now. Then the nearest control that is still there gets it. */
+  function keepFocus(path, want) {
+    const el = want && document.getElementById(want);
+    if (el) return el.focus();
+    if (document.activeElement !== document.body) return;
+    for (const e of path) {
+      const next = e.isConnected && e.querySelector('button:enabled, a[href], input:enabled, select:enabled, textarea:enabled, [tabindex="0"]');
+      if (next) return next.focus({ preventScroll: true });
+    }
+  }
+
+  /** Each Codex has its own account, and only Setup knows which ones are signed in. */
+  function accounts() {
+    if (ui.screen === 'agents' && !c.phone && Object.values(s.state?.hub?.agents || {}).some((a) => a?.kind === 'codex')) s.readSetup();
   }
 
   function route(first) {
     const [screen, id] = location.hash.slice(1).split('/');
     const known = Object.hasOwn(SCREENS, screen) ? screen : 'approvals';
-    Object.assign(ui, { screen: known, id: id ? decodeURIComponent(id) : null, confirm: null });
+    Object.assign(ui, { screen: known, id: id ? decodeURIComponent(id) : null, confirm: null, rename: null, patch: null });
+    if (known !== 'setup' && ui.pair && s.state?.phones.length > ui.pair.had) ui.pair = null;
     document.title = `${SCREENS[known][0]} - ccu`;
     load();
     draw();
@@ -62,6 +87,7 @@ function start(ccu) {
   function load() {
     if (ui.screen === 'log') s.readAudit();
     if (ui.screen === 'setup' && !c.phone) { s.readSetup(); readLogin(); }
+    accounts();
     if (ui.screen === 'runs' && ui.id) s.readOutput(ui.id);
   }
   async function readLogin() {
@@ -76,6 +102,8 @@ function start(ccu) {
   setInterval(() => {
     if (document.hidden) return;
     ticks++;
+    // One failed call must not leave this offline, and nobody may tell us that a request ran out.
+    if (ticks % 3 === 0 && (c.offline || c.waiting.length < (s.state?.requests.length || 0))) s.refresh();
     if (ui.screen === 'runs' && ui.id && s.state) {
       const run = s.state.runs.find((r) => r.id === ui.id), o = s.output.get(ui.id);
       if (!c.offline && (o?.more || (run && isLive(run) && ticks % 2))) s.readOutput(ui.id);
@@ -83,8 +111,20 @@ function start(ccu) {
     if (ui.screen === 'setup' && !c.phone && ticks % 2 && (s.setup?.busy || s.setup?.items?.some((i) => i.busy))) s.readSetup();
     draw();
   }, 1000);
+  const measure = () => document.documentElement.classList.toggle('big', textScale() >= 1.3);
+  addEventListener('resize', measure);
+  document.addEventListener('visibilitychange', measure); // the owner may come back from the phone's settings
+  if (document.readyState === 'complete') measure(); else addEventListener('load', measure);
   route(true);
-  s.refresh();
+  s.refresh().then(accounts);
+}
+
+/** How much bigger than normal the phone shows text. The layout can't ask, so measure 16 px of it. */
+function textScale() {
+  const el = document.body.appendChild(Object.assign(document.createElement('span'), { className: 'probe', textContent: 'x' }));
+  const { height } = el.getBoundingClientRect();
+  el.remove();
+  return height / 16;
 }
 
 // ---- shell
@@ -99,9 +139,10 @@ const REASONS = {
 function down(c) {
   const [title, about, start] = REASONS[c.s.conn.reason] || ["Can't reach ccu", c.s.conn.reason || 'Check that your computer is on and connected.'];
   const away = start && c.phone;
+  const again = h('button', { key: 'again', on: { click: () => c.s.refresh() } }, 'Try again');
   const button = start && !c.phone && h('button', { class: 'main', disabled: c.ui.starting === true, on: { click: () => startServer(c) } }, c.ui.starting === true ? 'Starting ccu' : 'Start ccu');
   const problem = typeof c.ui.starting === 'string' && h('p', { class: 'note bad', role: 'status' }, text(c.ui.starting));
-  return { title, about: away ? 'Your agents are not running either. Start ccu on your computer.' : about, button, problem };
+  return { title, about: away ? 'Your agents are not running either. Start ccu on your computer.' : about, button, again, problem };
 }
 async function startServer(c) {
   c.set({ starting: true });
@@ -114,7 +155,7 @@ function banners(c) {
   const out = [];
   if (c.offline && c.st) {
     const d = down(c);
-    out.push(h('div', { class: 'banner', role: 'status', key: 'down' }, h('div', {}, h('strong', {}, d.title), h('p', {}, text(d.about), ` Showing how things were at ${clock(c.s.seen)}.`), d.problem), d.button));
+    out.push(h('div', { class: 'banner', role: 'status', key: 'down' }, h('div', {}, h('strong', {}, d.title), h('p', {}, text(d.about), ` Showing how things were at ${clock(c.s.seen)}.`), d.problem), h('div', { class: 'row' }, d.button, d.again)));
   }
   if (c.s.error && c.st) out.push(h('div', { class: 'banner', role: 'status', key: 'error' }, h('div', {}, h('strong', {}, 'ccu reported a problem'), h('p', {}, text(c.s.error))), h('button', { on: { click: () => c.s.refresh() } }, 'Try again')));
   if (c.st?.locked) {
@@ -128,14 +169,14 @@ function body(c, title, screen) {
   if (c.st) return screen(c);
   if (c.offline) {
     const d = down(c);
-    return h('div', { class: 'blank' }, signal('off', 72), h('h1', {}, d.title), h('p', {}, text(d.about)), d.button, d.problem);
+    return h('div', { class: 'blank' }, signal('off', 72), h('h1', {}, d.title), h('p', {}, text(d.about)), h('div', { class: 'row' }, d.button, d.again), d.problem);
   }
   if (c.s.error) return h('div', { class: 'blank' }, signal('off', 72), h('h1', {}, 'ccu reported a problem'), h('p', {}, text(c.s.error)), h('button', { class: 'main', on: { click: () => c.s.refresh() } }, 'Try again'));
   return [h('h1', {}, title), h('p', { class: 'loading', role: 'status' }, 'Getting the latest'), h('div', { class: 'bones', 'aria-hidden': 'true' }, [1, 2, 3].map(() => h('div', {})))];
 }
 
 function shell(c) {
-  const [title, screen] = SCREENS[c.ui.screen], waiting = c.st?.requests.length || 0;
+  const [title, screen] = SCREENS[c.ui.screen], waiting = c.waiting.length;
   const link = c.offline ? 'Not connected' : c.st?.locked ? 'Stopped' : c.st ? 'Connected' : 'Connecting';
   return [
     h('a', { class: 'skip', href: '#main', on: { click: (e) => { e.preventDefault(); document.querySelector('main').focus(); } } }, 'Skip to content'),

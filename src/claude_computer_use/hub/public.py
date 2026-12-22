@@ -12,6 +12,7 @@ import base64
 import hashlib
 import hmac
 import html
+import ipaddress
 import json
 import os
 import re
@@ -54,8 +55,9 @@ def _h(s: str) -> str:
     return hashlib.sha256(s.encode("utf-8", "surrogatepass")).hexdigest()
 
 
-def _error(code: str, status: int = 400, text: str = "") -> JSONResponse:
-    return JSONResponse({"error": code, **({"error_description": text} if text else {})}, status_code=status)
+def _error(code: str, status: int = 400, text: str = "", close: bool = False) -> JSONResponse:
+    return JSONResponse({"error": code, **({"error_description": text} if text else {})}, status_code=status,
+                        headers={"Connection": "close"} if close else None)
 
 
 def safe_callback(uri) -> bool:
@@ -71,6 +73,17 @@ def safe_callback(uri) -> bool:
     return (u.scheme == "https" and not u.fragment and "@" not in u.netloc and "\\" not in uri
             and bool(re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*", host))
             and not host.endswith((".local", ".internal", ".localhost", ".ts.net")))
+
+
+def home_of(address: str) -> str:
+    """One internet connection. An IPv6 connection has a whole /64 to pick addresses from."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return ""
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return str(ip) if ip.version == 4 else str(ipaddress.ip_network((int(ip), 64), strict=False))
 
 
 class Grants:
@@ -95,8 +108,18 @@ class Grants:
         self.data = {"clients": {}, "callbacks": [], "grants": {}, "epoch": epoch}
         self.save()
 
-    def register(self, name: str, uris: list[str]) -> str:
-        now, used = self._clock(), {g["client"] for g in self.data["grants"].values()}
+    def only(self, gid: str) -> None:
+        """Core knows of one sign-in, or none. Any other is over."""
+        if over := [k for k in self.data["grants"] if k != gid]:
+            for k in over:
+                del self.data["grants"][k]
+            self.save()
+
+    def clients(self) -> set[str]:
+        return {g["client"] for g in self.data["grants"].values()}
+
+    def register(self, name: str, uris: list[str], busy: set[str]) -> str:
+        now, used = self._clock(), self.clients() | busy
         keep = {c: v for c, v in self.data["clients"].items() if c in used or now - v["created"] < 3600}
         idle = [c for c in keep if c not in used]
         for c in idle[:max(0, len(idle) - 49)]:
@@ -117,13 +140,12 @@ class Grants:
         return {"access_token": access, "token_type": "Bearer", "expires_in": ACCESS_TTL,
                 "refresh_token": refresh, "scope": SCOPE}
 
-    def create(self, client: str, callback: str) -> tuple[str, dict]:
-        gid = "grant_" + secrets.token_urlsafe(12)
+    def create(self, gid: str, client: str, callback: str) -> dict:
         g = {"client": client, "created": self._clock(), "access": {}, "refresh": "", "old": {}}
         self.data["grants"][gid] = g
         if callback not in self.data["callbacks"]:
             self.data["callbacks"].append(callback)
-        return gid, self._tokens(g)
+        return self._tokens(g)
 
     def end(self, gid: str) -> None:
         if self.data["grants"].pop(gid, None) is not None:
@@ -184,15 +206,18 @@ class Budget:
 
 
 class PublicApp:
-    def __init__(self, link, path: Path, clock: Callable[[], float] = time.time, body_timeout: float = 10) -> None:
+    def __init__(self, link, path: Path, clock: Callable[[], float] = time.time, body_timeout: float = 3) -> None:
         self.link, self.clock, self.body_timeout = link, clock, body_timeout
         self.grants = Grants(path, clock)
         self._config: dict = {}
         self._config_at = self._tried_at = float("-inf")
         self._signins: dict[str, dict] = {}
         self._codes: dict[str, dict] = {}
-        self._failures, self._registers = Budget(30, clock), Budget(10, clock)
+        self._failures, self._registers, self._pages = Budget(30, clock), Budget(10, clock), Budget(10, clock)
         self._calls, self._tokens = Budget(120, clock), Budget(30, clock)
+        self._all_registers, self._all_failures = Budget(60, clock), Budget(500, clock)
+        self._warned = float("-inf")
+        self._reading: dict[str, int] = {}
         self._mcp = self._build_mcp()
 
     # ---- MCP
@@ -254,9 +279,37 @@ class PublicApp:
                 if epoch != self.grants.data["epoch"]:
                     self.grants.forget(epoch)
                     self._signins, self._codes = {}, {}
+                self.grants.only(self._config.get("grant", ""))
             except (ConnectionError, ValueError, Refused):
                 pass
         return now - self._config_at <= STALE_AFTER and now < (self._config.get("open_until") or 0)
+
+    async def _fail(self, home: str) -> None:
+        self._failures.hit(home)
+        self._all_failures.hit("all")
+        now = self.clock()
+        if self._all_failures.full("all") and now - self._warned > 3600:
+            self._warned = now
+            try:
+                await asyncio.to_thread(self.link.warn, "Many wrong requests are coming from the internet. Nothing "
+                                        "got in. Turn remote access off if you don't need it now")
+            except (ConnectionError, Refused):
+                pass
+
+    async def _read(self, receive, who: str, limit: int):
+        """The body, or the answer to give instead. A few slow senders can't use up every connection."""
+        if self._reading.get(who, 0) >= limit:
+            return _error("slow down", 429, close=True)
+        self._reading[who] = self._reading.get(who, 0) + 1
+        try:
+            got = await asyncio.wait_for(self._body(receive), self.body_timeout)
+        except asyncio.TimeoutError:
+            return _error("too slow", 408, close=True)
+        finally:
+            self._reading[who] -= 1
+            if not self._reading[who]:
+                del self._reading[who]
+        return _error("too big", 413, close=True) if got is None else got
 
     @staticmethod
     async def _body(receive) -> Optional[bytes]:
@@ -298,10 +351,11 @@ class PublicApp:
             grant = self.grants.access(auth[7:]) if auth[:7].lower() == "bearer " else None
         # Behind Funnel every peer is loopback; Tailscale puts the real one last.
         peer = r.headers.get("x-forwarded-for", "").rpartition(",")[2].strip()[:64] or "direct"
+        home = home_of(peer) or peer
         if grant is None and path == "/mcp":
-            if self._failures.full(peer):
+            if self._failures.full(home):
                 return _error("slow down", 429)
-            self._failures.hit(peer)
+            await self._fail(home)
             return JSONResponse({"error": "invalid_token"}, status_code=401, headers={
                 "WWW-Authenticate": f'Bearer resource_metadata="{url}/.well-known/oauth-protected-resource/mcp"'})
         if grant is not None:
@@ -311,12 +365,9 @@ class PublicApp:
 
         body = b""
         if r.method == "POST":
-            try:
-                got = await asyncio.wait_for(self._body(receive), self.body_timeout)
-            except asyncio.TimeoutError:
-                return _error("too slow", 408)
-            if got is None:
-                return _error("too big", 413)
+            got = await self._read(receive, grant or home, 16 if grant else 4)
+            if isinstance(got, Response):
+                return got
             body = got
         if grant is not None:
             scope["ccu_grant"] = grant
@@ -334,7 +385,7 @@ class PublicApp:
 
         response = await routes[key](r, body, peer)
         if response.status_code in (400, 401, 403):
-            self._failures.hit(peer)
+            await self._fail(home)
         return response
 
     # ---- discovery
@@ -360,7 +411,8 @@ class PublicApp:
     async def _register(self, r, body, peer):
         if self.clock() >= (self._config.get("pairing_until") or 0):
             return _error("access_denied", 403, "Connecting a new app is turned off")
-        if self._registers.full("all") or self._failures.full(peer):
+        home = home_of(peer) or peer
+        if self._registers.full(home) or self._all_registers.full("all") or self._failures.full(home):
             return _error("slow down", 429)
         try:
             m = json.loads(body)
@@ -371,9 +423,11 @@ class PublicApp:
         if (not isinstance(uris, list) or not 0 < len(uris) <= 5 or not all(safe_callback(u) for u in uris)
                 or (pinned and not all(u in pinned for u in uris))):
             return _error("invalid_redirect_uri")
-        self._registers.hit("all")
+        self._registers.hit(home)
+        self._all_registers.hit("all")
         name = "".join(c for c in str(m.get("client_name") or "An app")[:60] if c.isprintable())
-        cid = self.grants.register(name, uris)
+        busy = {v["client"] for v in [*self._signins.values(), *self._codes.values()] if v["until"] > self.clock()}
+        cid = self.grants.register(name, uris, busy)
         return JSONResponse({"client_id": cid, "client_id_issued_at": int(self.clock()), "client_name": name,
                              "redirect_uris": uris, "token_endpoint_auth_method": "none", "scope": SCOPE,
                              "grant_types": ["authorization_code", "refresh_token"],
@@ -402,7 +456,14 @@ class PublicApp:
         uri = q.get("redirect_uri")
         if client is None or uri not in client["uris"]:
             return self._page("This link is not valid", "Start again from Grok.", status=400)
-        s = {"uri": uri, "state": q.get("state", "")[:1000], "client": q["client_id"], "peer": peer,
+        if self.clock() >= (self._config.get("pairing_until") or 0) and q["client_id"] not in self.grants.clients():
+            return self._page("Connecting is turned off", "Open ccu, choose Access, and allow Grok to connect. "
+                              "Then start again from Grok.", status=403)
+        home = home_of(peer) or peer
+        if self._pages.full(home):
+            return self._page("Too many sign-ins", "Try again in a minute.", status=429)
+        self._pages.hit(home)
+        s = {"uri": uri, "state": q.get("state", "")[:1000], "client": q["client_id"], "home": home,
              "challenge": q.get("code_challenge", ""), "until": self.clock() + SIGN_IN_TTL}
         if q.get("response_type") != "code":
             return self._back(s, error="unsupported_response_type")
@@ -413,14 +474,14 @@ class PublicApp:
         if not set((q.get("scope") or SCOPE).split()) <= {SCOPE, "offline_access"}:
             return self._back(s, error="invalid_scope")
         self._signins = {k: v for k, v in self._signins.items() if v["until"] > self.clock()}
-        mine = [k for k, v in self._signins.items() if v["peer"] == peer]
+        mine = [k for k, v in self._signins.items() if v["home"] == home]
         for k in mine[:max(0, len(mine) - 9)]:  # one address can't crowd out the others
             del self._signins[k]
         if len(self._signins) >= 100:
             return self._page("Too many sign-ins at once", "Try again in five minutes.", status=429)
         code = "".join(secrets.choice(ALPHABET) for _ in range(8))
         try:
-            s["core"] = await asyncio.to_thread(self.link.signin, code, client["name"], uri)
+            s["core"] = await asyncio.to_thread(self.link.signin, code, client["name"], uri, peer)
         except (ConnectionError, Refused):
             return self._page("ccu is not answering", "Try again in a minute.", status=503)
         s["code"], sid = f"{code[:4]}-{code[4:]}", secrets.token_urlsafe(32)
@@ -430,8 +491,9 @@ class PublicApp:
         return page
 
     def _ask_page(self, s: dict) -> Response:
-        return self._page("Type this code in the ccu app", "On your phone, open ccu, tap Connect Grok and type the "
-                          "code. This page moves on by itself once you approve. If you didn't start this, close it.",
+        return self._page("Type this code in the ccu app", "On your phone, open ccu, choose Enter Grok's code and "
+                          "type it. This page moves on by itself once you approve. If you didn't start this, close "
+                          "it.",
                           s["code"])
 
     async def _wait(self, r, body, peer):
@@ -441,19 +503,19 @@ class PublicApp:
             self._signins.pop(key, None)
             return self._page("This sign-in has ended", "Start again from Grok.", status=400)
         try:
-            status = await asyncio.to_thread(self.link.signin_status, s["core"])
+            got = await asyncio.to_thread(self.link.signin_status, s["core"])
         except (ConnectionError, Refused):
             return self._ask_page(s)
-        if status == "waiting":
+        if got["status"] == "waiting":
             return self._ask_page(s)
         if self._signins.pop(key, None) is None:
             return self._page("This sign-in has ended", "Start again from Grok.", status=400)
-        if status != "approved":
+        if got["status"] != "approved":
             return self._back(s, error="access_denied")
         code = secrets.token_urlsafe(32)
         now = self.clock()
         self._codes = {k: v for k, v in self._codes.items() if v["until"] > now - 600}
-        self._codes[_h(code)] = {**s, "until": now + CODE_TTL, "grant": None}
+        self._codes[_h(code)] = {**s, "until": now + CODE_TTL, "grant": got["grant"]}
         return self._back(s, code=code)
 
     # ---- tokens
@@ -469,7 +531,7 @@ class PublicApp:
         f = await self._form(body)
         cid = f.get("client_id", "")
         if cid not in self.grants.data["clients"]:
-            return _error("slow down", 429) if self._failures.full(peer) else _error("invalid_client")
+            return _error("slow down", 429) if self._failures.full(home_of(peer) or peer) else _error("invalid_client")
         if self._tokens.full(cid):
             return _error("slow down", 429)
         self._tokens.hit(cid)
@@ -489,8 +551,7 @@ class PublicApp:
         if c is None:
             return _error("invalid_grant")
         if c.get("used"):
-            if c["grant"]:
-                self.grants.end(c["grant"])
+            self.grants.end(c["grant"])
             return _error("invalid_grant")
         c["used"] = True  # one try, right or wrong
         challenge = base64.urlsafe_b64encode(
@@ -498,8 +559,7 @@ class PublicApp:
         if (c["client"] != cid or c["uri"] != f.get("redirect_uri") or self.clock() >= c["until"]
                 or not hmac.compare_digest(challenge, c["challenge"])):
             return _error("invalid_grant")
-        c["grant"], tokens = self.grants.create(cid, c["uri"])
-        return JSONResponse(tokens)
+        return JSONResponse(self.grants.create(c["grant"], cid, c["uri"]))
 
     async def _alarm(self, what: str) -> None:
         self._config = {**self._config, "open_until": 0}  # closed here at once, whatever core does

@@ -8,6 +8,7 @@ deadline it reads from here, so a tunnel that is slow to close leads nowhere.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import subprocess
@@ -18,7 +19,8 @@ from typing import Any, Callable, Optional
 
 from claude_computer_use import config as cfgmod
 from claude_computer_use.hub import isolation
-from claude_computer_use.security import audit, policy
+from claude_computer_use.hub.public import home_of
+from claude_computer_use.security import audit, files, policy
 from claude_computer_use.security.core import Core, CoreError
 
 PUBLIC_PORT = 8832
@@ -28,6 +30,9 @@ PAIRING_TTL = 600
 SIGN_IN_TTL = 300
 SERVER_SEEN = 20
 WRONG_CODES, WRONG_WINDOW = 10, 300
+GRANT_TTL = 30 * 86400
+PER_ADDRESS, SIGN_INS = 10, 100
+NEW = {"epoch": 0, "grant": "", "since": 0.0}
 
 
 def _plain(v: Any, limit: int) -> str:
@@ -63,6 +68,8 @@ class Remote:
         self.screen: Any = None
         # Guards only the fields below. Never call core while holding it.
         self._lock = threading.RLock()
+        self._opening = threading.Lock()  # one start at a time, or a second tunnel would be forgotten
+        self._asked = ""
         self._child: Any = None
         self._turn = 0  # goes up with every open and close, so a slow start can't undo a stop
         self._until = self._pairing_until = self._seen = 0.0
@@ -70,10 +77,15 @@ class Remote:
         self._signins: dict[str, dict] = {}
         self._wrong: deque[float] = deque(maxlen=WRONG_CODES)
         self._path = cfgmod.config_dir() / "remote.json"
-        self._saved = {"epoch": 0, "connected": False}
+        self._files: Optional[tuple[float, bool]] = None
+        self._saved = dict(NEW)
         if self._path.exists():
-            self._saved.update(json.loads(self._path.read_text(encoding="utf-8")))
-        core.on_stop(self.close)
+            try:
+                got = json.loads(self._path.read_text(encoding="utf-8"))
+                self._saved = {k: type(v)(got.get(k, v)) for k, v in NEW.items()}
+            except (OSError, ValueError, TypeError, AttributeError):
+                self._saved["epoch"] = int(time.time())  # unreadable: signed out, on the public side too
+        core.on_stop(self.stopped)
 
     def _save(self, **kw) -> None:
         self._saved.update(kw)
@@ -91,12 +103,31 @@ class Remote:
     def config(self) -> dict:
         self._seen = self.clock()
         return {"url": self._url, "open_until": self._until, "pairing_until": self._pairing_until,
-                "epoch": self._saved["epoch"]}
+                "epoch": self._saved["epoch"], "grant": self.grant}
+
+    @property
+    def grant(self) -> str:
+        """The one sign-in that counts, or nothing."""
+        s = self._saved
+        return s["grant"] if s["grant"] and self.clock() - s["since"] < GRANT_TTL else ""
+
+    def signed_in(self, grant: str) -> bool:
+        return bool(self.grant) and hmac.compare_digest(str(grant).encode(), self.grant.encode())
+
+    def _readable(self) -> bool:
+        """Whether other accounts here can read our keys. Looked up once a minute."""
+        now = time.monotonic()
+        if self._files is None or now - self._files[0] > 60:
+            self._files = (now, any(files.others(p) for p in (cfgmod.config_dir(), cfgmod.config_file())
+                                    if p.exists()))
+        return self._files[1]
 
     def _blocked(self) -> Optional[str]:
         pol = policy.load_policy()
         if not self.isolated():
             return isolation.problem() or "Needs a separate account first. Run ccu isolate as administrator"
+        if self._readable():
+            return "Other accounts on this computer can read ccu's keys. Run ccu setup"
         if pol.get("kill_switch"):
             return "ccu is locked"
         if not pol["hub"]["enabled"]:
@@ -109,7 +140,7 @@ class Remote:
         on = self.on
         return {"on": on, "until": self._until if on else None, "url": f"{self._url}/mcp" if on else None,
                 "pairing_until": self._pairing_until if on and self._pairing_until > self.clock() else None,
-                "connected": self._saved["connected"], "blocked": self._blocked(), "problem": self.problem or None}
+                "connected": bool(self.grant), "blocked": self._blocked(), "problem": self.problem or None}
 
     # ---- the switch
 
@@ -133,7 +164,8 @@ class Remote:
         self._check()
         if not self.core.registry.list():
             raise CoreError("Pair your phone first: this needs its approval")
-        rid = self.core.request(
+        self.core.withdraw(self._asked)
+        self._asked = rid = self.core.request(
             kind="remote_on", actor=actor, target="grok", ttl=600, limits={"minutes": minutes},
             on_done=lambda o: o == "approved" and self._later(lambda: self._open(minutes)),
             message=f"Open ccu to the internet for {minutes} minutes so Grok can reach it. Grok still has to sign "
@@ -144,6 +176,15 @@ class Remote:
         with self._lock:
             self._turn += 1
             turn = self._turn
+        with self._opening:
+            self._start(minutes, turn)
+
+    def _start(self, minutes: int, turn: int) -> None:
+        with self._lock:
+            old, self._child = (None, self._child) if self.on else (self._child, None)
+        if old is not None:  # half open, from a start that this one replaces
+            old.kill()
+            self._wait_public(None, [])
         try:
             self._check()
             now = self.clock()
@@ -198,6 +239,7 @@ class Remote:
             was, self._until, self._pairing_until = self._until, 0.0, 0.0
             child, self._child = self._child, None
             self._signins.clear()
+        self.core.withdraw(self._asked)
         if self.screen is not None:
             self.screen.off()
         if child is not None:
@@ -228,6 +270,15 @@ class Remote:
         audit.record(actor, "remote", "turned off")
         self.close()
         return {"status": "done"}
+
+    def stopped(self) -> None:
+        """The emergency stop also signs Grok out."""
+        self.close()
+        self._sign_out()
+
+    def warn(self, what: str) -> None:
+        self.problem = _plain(what, 200)
+        self._changed("warning")
 
     def alarm(self, what: str) -> None:
         self.close()
@@ -262,23 +313,46 @@ class Remote:
         self.core.notify()
         return {"status": "done"}
 
-    def signin(self, code: str, client: str, callback: str) -> str:
+    def signin(self, code: str, client: str, callback: str, peer: str = "") -> str:
         if not self.on:
             raise CoreError("remote access is off")
-        now = self.clock()
+        now, home = self.clock(), home_of(peer)
         self._signins = {k: v for k, v in self._signins.items() if v["until"] > now}
-        if len(self._signins) >= 100:
+        mine = [k for k, v in self._signins.items() if v["home"] == home]
+        for k in mine[:max(0, len(mine) - PER_ADDRESS + 1)]:  # one address can't crowd out the others
+            del self._signins[k]
+        if len(self._signins) >= SIGN_INS:
             raise CoreError("too many sign-ins at once")
         sid = "signin_" + os.urandom(12).hex()
-        self._signins[sid] = {"code": _hash(code), "client": _plain(client, 60) or "An app",
-                              "callback": _plain(callback, 500), "until": now + SIGN_IN_TTL, "status": "waiting"}
+        self._signins[sid] = {"code": _hash(code), "client": _plain(client, 60) or "An app", "home": home,
+                              "peer": _plain(peer, 64), "callback": _plain(callback, 500),
+                              "until": now + SIGN_IN_TTL, "status": "waiting"}
         return sid
 
-    def signin_status(self, sid: str) -> str:
+    def signin_status(self, sid: str) -> dict:
         s = self._signins.get(sid)
         if s is None or (self.clock() >= s["until"] and s["status"] == "waiting"):
-            return "denied"
-        return s["status"]
+            return {"status": "denied"}
+        return {"status": s["status"], **({"grant": s["grant"]} if s["status"] == "approved" else {})}
+
+    def _where(self, s: dict) -> str:
+        """Tailscale knows the owner's own addresses, so nobody has to be asked."""
+        here, mine = set(), set()
+        try:
+            got = json.loads(self._tailscale("status", "--json"))
+            me = got.get("Self") or {}
+            here = {home_of(a.rpartition(":")[0].strip("[]")) for a in me.get("Addrs") or []}
+            mine = {home_of(str(p.get("CurAddr")).rpartition(":")[0].strip("[]"))
+                    for p in (got.get("Peer") or {}).values() if p.get("UserID") == me.get("UserID")}
+        except (OSError, ValueError, AttributeError, TypeError, subprocess.SubprocessError):
+            pass
+        start = f"It was started from {s['peer'] or 'an unknown address'}, "
+        if s["home"] and s["home"] in here:
+            return start + "the same internet connection as this computer."
+        if s["home"] and s["home"] in mine:
+            return start + "the same internet connection as one of your other devices."
+        return start + ("which is NOT an internet connection that ccu knows as yours. Don't approve unless you "
+                        "know why.")
 
     def lookup(self, code: str) -> dict:
         """The owner typed the code from the browser on their phone."""
@@ -294,24 +368,35 @@ class Remote:
         s["code"] = ""
 
         def done(outcome: str) -> None:
-            s["status"] = "approved" if outcome == "approved" and self.on and sid in self._signins else "denied"
-            if s["status"] == "approved":
-                self._save(connected=True)
+            if outcome != "approved" or not self.on or sid not in self._signins:
+                s["status"] = "denied"
+                return
+            if self.screen is not None:
+                self.screen.off()
+            self._pairing_until = 0.0
+            s["grant"] = "grant_" + os.urandom(18).hex()
+            self._save(grant=s["grant"], since=self.clock())
+            s["status"] = "approved"
 
         rid = self.core.request(
             kind="grok_sign_in", actor="internet", target=s["client"], ttl=max(5, s["until"] - now), on_done=done,
             message=f"Let this app use your hub as Grok.\nIt calls itself: {s['client']}\n"
-                    f"It will be sent back to: {s['callback']}\n"
-                    "Only approve if you started this and that address belongs to Grok.")
+                    f"It will be sent back to: {s['callback']}\n{self._where(s)}\n"
+                    "Only approve if you started this yourself just now, on Grok's own page, and nobody sent you the "
+                    "link or the code." + (" It replaces the sign-in Grok has now." if self.grant else ""))
         return {"request": rid}
 
-    def disconnect(self, actor: str) -> dict:
-        """Forget every Grok sign-in. The public server wipes its grants when it sees the new number."""
-        with self._lock:
-            self._signins.clear()
-            self._save(epoch=self._saved["epoch"] + 1, connected=False)
+    def _sign_out(self) -> None:
+        """The public server wipes its grants when it sees the new number."""
         if self.screen is not None:
             self.screen.off()
+        with self._lock:
+            self._signins.clear()
+            self._save(epoch=self._saved["epoch"] + 1, grant="", since=0.0)
+
+    def disconnect(self, actor: str) -> dict:
+        """Forget Grok's sign-in."""
+        self._sign_out()
         audit.record(actor, "remote", "disconnected")
         self.core.notify()
         return {"status": "done"}
@@ -323,6 +408,8 @@ class Remote:
 
         if not self.on:
             raise CoreError("remote access is off")
+        if not self.signed_in(grant):
+            raise CoreError("not signed in")
         if tool not in service.TOOLS:
             raise CoreError("no such tool")
         return {"content": [{"type": "text", "text": json.dumps(service.call_remote(tool, args), ensure_ascii=False)}]}

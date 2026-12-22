@@ -13,7 +13,8 @@ class UiBridgeTest {
     private val calls = ArrayList<List<String?>>()
     private val opened = ArrayList<UiBridge.Screen>()
     private var answer: () -> Reply = { Reply(200, """{"ok":true,"t":1790000000.5}""") }
-    private val bridge = UiBridge({ m, p, b -> calls += listOf(m, p, b); answer() }, { opened += it })
+    private val copied = ArrayList<String>()
+    private val bridge = UiBridge({ m, p, b -> calls += listOf(m, p, b); answer() }, { opened += it }, { copied += it })
 
     private fun send(vararg m: Pair<String, Any?>) = runBlocking { bridge.handle(Json.write(mapOf(*m))) }?.let { Json.parse(it) as Map<*, *> }
     private fun call(method: String, path: String, body: Any? = null) = send("do" to "call", "id" to 7, "method" to method, "path" to path, "body" to body)!!
@@ -59,6 +60,14 @@ class UiBridgeTest {
         for (bad in listOf("", "../x", "a b", "x".repeat(65))) send("do" to "openApproval", "id" to bad)
         send("do" to "openApproval", "id" to 5)
         assertEquals(listOf(UiBridge.Screen.Approval("req_a-1"), UiBridge.Screen.SignIn, UiBridge.Screen.Pair), opened)
+    }
+
+    @Test fun `copies one line of plain text, and nothing a terminal would run`() {
+        assertNull(send("do" to "copy", "text" to "https://desk.tail1234.ts.net/mcp"))
+        for (bad in listOf("", "a\nb", "a\rb", "a\u0000b", "a\u001bb", "x".repeat(2001))) send("do" to "copy", "text" to bad)
+        send("do" to "copy", "text" to 5)
+        send("do" to "copy")
+        assertEquals(listOf("https://desk.tail1234.ts.net/mcp"), copied)
     }
 
     @Test fun `junk is ignored`() = runBlocking {

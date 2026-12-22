@@ -105,6 +105,7 @@ def test_grok_signs_in_calls_the_hub_and_is_cut_off(world):
             "Authorization": f"Bearer {tokens['access_token']}", "Accept": "application/json, text/event-stream"})
 
     names = {t["name"] for t in rpc("tools/list").json()["result"]["tools"]}
+    assert remote.signed_in(remote.grant) and remote.config()["pairing_until"] == 0
     assert "agent_start" in names and not any(n.startswith(("desktop", "browser", "mouse")) for n in names)
     r = rpc("tools/call", name="agent_profiles", arguments={}).json()["result"]
     assert json.loads(r["content"][0]["text"])["agents"][0]["asks_owner"] is True

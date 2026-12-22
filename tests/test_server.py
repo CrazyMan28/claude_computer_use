@@ -334,6 +334,24 @@ def test_typing_and_waiting_end_when_ccu_is_locked(monkeypatch):
             wait(*args, thumb=lambda r, w: b"same")
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows input")
+def test_a_callers_own_guard_stays_in_force_on_the_desktop_thread():
+    import asyncio
+
+    from claude_computer_use import worker
+    from claude_computer_use.win import backend_windows
+
+    def mine(kind):
+        raise worker.Stopped(kind)
+
+    async def go():
+        backend_windows.GUARD.set(mine)
+        return await worker.run(backend_windows.GUARD.get)
+
+    assert asyncio.run(go()) is mine
+    assert asyncio.run(worker.run(backend_windows.GUARD.get)) is worker.check_stopped
+
+
 def test_emergency_stop_lets_go_of_the_mouse_and_keys(monkeypatch, tmp_path):
     from claude_computer_use.hub import service
     from claude_computer_use.security import core as coremod

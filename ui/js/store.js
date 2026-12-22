@@ -16,12 +16,15 @@ export function createStore(ccu) {
   const watchers = new Set();
   let running = null, again = false;
 
+  let skew = 0;
   const s = {
     platform: ccu.platform === 'phone' ? 'phone' : 'desktop',
     state: null, loading: true, error: null, seen: null,
     conn: { connected: true, reason: null },
     pending: new Map(), notes: new Map(), busy: new Set(), output: new Map(),
     setup: null, audit: null,
+    /** Seconds, by the computer's clock. A phone's own can be minutes off. */
+    now: () => Date.now() / 1000 + skew,
 
     watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
     changed() { watchers.forEach((fn) => fn()); },
@@ -64,14 +67,17 @@ export function createStore(ccu) {
       if (s.busy.has(key) || s.pending.has(key)) return null;
       s.busy.add(key); s.notes.delete(key); s.changed();
       const r = await s.call(method, path, body);
-      if (r.ok && r.body.status === 'awaiting_approval' && r.body.id) s.pending.set(key, { id: r.body.id, body });
-      else if (!r.ok) s.notes.set(key, { tone: 'bad', text: r.body.error || (r.status ? `ccu refused (${r.status})` : "Can't reach ccu. Nothing changed.") });
+      if (r.ok && r.body.status === 'awaiting_approval' && r.body.id) {
+        s.pending.set(key, { id: r.body.id });
+        if (s.platform === 'phone') ccu.openApproval?.(r.body.id); // whoever asked is holding the phone that approves
+      } else if (!r.ok) s.notes.set(key, { tone: 'bad', text: r.body.error || (r.status ? `ccu refused (${r.status})` : "Can't reach ccu. Nothing changed.") });
       if (r.ok) await s.refresh();
       s.busy.delete(key);
       s.changed();
       return r;
     },
-    change: (key, op) => s.ask(key, 'POST', '/v1/change', op),
+    /** One change, or a list of them that needs a single approval. */
+    change: (key, op) => s.ask(key, 'POST', '/v1/change', !Array.isArray(op) ? op : op.length === 1 ? op[0] : { changes: op }),
 
     async stopAll() {
       const r = await s.call('POST', '/v1/stop');
@@ -120,7 +126,8 @@ export function createStore(ccu) {
     const r = await s.call('GET', '/v1/state');
     s.loading = false;
     if (r.ok) {
-      s.state = normalize(r.body); s.error = null; s.seen = Date.now() / 1000;
+      skew = typeof r.body.now === 'number' ? r.body.now - Date.now() / 1000 : 0;
+      s.state = normalize(r.body); s.error = null; s.seen = s.now();
       await settle();
     } else if (r.status) s.error = r.body.error || `ccu answered with an error (${r.status}).`;
     s.changed();

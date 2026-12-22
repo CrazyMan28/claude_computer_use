@@ -79,3 +79,18 @@ test('events: the same failure is reported once', async (t) => {
 test('backoff grows and stops at 30 seconds', () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 50].map(backoff), [1000, 2000, 4000, 8000, 16000, 30000, 30000]);
 });
+
+test("a run's changes come back byte for byte, only for a plain run id", async (t) => {
+  const bytes = Buffer.concat([Buffer.from('diff --git a/x b/x\n+caf'), Buffer.from([0xe9, 0x0d, 0x0a, 0xff, 0x00])]);
+  const s = await server(t, (q, r) => { r.writeHead(200, { 'content-type': 'text/plain' }); r.end(bytes); });
+  const c = createClient({ config: s.config });
+  const got = await c.patch('run_a-1');
+  assert.equal(got.status, 200); assert.ok(bytes.equals(got.data));
+  assert.equal(s.seen[0].url, '/v1/runs/run_a-1/patch');
+  for (const bad of ['../state', 'a/b', '', null, 'a%2Fb', 'x'.repeat(100)]) assert.equal((await c.patch(bad)).status, 403);
+  assert.equal(s.seen.length, 1);
+});
+test("a run's changes that can't be read say why", async (t) => {
+  const s = await server(t, (q, r) => json(r, { error: 'no such run' }, 404));
+  assert.deepEqual(await createClient({ config: s.config }).patch('run_x'), { status: 404, body: { error: 'no such run' } });
+});

@@ -131,17 +131,25 @@ private fun Reply.ok(): Map<*, *> {
 }
 
 /** Talks to one paired computer, signing in with the session key when needed. */
-class CcuApi(endpoint: Endpoint, private val computer: String, private val device: String, private val session: Signer) {
+class CcuApi(endpoint: Endpoint, private val computer: String, private val device: String, private val session: Signer,
+             private val clock: () -> Double = { System.currentTimeMillis() / 1000.0 }) {
     private val http = Http(endpoint)
     private val login = Mutex()
     private var token: String? = null
+
+    /** How far the computer's clock is ahead of this phone's, in seconds. */
+    @Volatile private var ahead = 0.0
+
+    /** The computer's time, because that is what every request runs out by. A phone can be minutes off. */
+    fun now(): Double = clock() + ahead
 
     /** Any status can come back here, except 401: that means this phone was removed. */
     suspend fun call(method: String, path: String, body: String? = null): Reply =
         signedIn({ it.status == 401 }) { http.send(method, path, body, it) }
 
+    /** Here [Waiting.expires] is by this phone's own clock, which is what its notifications go by. */
     suspend fun waiting(): List<Waiting> = requests().map { r ->
-        Waiting(r.str("id"), r.str("kind"), r.str("actor"), (r["expires"] as? Number)?.toDouble() ?: damaged())
+        Waiting(r.str("id"), r.str("kind"), r.str("actor"), ((r["expires"] as? Number)?.toDouble() ?: damaged()) - ahead)
     }
 
     /** The exact bytes of a waiting request, or null if it is no longer waiting. */
@@ -179,7 +187,9 @@ class CcuApi(endpoint: Endpoint, private val computer: String, private val devic
     }
 
     private suspend fun requests(): List<Map<*, *>> {
-        val list = call("GET", "/v1/state").ok()["requests"] as? List<*> ?: damaged()
+        val state = call("GET", "/v1/state").ok()
+        ahead = (state["now"] as? Number)?.toDouble()?.let { it - clock() } ?: 0.0
+        val list = state["requests"] as? List<*> ?: damaged()
         return list.map { it as? Map<*, *> ?: damaged() }
     }
 

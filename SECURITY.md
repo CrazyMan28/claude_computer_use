@@ -74,6 +74,80 @@ A second phone needs the first one's signature. Lost your only phone? Run
 files. Signatures protect you from remote callers and from agents that run under
 a separate account.
 
+## The hub
+
+Agents started through the hub are held in four ways:
+
+- **Who:** every caller and agent pair is off, ask or allow. Grok can only be off
+  or ask. An agent that the hub started gets no hub access of its own, so chains
+  can't grow. (Forge is the exception, see the limits below.)
+- **What:** agents get a copy of the project, never your folder. You see the
+  changes and decide whether to apply them. Tests you listed for a project run
+  without asking; the phone shows each one when you allow it.
+- **How long:** a time limit for each run and a limit on runs at once. When ccu
+  goes quiet, the runner stops everything by itself.
+- **As whom:** `ccu isolate` makes two accounts with few rights. `ccu-agents` runs
+  agents, and can't open connections to your home network or tailnet. `ccu-hub`
+  answers Grok, and can connect to nothing but this computer. Both run from a
+  copy that only administrators can change, and each can read only its own token.
+
+**Reduced protection** lets agents run as you, without `ccu isolate`. An agent, or
+a project it works on, can then read your files and ccu's own keys. Use it only
+with agents and projects you trust. Remote access stays off while you use it.
+
+## Grok and the internet
+
+Remote access opens a Tailscale Funnel to one small program on
+`127.0.0.1:8832`. Never point a Funnel, ngrok or another public tunnel at 8830
+or 8834. ccu refuses to open its own while another one is on.
+
+- **Off by default, never permanent.** Turning it on needs your signature and a
+  time limit of at most 8 hours. It closes at the deadline, when the tunnel or
+  server stops answering, on lock, and whenever you say so. ccu's clock decides,
+  so a tunnel that is slow to close leads nowhere.
+- **The program on the internet decides nothing.** It checks the sign-in and
+  passes calls on. It can't approve, can't read your files, and holds one token
+  that opens a handful of routes.
+- **Signing in** uses OAuth 2.1 with PKCE. Grok's page shows a code that you type
+  on your phone. The phone shows which app asks, where it will be sent, and
+  whether it was started from your own internet connection. New apps can connect
+  only for ten minutes after you open this, and it closes after the first one.
+- **One sign-in at a time.** Core names it and checks the name on every call. Access
+  tokens last ten minutes, refresh tokens work once, and reusing an old one
+  closes remote access. Disconnect and the emergency stop end it.
+- **Strangers** meet limits per internet connection on registering, sign-in pages,
+  failures and slow uploads, so they can't lock you or Grok out. A flood shows a
+  warning in the app.
+
+### Grok and your screen
+
+A separate switch, at most 15 minutes, signed on your phone, for the sign-in that
+exists at that moment. A red bar stays on the screen; its Stop button, the app or
+the phone ends it. **Look** gives screenshots, the window list and finding text.
+**Control** adds the mouse and ordinary keys. ccu checks the switch and the window
+before every key and click, refuses terminals, code editors, password managers,
+system settings and ccu itself, and allows only a short list of shortcuts.
+
+This lowers the risk but can't remove it. With control, Grok can act as you in
+any app and website where you are signed in, and a web page it reads can try to
+talk it into something. Stay and watch.
+
+## Known limits
+
+- A program running as you can do what you can do, including to ccu.
+- Running a project's tests runs code an agent wrote, as `ccu-agents`. That code
+  can reach that account's runner token and agent sign-ins.
+- Agents can read files that every user of the computer can read, outside
+  `C:\Users`.
+- Forge works in your real folder, not a copy, and ccu can't stop an agent inside
+  Forge from using Forge's own hub access.
+- Tailscale runs the Funnel's servers. Your computer ends the encryption, but
+  Tailscale controls your address's name and could in theory impersonate it.
+- On Linux Grok can only look, because ccu can't tell which window is in front.
+- After an update, separate accounts count again only once you rerun `ccu isolate`.
+- The separate accounts, Linux, a real Grok sign-in and a real phone have been
+  tested with stand-ins only so far.
+
 ## Network
 
 - The main listener refuses to bind anything but `127.0.0.1` or a Tailscale address
@@ -85,13 +159,16 @@ a separate account.
 - DNS-rebinding protection is on for `/mcp`. If an agent reaches ccu by your
   Tailscale hostname, add it to `allowed_hosts` in `policy.yaml`, e.g.
   `["mypc.tailnet.ts.net:*"]`.
-- Don't put ccu behind Tailscale Funnel, ngrok or any public tunnel. The
+- Don't put port 8830 behind Tailscale Funnel, ngrok or any public tunnel. For
+  Grok, use remote access (above), which opens a different port. The
   `claude-code` token is refused through a proxy, but other clients are only as
   safe as their token.
 
 ## Commands
 
 ```powershell
+ccu isolate                             # separate accounts for agents and Grok's server (administrator)
+ccu remote on --for 60 / ccu remote off # Grok's way in
 ccu client add grok                     # new agent, ask-for-everything, 30-day token
 ccu client add grok --preset watch      # screenshots allowed, everything else asks
 ccu client set grok --tool browser_eval=deny --tier read=allow
@@ -114,6 +191,8 @@ Presets: `ask` (default), `watch`, `readonly`, `trusted`, `deny`.
 | `~/.ccu/devices.json` | paired phones (public keys only) |
 | `~/.ccu/tls/` | this computer's certificate and key for the phone listener |
 | `~/.ccu/policy.yaml` | clients (token hashes only), rules, kill switch |
+| `~/.ccu/remote.json` | the name of Grok's sign-in, not its tokens |
+| `C:\Program Files\ccu` (`/opt/ccu`) | with `ccu isolate`: the copy, and for each account its settings and folder |
 | `%LOCALAPPDATA%\ccu\audit.jsonl` | audit log |
 
 ## Moving an existing agent over

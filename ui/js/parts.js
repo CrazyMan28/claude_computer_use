@@ -37,6 +37,12 @@ export function status(c, key) {
   return n && h('p', { class: `note ${n.tone}`, role: 'status', key: `n-${key}` }, text(n.text));
 }
 
+/** Something to copy: a command, an address, a key. */
+export function copyable(c, value, what, { button = true } = {}) {
+  return h('div', { class: 'copy', key: `copy-${what}` }, h('p', { class: 'code' }, text(value)),
+    button && h('button', { on: { click: () => c.copy(value) } }, `Copy the ${what}`), c.ui.copied === value && h('span', { role: 'status' }, 'Copied'));
+}
+
 export function toggle(c, { key, label, on, blocked, flip }) {
   const v = switchView({ on, blocked, pending: c.pending(key), offline: c.offline, busy: c.s.busy.has(key) });
   return h('button', {
@@ -48,7 +54,7 @@ export function toggle(c, { key, label, on, blocked, flip }) {
 
 /** Off, ask or allow. The pressed one is always what the server says. */
 export function lever(c, { key, label, mode, pick, id, modes = Object.keys(WORD) }) {
-  const p = c.pending(key), wanted = c.wanted.get(key);
+  const p = c.pending(key), wanted = p?.mode ?? c.wanted.get(key);
   return h('div', { class: 'lever', role: 'group', 'aria-label': label, id, key: `lv-${key}` },
     modes.map((m) => h('button', {
       class: `${m}${p && m === wanted && m !== mode ? ' asked' : ''}`, 'aria-pressed': String(m === mode), disabled: c.offline || Boolean(p),
@@ -71,8 +77,8 @@ export function section(id, title, about, ...controls) {
 
 /** Ask once more before something that can't be undone. */
 export function confirm(c, { key, ask, yes, no = 'Keep it', run }) {
-  if (c.ui.confirm !== key) return h('button', { class: 'quiet', disabled: c.offline || Boolean(c.pending(key)), key: `c-${key}`, on: { click: () => c.set({ confirm: key }) } }, ask);
+  if (c.ui.confirm !== key) return h('button', { class: 'quiet', disabled: c.offline || Boolean(c.pending(key)), key: `c-${key}`, id: `ask-${key}`, on: { click: () => c.set({ confirm: key }) } }, ask);
   return h('div', { class: 'row', key: `cc-${key}` },
     h('button', { class: 'danger', disabled: c.offline, on: { click: () => { c.set({ confirm: null }); run(); } } }, yes),
-    h('button', { class: 'quiet', mount: (el) => el.focus(), on: { click: () => c.set({ confirm: null }) } }, no));
+    h('button', { class: 'quiet', mount: (el) => el.focus(), on: { click: () => c.set({ confirm: null }, `ask-${key}`) } }, no));
 }

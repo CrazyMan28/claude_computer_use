@@ -129,7 +129,7 @@ private fun Request(state: ApprovalState.Ready, now: Double, on: ApprovalActions
                 .widthIn(max = 620.dp).fillMaxWidth().padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Title(Names.request(r.actor, r.kind))
-            r.warning?.let { WarningPlate(it) }
+            r.warnings.forEach { WarningPlate(it) }
             Facts(r, state.computer)
             Message(r.message)
             Details(r)
@@ -147,6 +147,10 @@ private fun WarningPlate(w: Warning) {
             "ccu's public address goes online so Grok can reach it. Only approve it if you just asked for it."
         Warning.PHONE -> "That phone could approve everything" to
             "It would have the same power as this one. Check that the key shown below matches the one on the other phone."
+        Warning.REDUCED -> "This takes a protection away" to
+            "Agents would run under your own account. One that goes wrong could read or change anything you can, and ccu itself. Only approve it if you just asked for it."
+        Warning.WITHOUT_ASKING -> "This will run without asking you" to
+            "Your phone won't ring for it any more. Read the full message below, and only approve it if you just chose this."
     }
     Column(Modifier.fillMaxWidth().background(palette.stop, MaterialTheme.shapes.small).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(title, Modifier.semantics { heading() }, color = Color.White, style = MaterialTheme.typography.titleLarge)
@@ -187,15 +191,15 @@ private fun Message(message: String) {
 
 @Composable
 private fun Details(r: ApprovalRequest) = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    Heading("Details")
+    Heading("Technical details")
     val time = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM) }
     Fact("Kind", r.kind.wire)
     Fact("Asked", time.format(Date((r.created * 1000).toLong())))
     Fact("Runs out", time.format(Date((r.expires * 1000).toLong())))
     Fact("Request", r.id)
     Fact("Computer", r.computer)
-    Fact("Permissions", r.policyRevision)
-    Fact("Nonce", r.nonce)
+    Fact("Permissions version", r.policyRevision)
+    Fact("One-time number", r.nonce)
 }
 
 @Composable
@@ -249,7 +253,7 @@ private fun AnswerBar(state: ApprovalState.Ready, now: Double, read: Boolean, on
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             QuietButton("Deny", on.deny, Modifier.weight(1f).widthIn(min = 120.dp), enabled = !state.busy && left > 0, color = palette.frameText)
             if (state.needsCode) {
-                MainButton("Enter the code", on.enterCode, Modifier.weight(1.6f).widthIn(min = 160.dp), enabled = !state.busy && left > 0,
+                MainButton("Enter Grok's code", on.enterCode, Modifier.weight(1.6f).widthIn(min = 160.dp), enabled = !state.busy && left > 0,
                     color = palette.frameText, textColor = palette.frame, disabledText = palette.frameSoft)
             } else {
                 MainButton(if (state.busy) "Working" else "Approve", on.approve, Modifier.weight(1.6f).widthIn(min = 160.dp),

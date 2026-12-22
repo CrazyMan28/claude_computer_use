@@ -1,15 +1,16 @@
 // The desktop app: one locked-down window, a tray icon, and the only code
 // that holds the desktop token.
 
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, Notification, powerMonitor, protocol, session, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, protocol, session, Tray } from 'electron';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createClient } from './client.js';
 import { readConfig } from './config.js';
 import { createNotifier } from './notifier.js';
+import { patchFile, patchText } from './patch.js';
 import { findCcu, loginItem, startCcu } from './system.js';
 import { uiFile } from './uifile.js';
 
@@ -22,12 +23,12 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  const { normalize, requestTitle } = await import(pathToFileURL(join(ui, 'js/view.js')).href);
-  run(normalize, requestTitle);
+  const { normalize, requestTitle, waitingNow } = await import(pathToFileURL(join(ui, 'js/view.js')).href);
+  run(normalize, requestTitle, waitingNow);
 }
 
-function run(normalize, requestTitle) {
-  let win = null, tray = null, quitting = false, connected = false, state = null;
+function run(normalize, requestTitle, waitingNow) {
+  let win = null, tray = null, painted = null, quitting = false, connected = false, state = null;
   const login = loginItem(app, process.env, homedir(), existsSync);
   const client = createClient({ config: () => readConfig(process.env, homedir()), onEvent });
   const notifier = createNotifier({ title: requestTitle, show: notify });
@@ -50,6 +51,10 @@ function run(normalize, requestTitle) {
     paintTray();
   }
 
+  function downloads() {
+    try { return app.getPath('downloads'); } catch { return homedir(); } // not every account has that folder
+  }
+
   // ---- what the page may ask for
 
   const host = {
@@ -64,6 +69,26 @@ function run(normalize, requestTitle) {
       if (typeof body?.on !== 'boolean') return { status: 400, body: { error: 'expected on: true or false' } };
       login.set(body.on);
       return { status: 200, body: { on: login.get() } };
+    },
+    // One line of plain text: a line break could make a terminal run it as soon as it is pasted.
+    'POST /host/copy'(body) {
+      const t = body?.text;
+      if (typeof t !== 'string' || !t || t.length > 2000 || /\p{Cc}/u.test(t)) return { status: 400, body: { error: "That can't be copied" } };
+      clipboard.writeText(t);
+      return { status: 200, body: { status: 'done' } };
+    },
+    async 'POST /host/patch/read'(body) {
+      const r = await client.patch(body?.run);
+      return r.data ? { status: 200, body: patchText(r.data) } : r;
+    },
+    /** The owner picks the place, and the page never does. Written as bytes, because git needs them exact. */
+    async 'POST /host/patch/save'(body) {
+      const r = await client.patch(body?.run);
+      if (!r.data) return r;
+      const to = await dialog.showSaveDialog(win, { title: 'Save the changes', defaultPath: join(downloads(), patchFile(body.project, body.run)), filters: [{ name: 'Changes', extensions: ['patch'] }] });
+      if (to.canceled || !to.filePath) return { status: 200, body: { status: 'cancelled' } };
+      try { await writeFile(to.filePath, r.data); } catch { return { status: 500, body: { error: "The file couldn't be saved there. Pick another folder." } }; }
+      return { status: 200, body: { status: 'saved', file: to.filePath } };
     },
   };
   const isOurs = (e) => e.senderFrame && e.senderFrame === win?.webContents.mainFrame && e.senderFrame.url.startsWith('app://ccu/');
@@ -103,8 +128,10 @@ function run(normalize, requestTitle) {
 
   function paintTray() {
     if (!tray) return;
-    const n = connected ? state?.requests.length || 0 : 0;
+    const n = connected && state ? waitingNow(state, Date.now() / 1000).length : 0;
     const words = !connected ? 'Not connected to ccu' : state?.locked ? 'Everything is stopped' : n ? `${n} request${n > 1 ? 's' : ''} waiting` : 'Nothing is waiting';
+    if (words === painted) return; // a new menu would close one that is open
+    painted = words;
     tray.setImage(nativeImage.createFromPath(asset(`tray-${!connected || state?.locked ? 'off' : n ? 'ask' : 'ok'}.png`)));
     tray.setToolTip(`ccu: ${words}`);
     tray.setContextMenu(Menu.buildFromTemplate([
@@ -147,5 +174,6 @@ function run(normalize, requestTitle) {
     paintTray();
     client.start();
     powerMonitor.on('resume', () => client.retryNow());
+    setInterval(paintTray, 30_000).unref?.(); // nothing tells us when a request runs out
   });
 }

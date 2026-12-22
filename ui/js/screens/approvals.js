@@ -1,9 +1,9 @@
 import { h } from '../dom.js';
-import { isLive, preview, requestTitle, timeLeft } from '../view.js';
+import { preview, runCounts, requestTitle, timeLeft } from '../view.js';
 import { signal, status, text } from '../parts.js';
 
 export default function approvals(c) {
-  const list = c.st.requests, n = list.length;
+  const list = c.waiting, n = list.length;
   return [
     h('h1', {}, n ? `${n} request${n > 1 ? 's are' : ' is'} waiting` : 'Nothing is waiting'),
     !n && h('p', { class: 'lead' }, 'When an agent needs your OK, it shows up here and on your phone.'),
@@ -35,10 +35,10 @@ function onDesktop(c, r) {
 }
 
 function now(c) {
-  const { hub, remote, screen, runs, locked } = c.st, live = runs.filter(isLive).length;
+  const { hub, remote, screen, runs, locked } = c.st, working = runs.some((r) => ['starting', 'working'].includes(r.status));
   const rows = [
     ['access', 'Agent hub', hub?.enabled, !hub ? 'Not in this version' : locked ? 'Stopped' : hub.enabled ? (hub.running === false ? "On, but it isn't running" : 'On') : 'Off'],
-    ['runs', 'Runs', live > 0, live ? `${live} working` : 'None'],
+    ['runs', 'Runs', working, runCounts(c.st)],
     ['access', 'Remote access', remote?.on, remote?.on ? `On, ${timeLeft(remote.until, c.now)}` : 'Off'],
     ['access', 'Screen control', screen?.on, screen?.on ? `${screen.level === 'control' ? 'Click and type' : 'Look only'}, ${timeLeft(screen.until, c.now)}` : 'Off'],
     hub?.reduced_protection && ['access', 'Reduced protection', true, 'On'],

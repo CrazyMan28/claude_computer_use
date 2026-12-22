@@ -27,8 +27,12 @@ export function createClient({ config, onEvent = () => {}, wait = backoff }) {
     return { req };
   }
 
-  function call(method, path, body) {
-    if (!allowed(method, path, body)) return Promise.resolve({ status: 403, body: { error: 'The app does not allow that call' } });
+  const refused = () => Promise.resolve({ status: 403, body: { error: 'The app does not allow that call' } });
+  const call = (method, path, body) => (allowed(method, path, body) ? send(method, path, body) : refused());
+  /** A finished run's changes as {status, data}, untouched: git needs the exact bytes. */
+  const patch = (run) => (typeof run === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(run) ? send('GET', `/v1/runs/${run}/patch`, null, true) : refused());
+
+  function send(method, path, body, bytes) {
     return new Promise((done) => {
       const down = (reason) => done({ status: 0, body: { error: "can't reach ccu", reason } });
       const { req, error } = open(method, path, body);
@@ -41,6 +45,7 @@ export function createClient({ config, onEvent = () => {}, wait = backoff }) {
         res.on('data', (c) => { size += c.length; if (size > MAX_ANSWER) req.destroy(new Error('too big')); else parts.push(c); });
         res.on('end', () => {
           if (res.statusCode === 401) return down('wrong_token');
+          if (bytes && res.statusCode === 200) return done({ status: 200, data: Buffer.concat(parts) });
           const text = Buffer.concat(parts).toString('utf8');
           try { done({ status: res.statusCode, body: text ? JSON.parse(text) : {} }); } catch { done({ status: 502, body: { error: 'ccu sent an answer the app does not understand' } }); }
         });
@@ -89,7 +94,7 @@ export function createClient({ config, onEvent = () => {}, wait = backoff }) {
   }
 
   return {
-    call,
+    call, patch,
     start() { if (stopped) { stopped = false; connect(); } },
     retryNow() { if (!stopped && !stream) { clearTimeout(timer); tries = 0; connect(); } },
     stop() { stopped = true; clearTimeout(timer); stream?.destroy(); stream = null; },
