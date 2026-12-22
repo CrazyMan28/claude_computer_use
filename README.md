@@ -18,7 +18,7 @@ Everything is on the [Releases page](https://github.com/CrazyMan28/claude_comput
 | Windows | `ccu-setup-….exe` | Run it, open **ccu** and press **Install ccu**. |
 | Ubuntu, Debian | `ccu-…-amd64.deb` | `sudo apt install ./ccu-*-amd64.deb`, open **ccu** and press **Install ccu**. |
 | Other Linux | `ccu-…-x86_64.AppImage` | Make it executable, run it and press **Install ccu**. |
-| Android 9 or newer | `ccu-….apk` | Open it on the phone, then [pair the phone](#the-hub-agents-that-work-together). |
+| Android 9 or newer | `ccu-…-debug.apk` | Open it on the phone, then [pair the phone](#the-hub-agents-that-work-together). |
 
 The desktop app carries ccu inside it. On Windows it needs no admin rights, and everywhere it needs the internet only while it installs. A newer app offers to update ccu, and puts the old version back if the new one doesn't work. Windows may warn that it doesn't know the publisher, because the app isn't signed with a paid certificate.
 
@@ -92,7 +92,9 @@ Each run has a time limit and a limit on how many can run at once. **Stop everyt
 
 ### Install the Android app
 
-It needs Android 9 or newer. Open `ccu-….apk` from the [Releases page](https://github.com/CrazyMan28/claude_computer_use/releases/latest) on your phone. Android asks once whether that app may install others. Later versions install over it, and the phone stays paired.
+It needs Android 9 or newer. Open `ccu-…-debug.apk` from the [Releases page](https://github.com/CrazyMan28/claude_computer_use/releases/latest) on your phone. Android asks once whether that app may install others.
+
+This is a test build. Every release signs it with a new key, so Android doesn't install one over another. To change to a newer one, remove the app, run `ccu reset-phones` as administrator if it was your only phone, and pair again. An app you build yourself with your own key doesn't have that problem.
 
 After the phone restarts, unlock it once. Until then Android keeps the app's files locked, and no request can ring.
 
@@ -243,7 +245,7 @@ Every pull request merged to `main` becomes a release (`.github/workflows/releas
 
 The version is `0.3.N`, and N goes up by itself. For a bigger step, change the first two numbers: `python scripts/set_version.py 0.4.0`. What CI builds for a pull request always has N = 1, so it never counts as newer than a release.
 
-Android apps need a signing key. It belongs in a GitHub environment named `release` that only `main` may use (Settings, Environments), so that no pull request can read it. Without these two secrets there, a release says that the Android app is missing. Always use the same key, or phones refuse the update:
+The Android app in a release is a debug build, unless there is a signing key for it. With one, updates install over each other and phones stay paired. The key belongs in a GitHub environment named `release` that only `main` may use (Settings, Environments), so that no pull request can read it:
 
 - `ANDROID_KEYSTORE`: the key file (`ccu.p12`), in base64
 - `ANDROID_KEYSTORE_PASSWORD`: its password

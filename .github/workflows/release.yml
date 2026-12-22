@@ -26,24 +26,22 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: unsigned-android
-          path: unsigned  # never over the script below
-      - id: sign
+          name: android-builds
+          path: builds  # never over the script below
+      - name: Sign it, or take the test build if there is no key
         env:
           ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           if [[ -z "$ANDROID_KEYSTORE" ]]; then
-            echo "::warning::There is no Android signing key in this repository's secrets, so this release has no Android app."
-            exit 0
+            cp builds/debug/app-debug.apk ccu-debug.apk
+          else
+            scripts/sign_apk.sh builds/release/app-release-unsigned.apk ccu.apk
           fi
-          scripts/sign_apk.sh unsigned/app-release-unsigned.apk ccu.apk
-          echo "done=yes" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: steps.sign.outputs.done
         with:
           name: app-Android
-          path: ccu.apk
+          path: ccu*.apk
           if-no-files-found: error
           retention-days: 7
 
