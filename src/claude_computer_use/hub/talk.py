@@ -18,7 +18,7 @@ from typing import Callable, Optional
 
 from claude_computer_use.hub.common import HubError, redact
 from claude_computer_use.security import audit, files, policy
-from claude_computer_use.security.changes import TALKERS, WINDOWS
+from claude_computer_use.security.changes import TALKERS, WINDOWS, labels
 from claude_computer_use.security.signing import ApprovalError
 
 ASK_TTL = 600
@@ -219,7 +219,8 @@ class Talk:
         try:
             rid = self.core.request(kind="agent_message", actor=m.sender, target=name_of(peer), message=m.text, ttl=ASK_TTL,
                                     project=getattr(who, "project", ""), on_done=done,
-                                    limits={"from": m.back, "to": m.to, **({"started_by": m.started_by} if m.started_by else {})})
+                                    limits={"from": m.back, "to": m.to, **({"started_by": m.started_by} if m.started_by else {}),
+                                            "labels": labels(policy.load_policy()["hub"], m.sender, name_of(peer))})
         except Exception as exc:  # noqa: BLE001 - whatever went wrong, it was not approved
             return done(str(exc) if isinstance(exc, ApprovalError) else "it could not be shown on the phone")
         for r in holders:

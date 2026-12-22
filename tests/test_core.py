@@ -1,13 +1,14 @@
 """Core: tightening is instant, loosening needs the phone's signature."""
 
 import asyncio
+import copy
 import json
 import time
 
 import pytest
 
 from claude_computer_use.security import core as coremod
-from claude_computer_use.security import audit, devices, policy
+from claude_computer_use.security import audit, changes, devices, policy
 from claude_computer_use.security.changes import loosenings
 from fakephone import Phone
 
@@ -157,6 +158,28 @@ def test_a_change_voids_a_waiting_change_that_now_means_something_else(core, pho
     assert core.outcome(r["id"]) == "voided"
 
 
+@pytest.mark.parametrize("start,looser,stricter", [
+    ({"op": "pair_set", "caller": "codex", "target": "claude", "mode": "ask"}, {"mode": "allow"}, {"mode": "off"}),
+    ({"op": "talk_set", "sender": "@codex", "receiver": "@claude-code", "mode": "ask"}, {"mode": "allow"}, {"mode": "off"}),
+    ({"op": "window_rules", "app": "codex", "run": "ask"}, {"run": "allow"}, {"run": "deny"}),
+])
+def test_turning_a_rule_down_ends_a_looser_change_to_it_that_waits(core, phone, start, looser, stricter):
+    pol = policy.load_policy()
+    changes.apply(pol, start)
+    policy.save_policy(pol)
+    r = core.change("cli", {**start, **looser})
+    core.change("desktop", {"op": "limits", "runs": 1})  # something else: it still means the same
+    assert core.outcome(r["id"]) == "awaiting_approval"
+    assert core.change("desktop", {**start, **stricter}) == {"status": "done"}
+    assert core.waiting() == [] and core.outcome(r["id"]) == "voided"
+
+
+def test_connecting_something_new_still_waits_after_an_unrelated_change(core, phone):
+    r = core.change("cli", {"op": "client_add", "name": "scout", "token_sha256": "1" * 64})
+    core.change("desktop", {"op": "limits", "runs": 1})
+    assert core.outcome(r["id"]) == "awaiting_approval"
+
+
 def test_other_kinds_of_requests_are_voided_by_a_change(core, phone):
     r = core.request(kind="remote_on", actor="x", target="grok", message="m", ttl=60, on_done=lambda o: None)
     core.change("desktop", {"op": "limits", "runs": 1})
@@ -170,7 +193,10 @@ def test_several_changes_need_one_approval_and_all_or_nothing(core, phone):
     (w,) = core.waiting()
     assert w["changes"] == ops
     shown = json.loads(core.raw(r["id"]))["message"]
-    assert "Turn the hub on" in shown and "agent claude on" in shown and "start and text claude" in shown
+    assert shown.splitlines() == ["Turn on messages between agents, following your rules under Permissions",
+                                  "Turn on the agent claude (Claude Code)",
+                                  "Let Claude Code start and message claude, after you approve each message"]
+    assert json.loads(core.raw(r["id"]))["limits"] == {"changes": 3}
     assert policy.load_policy()["hub"]["enabled"] is False
     phone.approve(core, r["id"])
     hub = policy.load_policy()["hub"]
@@ -210,6 +236,47 @@ def test_removing_a_client_or_agent_removes_what_it_could_start(core, phone):
     assert policy.load_policy()["hub"]["pairs"] == {"claude-code>claude": "allow"}
     core.change("desktop", {"op": "agent_remove", "name": "claude"})
     assert policy.load_policy()["hub"]["pairs"] == {}
+
+
+W = "WITHOUT asking you"
+
+
+@pytest.mark.parametrize("before,op,words", [
+    ([{"op": "lock"}], {"op": "unlock"}, ["Unlock ccu, so agents can work again"]),
+    ([], {"op": "pair_set", "caller": "codex", "target": "codex-1", "mode": "allow"}, [f"Let Codex start and message Codex (work) [codex-1] {W}"]),
+    ([], {"op": "pair_set", "caller": "grok", "target": "codex-1", "mode": "ask"}, ["Let Grok bot start and message Codex (work) [codex-1], after you approve each message"]),
+    ([], {"op": "client_rules", "name": "codex", "tiers": {"read": "ask"}}, ["Let Codex look at your screen, windows and pages, after you approve each time"]),
+    ([], {"op": "client_rules", "name": "codex", "tiers": {"control": "allow"}}, [f"Let Codex click and type {W}"]),
+    ([], {"op": "client_rules", "name": "codex", "tools": {"app_launch": "allow"}}, [f"Let Codex use the tool app_launch {W}"]),
+    ([{"op": "client_rules", "name": "codex", "enabled": False}], {"op": "client_rules", "name": "codex", "enabled": True}, ["Let Codex use ccu again"]),
+    ([], {"op": "client_add", "name": "forge", "token_sha256": "1" * 64, "preset": "deny", "ttl_days": 0, "loopback_only": True},
+     ["Let Forge connect to ccu, from this computer only. Its key never runs out. It may use no tool of this computer until you allow it"]),
+    ([], {"op": "client_add", "name": "scout", "token_sha256": "1" * 64, "preset": "trusted", "ttl_days": 0},
+     ["Let scout connect to ccu, from this computer and your Tailscale network. Its key never runs out. "
+      f"It may look at your screen, windows and pages {W}. It may click and type {W}. "
+      "It may run programs, use the clipboard and write files, after you approve each time"]),
+    ([], {"op": "client_add", "name": "codex", "token_sha256": "1" * 64, "preset": "deny", "ttl_days": 0, "loopback_only": True}, ["Give Codex a new key"]),
+    ([], {"op": "limits", "runs": 4}, ["Let 4 agents work at the same time"]),
+    ([], {"op": "limits", "minutes": 60}, ["Let each agent work for 60 minutes"]),
+    ([], {"op": "window_rules", "app": "codex", "change": "allow"}, []),
+    ([{"op": "window_rules", "app": "codex", "change": "deny"}], {"op": "window_rules", "app": "codex", "change": "allow"}, [f"Let your Codex windows change files {W}"]),
+    ([], {"op": "project_set", "name": "music", "path": "C:\\music", "tests": ["npm test"], "enabled": True},
+     ["Let agents work on copies of C:\\music (project music)", f"music: let agents run this {W}: npm test"]),
+])
+def test_what_the_owner_signs_is_in_plain_words(before, op, words):
+    old = policy._merged({"kill_switch": False})
+    for o in ({"op": "client_add", "name": "codex", "token_sha256": "0" * 64, "preset": "deny", "ttl_days": 0, "loopback_only": True},
+              {"op": "agent_set", "name": "codex-1", "kind": "codex", "label": "Codex (work)", "enabled": True}, *before):
+        changes.apply(old, o)
+    new = copy.deepcopy(old)
+    changes.apply(new, op)
+    assert loosenings(old, new) == words
+
+
+def test_an_agents_label_cannot_pass_for_another_agent():
+    pol = policy._merged({})
+    changes.apply(pol, {"op": "agent_set", "name": "b", "kind": "codex", "label": "Codex [a]", "enabled": True})
+    assert changes.label(pol["hub"], "b") == "Codex (a) [b]" and changes.label(pol["hub"], "gone") == "gone"
 
 
 def test_a_new_client_says_what_it_can_already_start():

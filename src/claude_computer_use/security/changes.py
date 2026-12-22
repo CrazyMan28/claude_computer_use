@@ -114,6 +114,7 @@ ALWAYS_ASK = {"grok"}
 # Messages: an agent that ccu started goes by its name, a window the owner opened by @ and its app.
 TALKERS = ("claude", "codex")  # kinds of agent
 WINDOWS = {"claude-code": "Claude Code windows", "codex": "Codex windows"}
+APPS = {"claude": "Claude Code", "claude-code": "Claude Code", "codex": "Codex", "forge": "Forge", "grok": "Grok bot"}
 OWN_TOOLS = {"read": "read files", "change": "change files", "run": "run commands and everything else"}
 
 
@@ -251,6 +252,19 @@ def apply(pol: dict, op: dict) -> None:
 
 # ------------------------------------------------------------------ comparison
 
+def touched(old: dict, new: dict, path: tuple = ()) -> dict[tuple, object]:
+    """What is there now, at every place where the new policy differs. A change that waits for the phone
+    still means the same only while this stays the same."""
+    out: dict[tuple, object] = {}
+    for k in {*old, *new}:
+        a, b = old.get(k), new.get(k)
+        if isinstance(a, dict) and isinstance(b, dict):
+            out |= touched(a, b, (*path, k))
+        elif a != b:
+            out[(*path, k)] = a
+    return out
+
+
 def _rule(client: dict, tool: str) -> str:
     r = (client.get("tools") or {}).get(tool) or (client.get("tiers") or {}).get(tier_of(tool))
     return r if r in _RANK else DENY
@@ -266,22 +280,46 @@ def _expiry(v) -> datetime:
         return datetime.max.replace(tzinfo=timezone.utc)
 
 
+# These sentences are what the owner signs, and the title of the request everywhere (ui/test/titles.json).
+# The phone warns in red about each one that has "WITHOUT asking" in it, so every "allow" needs those words.
+
+_DOES = {READ: "look at your screen, windows and pages", CONTROL: "click and type",
+         DANGEROUS: "run programs, use the clipboard and write files"}
+
+
+def _how(mode: str, each: str = "time") -> str:
+    return " WITHOUT asking you" if mode == ALLOW else f", after you approve each {each}"
+
+
+def label(hub: dict, agent: str) -> str:
+    """An agent that ccu starts: the owner's name for it, and the exact one, because renaming needs no phone."""
+    own = str((hub["agents"].get(agent) or {}).get("label") or agent)
+    return agent if own == agent else f"{own.translate({91: '(', 93: ')'})} [{agent}]"
+
+
+def labels(hub: dict, *agents: str) -> dict[str, str]:
+    return {n: str(hub["agents"][n].get("label") or n) for n in agents if n in hub["agents"]}
+
+
 _CLIENT_KEYS = {"enabled", "token_sha256", "created_at", "expires_at", "loopback_only", "tiers", "tools"}
 
 
-def _client(name: str, old: dict | None, new: dict) -> list[str]:
+def _client(who: str, old: dict | None, new: dict) -> list[str]:
+    name = APPS.get(who, who)
     if old is None:
-        rules = ", ".join(f"{t}: {(new.get('tiers') or {}).get(t, DENY)}" for t in TIERS)
-        until = str(new.get("expires_at") or "never")[:10]
-        where = "this computer only" if new.get("loopback_only") else "this computer and Tailscale"
-        out = [f"Let a new agent, {name}, connect from {where}. Expires: {until}. Rules: {rules}"]
-        out += [f"{name}: {t} is {d}" for t, d in (new.get("tools") or {}).items() if d != DENY]
+        where = "this computer only" if new.get("loopback_only") else "this computer and your Tailscale network"
+        until = new.get("expires_at")
+        may = [f"It may {what}{_how(d)}" for t, what in _DOES.items() if (d := (new.get("tiers") or {}).get(t, DENY)) != DENY]
+        out = [". ".join([f"Let {name} connect to ccu, from {where}",
+                          f"Its key works until {str(until)[:10]}" if until else "Its key never runs out",
+                          *(may or ["It may use no tool of this computer until you allow it"])])]
+        out += [f"Let {name} use the tool {t}{_how(d)}" for t, d in (new.get("tools") or {}).items() if d != DENY]
         return out
     out = []
     if new.get("enabled", True) and not old.get("enabled", True):
-        out.append(f"Turn {name} on")
+        out.append(f"Let {name} use ccu again")
     if new.get("token_sha256") != old.get("token_sha256"):
-        out.append(f"Give {name} a new token")
+        out.append(f"Give {name} a new key")
     if _expiry(new.get("expires_at")) > _expiry(old.get("expires_at")):
         out.append(f"Let {name} connect until {new.get('expires_at') or 'you remove it'}")
     if old.get("loopback_only") and not new.get("loopback_only"):
@@ -289,62 +327,63 @@ def _client(name: str, old: dict | None, new: dict) -> list[str]:
     for t in TIERS:
         a, b = ((c.get("tiers") or {}).get(t, DENY) for c in (old, new))
         if _RANK.get(b, 2) > _RANK.get(a, 0):
-            out.append(f"{name}: {t} tools change from {a} to {b}")
+            out.append(f"Let {name} {_DOES[t]}{_how(b)}")
     for tool in sorted({*(old.get("tools") or {}), *(new.get("tools") or {})}):
         a, b = _rule(old, tool), _rule(new, tool)
         if _RANK[b] > _RANK[a]:
-            out.append(f"{name}: {tool} changes from {a} to {b}")
+            out.append(f"Let {name} use the tool {tool}{_how(b)}")
     out += [f"{name}: change setting {k}" for k in sorted({*old, *new} - _CLIENT_KEYS)
             if old.get(k) != new.get(k)]
     return out
 
 
-def _pair(pair: str, mode: str) -> str:
+def _pair(hub: dict, pair: str, mode: str) -> str:
     a, b = pair.split(">")
-    return f"Let {a} start and text {b} " + ("after you approve each time" if mode == "ask" else "WITHOUT asking you")
+    return f"Let {APPS.get(a, a)} start and message {label(hub, b)}{_how(mode, 'message')}"
 
 
-def _who(name: str) -> str:
-    return WINDOWS.get(name[1:], "Grok") if name.startswith("@") else name
+def _who(hub: dict, name: str) -> str:
+    app = name[1:]
+    return label(hub, name) if not name.startswith("@") else f"your {WINDOWS[app]}" if app in WINDOWS else APPS["grok"]
 
 
-def _talk(key: str, mode: str) -> str:
+def _talk(hub: dict, key: str, mode: str) -> str:
     a, b = key.split(">")
-    return f"Let {_who(a)} message {_who(b)} " + ("after you approve each time" if mode == "ask" else "WITHOUT asking you")
+    return f"Let {_who(hub, a)} message {_who(hub, b)}{_how(mode, 'message')}"
 
 
 def _hub(old: dict, new: dict) -> list[str]:
     out = []
     if new.get("enabled") and not old.get("enabled"):
-        out.append("Turn the hub on: let agents start and text each other, as set under Agents")
+        out.append("Turn on messages between agents, following your rules under Permissions")
     if new.get("reduced_protection") and not old.get("reduced_protection"):
         out.append("Reduced protection: let agents run under your own account, where they could read "
                    "your files and ccu's own settings")
     for n, a in new["agents"].items():
         b = old["agents"].get(n) or {}
         if a.get("enabled") and (not b.get("enabled") or a.get("kind") != b.get("kind")):
-            out.append(f"Turn the agent {n} on ({a.get('kind')})")
+            out.append(f"Turn on the agent {label(new, n)} ({APPS.get(a.get('kind'), a.get('kind'))})")
     for n, p in new["projects"].items():
         b = old["projects"].get(n) or {}
         if p.get("enabled") and (not b.get("enabled") or p.get("path") != b.get("path")):
             out.append(f"Let agents work on copies of {p.get('path')} (project {n})")
         # Tests can be edited freely while a project is off, so turning it on shows all of them.
         known = b.get("tests") or [] if b.get("enabled") else []
-        out += [f"{n}: let agents run this without asking: {t}" for t in p.get("tests") or []
+        out += [f"{n}: let agents run this WITHOUT asking you: {t}" for t in p.get("tests") or []
                 if t not in known and p.get("enabled")]
     for pair, mode in new["pairs"].items():
         if MODES.index(mode) > MODES.index(old["pairs"].get(pair, "off")):
-            out.append(_pair(pair, mode))
+            out.append(_pair(new, pair, mode))
     for key, mode in new["talk"].items():
         if MODES.index(mode) > MODES.index(old["talk"].get(key, "off")):
-            out.append(_talk(key, mode))
-    for app, label in WINDOWS.items():
+            out.append(_talk(new, key, mode))
+    for app, windows in WINDOWS.items():
         for k, what in OWN_TOOLS.items():
             a, b = old["windows"][app].get(k), new["windows"][app].get(k)
             if _RANK.get(b, 0) > _RANK.get(a, 0):
-                out.append(f"{label}: {what} changes from {a} to {b}")
-    for k, what in (("runs", "Allow {} runs at the same time"), ("minutes", "Let each run last {} minutes"),
-                    ("messages", "Allow {} messages per run")):
+                out.append(f"Let your {windows} {what}{_how(b)}")
+    for k, what in (("runs", "Let {} agents work at the same time"), ("minutes", "Let each agent work for {} minutes"),
+                    ("messages", "Let each agent send {0} messages, and let each of your windows take {0} before you type in it again")):
         if new["limits"][k] > old["limits"][k]:
             out.append(what.format(new["limits"][k]))
     known = {"enabled", "reduced_protection", "agents", "projects", "pairs", "talk", "windows", "limits"}
@@ -355,14 +394,14 @@ def _hub(old: dict, new: dict) -> list[str]:
 def loosenings(old: dict, new: dict) -> list[str]:
     out: list[str] = []
     if old.get("kill_switch") and not new.get("kill_switch"):
-        out.append("Unlock: let agents work again")
+        out.append("Unlock ccu, so agents can work again")
     for name, c in (new.get("clients") or {}).items():
         before = (old.get("clients") or {}).get(name)
         out += _client(name, before, c)
         if before is None:  # pairs that were waiting for it
-            out += [_pair(p, m) for p, m in new["hub"]["pairs"].items()
+            out += [_pair(new["hub"], p, m) for p, m in new["hub"]["pairs"].items()
                     if p.startswith(f"{name}>") and old["hub"]["pairs"].get(p) == m]
-            out += [_talk(k, m) for k, m in new["hub"]["talk"].items()
+            out += [_talk(new["hub"], k, m) for k, m in new["hub"]["talk"].items()
                     if k.startswith(f"@{name}>") and old["hub"]["talk"].get(k) == m]
     for key, what in (("allowed_networks", "Accept connections from"),
                       ("allowed_hosts", "Accept the host name")):

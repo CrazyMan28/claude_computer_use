@@ -79,7 +79,7 @@ Each run has a time limit and a limit on how many can run at once. **Stop everyt
 
 Grok reaches ccu through Tailscale Funnel, which puts one small server on the internet. It is off until you turn it on, and always turns itself off again:
 
-1. In **Connections**, turn on remote access and pick how long (at most 8 hours). Approve it on your phone.
+1. In **Connections**, open internet access and pick how long (at most 8 hours). Approve it on your phone.
 2. Copy the address into Grok as a custom connector.
 3. Grok's page shows a code. In the phone app, choose **Enter Grok's code**, type it, check where the sign-in came from, and approve.
 

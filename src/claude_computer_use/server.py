@@ -341,7 +341,7 @@ async def remove_phone(device_id: str):
 
     added = time.strftime("%Y-%m-%d %H:%M", time.localtime(device["added"]))
     rid = core.request(kind="remove_phone", actor="desktop", target=device["name"], ttl=600, on_done=done,
-                       message=f"Remove the phone {device['name']} (key {devices.mark(device['approval_key'])}, "
+                       message=f"Remove the phone {device['name']} (check code {devices.mark(device['approval_key'])}, "
                                f"added {added}). It can't approve anything after this.")
     return {"status": "awaiting_approval", "id": rid}
 

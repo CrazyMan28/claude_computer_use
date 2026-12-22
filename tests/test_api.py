@@ -156,7 +156,7 @@ def test_phones_with_the_same_name_can_be_told_apart_and_one_always_stays(core, 
     assert a["name"] == b["name"] and a["mark"] != b["mark"]
     asks = [desk.post(f"/v1/devices/{d['id']}/remove").json()["id"] for d in (a, b)]
     for d, rid in zip((a, b), asks):
-        assert d["mark"] in json.loads(core.raw(rid))["message"]
+        assert f"check code {d['mark']}" in json.loads(core.raw(rid))["message"]
     phone.approve(core, asks[1])
     with pytest.raises(coremod.CoreError, match="only phone"):
         phone.approve(core, asks[0])
@@ -169,11 +169,11 @@ def test_a_code_made_earlier_does_not_pair_while_grok_can_reach_us(core, desk, d
     code = start_pairing(desk)["code"]
     monkeypatch.setattr(access.get_remote(), "_until", 9e12)
     r = pair(desk, dev, Phone(), code)
-    assert r.status_code == 400 and "remote access" in r.json()["error"]
+    assert r.status_code == 400 and "Internet access is open" in r.json()["error"]
     monkeypatch.setattr(access.get_remote(), "_until", 0.0)
     rid = pair(desk, dev, Phone(), code).json()["request"]  # the code was not used up
     monkeypatch.setattr(access.get_remote(), "_until", 9e12)
-    with pytest.raises(coremod.CoreError, match="remote access"):
+    with pytest.raises(coremod.CoreError, match="Internet access is open"):
         phone.approve(core, rid)
     assert len(core.registry.list()) == 1
 

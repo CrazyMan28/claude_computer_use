@@ -150,7 +150,7 @@ def test_connecting_starts_from_nothing_allowed_and_the_phone_says_what_happens(
     rid = ask(desk).json()["id"]
     import json
     said = json.loads(desk.core.raw(rid))["message"]
-    assert "config.toml" in said and "no desktop or browser tool" in said
+    assert "config.toml" in said and "allowed on this computer before is taken away" in said
     desk.phone.approve(desk.core, rid)
     c = policy.load_policy()["clients"]["codex"]
     assert set(c["tiers"].values()) == {"deny"} and not c["tools"]

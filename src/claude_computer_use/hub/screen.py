@@ -113,7 +113,7 @@ class Screen:
 
     def _blocked(self) -> Optional[str]:
         if not self.remote.on:
-            return "Turn remote access on first"
+            return "Open internet access first"
         return None if self.remote.grant else "Connect Grok first"
 
     def turn_on(self, actor: str, level: Any, minutes: Any) -> dict:

@@ -180,7 +180,7 @@ or 8834. ccu refuses to open its own while another one is on.
   only for ten minutes after you open this, and it closes after the first one.
 - **One sign-in at a time.** Core names it and checks the name on every call. Access
   tokens last ten minutes, refresh tokens work once, and reusing an old one
-  closes remote access. Disconnect and the emergency stop end it.
+  closes internet access. Disconnect and the emergency stop end it.
 - **Strangers** meet limits per internet connection on registering, sign-in pages
   and slow uploads. When the program is full, whoever has been silent or slow the
   longest makes room, so a signed-in Grok keeps working. Someone with dozens of
@@ -240,7 +240,7 @@ talk it into something. Stay and watch.
   Tailscale hostname, add it to `allowed_hosts` in `policy.yaml`, e.g.
   `["mypc.tailnet.ts.net:*"]`.
 - Don't put port 8830 behind Tailscale Funnel, ngrok or any public tunnel. For
-  Grok, use remote access (above), which opens a different port. The
+  Grok, use internet access (above), which opens a different port. The
   `claude-code` token is refused through a proxy, but other clients are only as
   safe as their token.
 

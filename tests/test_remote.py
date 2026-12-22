@@ -129,7 +129,7 @@ def test_refused_without_isolation_hub_or_public_server(rig):
         rig.turn_on("desktop", 60)
     rig.isolated = lambda: True
     edit("hub", enabled=False)
-    with pytest.raises(coremod.CoreError, match="hub"):
+    with pytest.raises(coremod.CoreError, match="messages between agents"):
         rig.turn_on("desktop", 60)
     edit("hub", enabled=True)
     rig.now += 60
@@ -391,7 +391,7 @@ def test_grok_gets_hub_tools_with_its_own_name_and_never_more(rig, monkeypatch):
         with pytest.raises(coremod.CoreError):
             rig.call(g, tool, {})
     rig.turn_off("phone")
-    with pytest.raises(coremod.CoreError, match="off"):
+    with pytest.raises(coremod.CoreError, match="off|closed"):
         rig.call(g, "agent_list", {})
 
 
@@ -436,7 +436,7 @@ def use(s, tool, args=None, who=None):
 
 
 def test_screen_is_off_until_signed_and_then_look_only(screen):
-    with pytest.raises(coremod.CoreError, match="off"):
+    with pytest.raises(coremod.CoreError, match="off|closed"):
         use(screen, "desktop_screenshot")
     grant(screen)
     use(screen, "desktop_screenshot")
@@ -465,7 +465,7 @@ def test_screen_limits(screen):
         screen.turn_on("desktop", "everything", 5)
     grant(screen, minutes=10)
     screen.remote.now += 601
-    with pytest.raises(coremod.CoreError, match="off"):
+    with pytest.raises(coremod.CoreError, match="off|closed"):
         use(screen, "desktop_screenshot")
 
 
@@ -550,7 +550,7 @@ def test_every_key_and_click_is_checked_again_as_it_happens(screen, change, kind
 def test_a_picture_finished_after_the_screen_was_turned_off_is_not_handed_over(screen):
     grant(screen)
     screen.desk.during = lambda guard: (guard("start"), screen.off())
-    with pytest.raises(coremod.CoreError, match="off"):
+    with pytest.raises(coremod.CoreError, match="off|closed"):
         use(screen, "desktop_screenshot")
     assert screen.desk.ran  # it did run, and nobody gets to see it
 
@@ -706,7 +706,7 @@ def test_no_phone_pairing_while_grok_can_reach_us(rig, monkeypatch):
     monkeypatch.setattr(access, "get_remote", lambda: rig)
     access.check_pairing()
     on(rig)
-    with pytest.raises(coremod.CoreError, match="remote access"):
+    with pytest.raises(coremod.CoreError, match="Internet access is open"):
         access.check_pairing()
 
 

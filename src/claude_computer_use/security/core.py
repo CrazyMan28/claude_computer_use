@@ -195,13 +195,13 @@ class Core:
 
     # ---- permission changes
 
-    def _planned(self, ops: list) -> tuple[dict, list[str]]:
-        """The policy after these edits, and what it allows that today's doesn't."""
-        new = policy.load_policy()
+    def _planned(self, ops: list) -> tuple[dict, list[str], dict]:
+        """The policy after these edits, what it allows that today's doesn't, and what is there now instead."""
+        new, now = policy.load_policy(), policy.load_policy()
         for op in ops:
             changes.apply(new, op)
         policy.validate(new)
-        return new, changes.loosenings(policy.load_policy(), new)
+        return new, changes.loosenings(now, new), changes.touched(now, new)
 
     def change(self, actor: str, body: dict, first: Callable[[], None] = lambda: None, note: str = "") -> dict:
         """One operation, or ``{"changes": [...]}``: all or nothing, with one approval.
@@ -219,7 +219,7 @@ class Core:
                     raise CoreError(f"ccu is locked, and {policy.policy_file()} can't be read or saved. "
                                     "Fix that file first") from None
             try:
-                new, loosens = self._planned(ops)
+                new, loosens, before = self._planned(ops)
             except ValueError as exc:
                 raise CoreError(str(exc)) from None
             what = str(ops[0]["op"]) if len(ops) == 1 else f"{len(ops)} changes"
@@ -235,7 +235,7 @@ class Core:
 
             def still() -> bool:
                 try:
-                    return self._planned(ops)[1] == loosens
+                    return self._planned(ops)[1:] == (loosens, before)
                 except ValueError:
                     return False
 
@@ -250,6 +250,7 @@ class Core:
                 shown["op"] = what
             try:
                 rid = self.request(kind="change", actor=actor, target=what, ttl=CHANGE_TTL,
+                                   limits={"changes": len(loosens)},
                                    message="\n".join([*loosens, *([note] if note else [])]), on_done=done, still=still, shown=shown)
             except ApprovalError as exc:
                 raise CoreError(str(exc)) from None

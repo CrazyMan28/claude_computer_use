@@ -61,11 +61,11 @@ def rule(sender, receiver, mode):
 
 
 @pytest.mark.parametrize("op,words", [
-    (rule("a", "b", "ask"), "Let a message b after you approve each time"),
+    (rule("a", "b", "ask"), "Let a message b, after you approve each message"),
     (rule("a", "a", "allow"), "Let a message a WITHOUT asking you"),
-    (rule("@grok", "@claude-code", "ask"), "Let Grok message Claude Code windows after you approve each time"),
-    (rule("@codex", "@claude-code", "allow"), "Let Codex windows message Claude Code windows WITHOUT asking you"),
-    ({"op": "limits", "messages": 40}, "Allow 40 messages per run"),
+    (rule("@grok", "@claude-code", "ask"), "Let Grok bot message your Claude Code windows, after you approve each message"),
+    (rule("@codex", "@claude-code", "allow"), "Let your Codex windows message your Claude Code windows WITHOUT asking you"),
+    ({"op": "limits", "messages": 40}, "Let each agent send 40 messages, and let each of your windows take 40 before you type in it again"),
 ])
 def test_letting_agents_talk_needs_the_phone_and_ending_it_does_not(op, words):
     assert loosenings(pol(), pol(op)) == [words]
@@ -214,7 +214,7 @@ def test_two_runs_of_one_agent_can_talk(two):
 def test_connecting_an_app_shows_the_message_rules_that_wait_for_it(core, phone):  # noqa: F811
     talk("@codex", "@claude-code", "allow")
     got = core.change("desktop", {"op": "client_add", "name": "codex", "token_sha256": "0" * 64})
-    assert "Let Codex windows message Claude Code windows WITHOUT asking you" in json.loads(core.raw(got["id"]))["message"]
+    assert "Let your Codex windows message your Claude Code windows WITHOUT asking you" in json.loads(core.raw(got["id"]))["message"]
 
 
 def test_a_run_may_send_only_so_many(two):
@@ -253,6 +253,7 @@ def test_ask_waits_for_the_phone_and_shows_all_of_it(two, core, phone):  # noqa:
     assert (body["kind"], body["actor"], body["target"], body["project"], body["message"]) == (
         "agent_message", "claude", "codex-1", "music", "please review")
     assert (body["limits"]["from"], body["limits"]["to"]) == (a, c)
+    assert set(body["limits"]["labels"]) == {"claude", "codex-1"}
     phone.approve(core, req["id"])
     assert "please review" in sent(b)[0]["message"]
 

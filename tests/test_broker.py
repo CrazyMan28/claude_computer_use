@@ -146,6 +146,7 @@ def test_grok_start_waits_for_the_phone_then_reaches_the_runner(core, broker, ph
     assert (body["kind"], body["actor"], body["target"], body["project"], body["message"]) == (
         "agent_start", "grok", "claude", "music", "Fix login")
     assert body["limits"]["minutes"] == 30 and body["limits"]["tests"] == ["npm test"]
+    assert body["limits"]["labels"] == {"claude": policy.load_policy()["hub"]["agents"]["claude"]["label"]}
     phone.approve(core, req["id"])
     (cmd,) = commands(broker)
     assert (cmd["cmd"], cmd["run"], cmd["kind"], cmd["message"]) == ("start", r["run"], "claude", "Fix login")
@@ -250,6 +251,7 @@ def test_question_from_a_run_goes_to_the_phone_and_the_answer_comes_back(core, b
     (req,) = core.waiting()
     body = json.loads(core.raw(req["id"]))
     assert body["kind"] == "agent_ask" and body["actor"] == "codex-1" and "curl" in body["message"]
+    assert list(body["limits"]["labels"]) == ["codex-1"]
     phone.approve(core, req["id"])
     (cmd,) = commands(broker)
     assert (cmd["cmd"], cmd["ask"], cmd["allow"]) == ("answer", "q1", True)

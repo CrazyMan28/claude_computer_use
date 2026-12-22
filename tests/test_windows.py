@@ -382,6 +382,7 @@ def test_loosening_what_windows_may_do_needs_the_phone(core, phone):  # noqa: F8
     got = core.change("desktop", {"op": "window_rules", "app": CC, "run": "ask"})
     assert got["status"] == "awaiting_approval"
     body = json.loads(core.raw(got["id"]))
-    assert body["message"] == "Claude Code windows: run commands and everything else changes from deny to ask"
+    assert body["message"] == "Let your Claude Code windows run commands and everything else, after you approve each time"
+    assert body["limits"] == {"changes": 1}
     phone.approve(core, got["id"])
     assert policy.load_policy()["hub"]["windows"][CC]["run"] == "ask"

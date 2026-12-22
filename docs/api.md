@@ -68,7 +68,7 @@ base64 of DER ECDSA with SHA-256. Check that `computer` equals the paired one.
 | `GET /v1/runs/{id}/output?after=<cursor>` | `{items:[{n, kind, text}], next, done}`. Untrusted text |
 | `POST /v1/runs/{id}/stop` | `{status:"done"}` |
 | `POST /v1/remote {on, minutes}` | Public access for Grok. On needs approval, max 480 minutes |
-| `POST /v1/remote/pairing` | Lets a new Grok sign-in start for 10 minutes. Only while remote access is on |
+| `POST /v1/remote/pairing` | Lets a new Grok sign-in start for 10 minutes. Only while internet access is open |
 | `POST /v1/remote/disconnect` | Signs Grok out everywhere. No approval needed |
 | `POST /v1/screen {on, level, minutes}` | `level` is `look` or `control`. On needs approval, max 15 minutes |
 
@@ -185,12 +185,14 @@ message, limits, created, expires}`. Kinds: `tool`, `change`, `agent_start`, `ag
 `grok_sign_in`. In `agent_message` the actor and target are written as in `hub.talk`, `project` is the sender's project or empty, and
 `limits` has `from` and `to` (a `run_` or `win_` id; `from` is empty when there is nobody to answer, as with Grok) and, for a message from a run, `started_by`: the app that started it. In `window_tool` the actor is the app, the target its tool, `project` the
 window's folder as a full path (at most 300 characters) and the message the tool's input. In `hook_on` and `hook_off` the actor is `desktop`, the target is `<app>/<hook>` and the message says exactly what
-changes in which file. A `grok_sign_in`
+changes in which file.
+`limits.labels` has the owner's names for the agents of ccu's that the request is about: `{"codex-1": "Codex (work)"}`. A rename needs no phone, so show the exact name too when the owner approves. A `change` has one sentence per line in `message` and says in `limits.changes` how many there are; a line after those is a note. `ui/test/titles.json` lists what each kind is called, and the tests of both apps read it.
+A `grok_sign_in`
 message does not contain the code: the phone asks the owner to type the code shown in the browser, sends it as
 `POST /v1/signin/lookup {code}` -> `{request}`, and then shows that request to sign.
 
 When the owner changes a permission, waiting `change` requests stay if their message would still be word for word the
-same, and waiting `tool` requests stay if that call still has to be asked. Every other waiting request is voided.
+same and the settings they change are as they were, and waiting `tool` requests stay if that call still has to be asked. Every other waiting request is voided.
 
 Run status: `awaiting_approval`, `denied`, `starting`, `working`, `waiting`, `done`, `failed`, `stopped`.
 Optional fields: `why` (how it ended, or why the last text was refused; an agent's own words follow
