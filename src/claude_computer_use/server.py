@@ -6,9 +6,17 @@ One local process that hosts:
   /ws/extension   WebSocket for the "CCU Bridge" Chrome extension
   /health         unauthenticated liveness check
 
-Everything except /health requires ``Authorization: Bearer <token>`` (or
-``?token=`` for the extension WebSocket). The token lives in ~/.ccu/config.yaml.
-Binds 127.0.0.1 only.
+Every /mcp request needs ``Authorization: Bearer <token>`` (no ``?token=`` on
+HTTP: query strings end up in logs and browser history). The token decides the
+*client* (``claude-code`` for the token in config.yaml, or a client made with
+``ccu client add``), and every tool call goes through that client's policy:
+allow, ask (approve on your phone), or deny. See SECURITY.md.
+
+The extension WebSocket still uses the config.yaml token (header or ``?token=``).
+
+A second, separate listener serves the phone approval page (default
+127.0.0.1:8831). Both listeners refuse to bind anything but loopback or a
+Tailscale address unless policy.yaml says ``allow_public_bind: true``.
 """
 
 from __future__ import annotations
@@ -24,24 +32,76 @@ import asyncio  # noqa: E402
 from contextlib import asynccontextmanager  # noqa: E402
 
 from fastapi import FastAPI, Request, WebSocket  # noqa: E402
+import ipaddress  # noqa: E402
+
 from fastapi.responses import JSONResponse  # noqa: E402
 from mcp.server.fastmcp import FastMCP  # noqa: E402
+from mcp.server.fastmcp.exceptions import ToolError  # noqa: E402
 from mcp.server.transport_security import TransportSecuritySettings  # noqa: E402
 
 from claude_computer_use import __version__, auth, session, tools_browser, tools_desktop  # noqa: E402
 from claude_computer_use.browser_bridge import bridge  # noqa: E402
 from claude_computer_use.config import load_config  # noqa: E402
+from claude_computer_use.security import approvals, policy  # noqa: E402
+from claude_computer_use.security.approval_app import build_app as build_approval_app  # noqa: E402
 
 SERVER_NAME = "ccu"
 
 
+def _bearer(headers) -> str | None:
+    return auth._bearer_from_header(headers.get("Authorization"))
+
+
+class SecureFastMCP(FastMCP):
+    """FastMCP that checks the caller's policy before listing or running a tool."""
+
+    def _client_name(self) -> str | None:
+        try:
+            req = self.get_context().request_context.request
+        except (LookupError, ValueError, AttributeError):
+            return None
+        if req is None:
+            return None
+        peer = req.client.host if req.client else None
+        c = policy.resolve_client(_bearer(req.headers), peer, req.headers)
+        return c.name if c else None
+
+    async def list_tools(self):
+        tools = await super().list_tools()
+        name = self._client_name()
+        if not name:
+            return []
+        pol = policy.load_policy()
+        # Hide tools this client can never use, so the agent doesn't try them.
+        return [t for t in tools if policy.decide(name, t.name, pol)[0] != policy.DENY
+                or pol.get("kill_switch")]
+
+    async def call_tool(self, name, arguments):
+        try:
+            await approvals.authorize(self._client_name(), name, arguments)
+        except approvals.ToolDenied as exc:
+            raise ToolError(str(exc)) from None
+        return await super().call_tool(name, arguments)
+
+
+def _allowed_hosts() -> list[str]:
+    extra = [str(h) for h in (policy.load_policy().get("allowed_hosts") or [])]
+    return ["127.0.0.1:*", "localhost:*", "[::1]:*", *extra]
+
+
 def build_mcp() -> FastMCP:
-    mcp = FastMCP(
+    hosts = _allowed_hosts()
+    mcp = SecureFastMCP(
         SERVER_NAME,
         streamable_http_path="/mcp",
-        # Localhost-only + bearer token; Host-header checks would only get in the
-        # way of 127.0.0.1 vs localhost spellings.
-        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        # DNS-rebinding protection on: a web page can't reach the server through
+        # a hostname it controls. Add your Tailscale name to policy.yaml
+        # ``allowed_hosts`` (e.g. "mypc.tailnet.ts.net:*") if agents use it.
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=hosts,
+            allowed_origins=[f"http://{h}" for h in hosts] + [f"https://{h}" for h in hosts],
+        ),
     )
     tools_desktop.register(mcp)
     tools_browser.register(mcp)
@@ -81,9 +141,12 @@ app = FastAPI(title="Claude Computer Use", lifespan=lifespan)
 
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
+    peer = request.client.host if request.client else None
+    if not policy.peer_allowed(peer):
+        return JSONResponse(status_code=403, content={"error": "Forbidden"})
     if request.url.path == "/health" or request.method == "OPTIONS":
         return await call_next(request)
-    if not auth.request_ok(request):
+    if policy.resolve_client(_bearer(request.headers), peer, request.headers) is None:
         return JSONResponse(
             status_code=401,
             content={"error": "Unauthorized", "message": "Invalid or missing bearer token"},
@@ -116,15 +179,53 @@ async def ws_extension(websocket: WebSocket):
 # Mounted last so /health and /ws/extension win routing.
 app.mount("/", mcp_app)
 
+approval_app = build_approval_app(lambda: [t.name for t in mcp._tool_manager.list_tools()])
 
-def main() -> None:
+_TAILSCALE = [ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48")]
+
+
+def check_bind(host: str, pol: dict | None = None) -> None:
+    """Refuse 0.0.0.0, a LAN or a public address unless explicitly allowed."""
+    pol = pol or policy.load_policy()
+    if host == "localhost":
+        return
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        raise SystemExit(f"ccu: refusing to bind {host!r}: use an IP address") from None
+    if ip.is_loopback or any(ip in n for n in _TAILSCALE):
+        return
+    if pol.get("allow_public_bind"):
+        print(f"ccu: WARNING binding {host}, which is not loopback or Tailscale", flush=True)
+        return
+    raise SystemExit(
+        f"ccu: refusing to bind {host}: only 127.0.0.1 or a Tailscale address (100.x) is allowed. "
+        "Set allow_public_bind: true in policy.yaml to override (not recommended)."
+    )
+
+
+async def _serve_all(host: str, port: int) -> None:
     import uvicorn
 
-    cfg = load_config()
-    host, port = cfg["host"], int(cfg["port"])
+    pol = policy.load_policy()
+    ap = pol["approver"]
+    a_host, a_port = str(ap.get("listen_host") or "127.0.0.1"), int(ap.get("listen_port") or 8831)
+    check_bind(host, pol)
+    check_bind(a_host, pol)
+    servers = [
+        # access_log=False: keeps the extension's ?token= out of logs.
+        uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning", access_log=False)),
+        uvicorn.Server(uvicorn.Config(approval_app, host=a_host, port=a_port,
+                                      log_level="warning", access_log=False)),
+    ]
     print(f"ccu v{__version__} listening on http://{host}:{port}/mcp", flush=True)
-    # access_log=False: the ?token= fallback would otherwise put the token in logs.
-    uvicorn.run(app, host=host, port=port, log_level="warning", access_log=False)
+    print(f"ccu approvals on http://{a_host}:{a_port}/approve", flush=True)
+    await asyncio.gather(*(s.serve() for s in servers))
+
+
+def main() -> None:
+    cfg = load_config()
+    asyncio.run(_serve_all(cfg["host"], int(cfg["port"])))
 
 
 if __name__ == "__main__":

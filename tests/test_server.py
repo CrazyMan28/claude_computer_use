@@ -51,7 +51,7 @@ def client(tmp_path_factory):
     mp.setenv("CCU_DATA_DIR", str(tmp / "data"))
     from claude_computer_use import server
 
-    with TestClient(server.app) as c:
+    with TestClient(server.app, base_url="http://127.0.0.1:8830") as c:
         yield c
     mp.undo()
 
@@ -139,3 +139,111 @@ def test_windows_tool_set_is_complete():
     tools_windows.register(m)
     names = {t.name for t in asyncio.run(m.list_tools())}
     assert WINDOWS_TOOLS <= names, WINDOWS_TOOLS - names
+
+
+# ------------------------------------------------------------ policy gate
+
+def _session(client, token):
+    r = _rpc(client, "initialize", {
+        "protocolVersion": "2025-03-26", "capabilities": {},
+        "clientInfo": {"name": "agent", "version": "0"}}, token=token)
+    assert r.status_code == 200, r.text
+    sid = r.headers["mcp-session-id"]
+    _rpc(client, "notifications/initialized", rid=None, session=sid, token=token)
+    return sid
+
+
+def _call(client, token, sid, tool, args=None):
+    r = _rpc(client, "tools/call", {"name": tool, "arguments": args or {}}, rid=9, session=sid, token=token)
+    assert r.status_code == 200, r.text
+    return _payload(r)["result"]
+
+
+def test_query_string_token_is_no_longer_accepted_on_http(client):
+    r = client.post(f"/mcp?token={_token()}", headers=MCP_HEADERS, content="{}")
+    assert r.status_code == 401
+
+
+def test_foreign_host_header_is_refused(client):
+    """DNS-rebinding protection: a page on evil.example can't reach /mcp."""
+    headers = dict(MCP_HEADERS, Authorization=f"Bearer {_token()}", Host="evil.example")
+    r = client.post("/mcp", headers=headers, content=json.dumps(
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}))
+    assert r.status_code in (403, 421)
+
+
+def test_new_client_with_deny_preset_sees_no_tools_and_cannot_call(client):
+    from claude_computer_use.security import policy
+
+    token = policy.add_client("grok-deny", preset="deny")
+    sid = _session(client, token)
+    r = _rpc(client, "tools/list", rid=2, session=sid, token=token)
+    assert _payload(r)["result"]["tools"] == []
+    res = _call(client, token, sid, "browser_status")
+    assert res["isError"] is True
+    assert "not allowed" in res["content"][0]["text"]
+
+
+def test_per_tool_allow_runs_and_everything_else_stays_denied(client):
+    from claude_computer_use.security import audit, policy
+
+    token = policy.add_client("grok-one", preset="deny")
+    policy.set_rules("grok-one", tools={"browser_status": "allow"})
+    sid = _session(client, token)
+    r = _rpc(client, "tools/list", rid=2, session=sid, token=token)
+    assert {t["name"] for t in _payload(r)["result"]["tools"]} == {"browser_status"}
+    assert _call(client, token, sid, "browser_status").get("isError") is not True
+    assert _call(client, token, sid, "type_text", {"text": "rm -rf"})["isError"] is True
+    outcomes = [(e["client"], e["tool"], e["outcome"]) for e in audit.tail(5)]
+    assert ("grok-one", "browser_status", "allowed") in outcomes
+    assert ("grok-one", "type_text", "denied") in outcomes
+
+
+def test_ask_rule_waits_for_approval_and_a_no_is_a_deny(client, monkeypatch):
+    from claude_computer_use.security import approvals, policy
+
+    token = policy.add_client("grok-ask", preset="ask")
+    seen = []
+
+    async def fake_ask(c, tool, args, pol):
+        seen.append((c, tool))
+        return False, "denied on phone"
+
+    monkeypatch.setattr(approvals.hub, "ask", fake_ask)
+    sid = _session(client, token)
+    res = _call(client, token, sid, "browser_status")
+    assert res["isError"] is True and "not approved" in res["content"][0]["text"]
+    assert seen == [("grok-ask", "browser_status")]
+
+
+def test_kill_switch_denies_even_the_local_client(client):
+    from claude_computer_use.security import policy
+
+    sid = _session(client, _token())
+    policy.set_kill_switch(True)
+    try:
+        res = _call(client, _token(), sid, "browser_status")
+        assert res["isError"] is True and "kill switch" in res["content"][0]["text"]
+    finally:
+        policy.set_kill_switch(False)
+    assert _call(client, _token(), sid, "browser_status").get("isError") is not True
+
+
+def test_every_tool_has_an_explicit_tier():
+    """A tool missing from tiers.py would silently land in 'dangerous'; make
+    adding one a conscious choice."""
+    import asyncio
+
+    from mcp.server.fastmcp import FastMCP
+
+    from claude_computer_use import tools_browser, tools_desktop
+    from claude_computer_use.security import tiers
+    from claude_computer_use.win import tools_windows
+
+    m = FastMCP("t")
+    tools_desktop.register(m)
+    tools_browser.register(m)
+    tools_windows.register(m)
+    names = {t.name for t in asyncio.run(m.list_tools())}
+    known = tiers.READ_TOOLS | tiers.CONTROL_TOOLS | tiers.DANGEROUS_TOOLS
+    assert names <= known, sorted(names - known)
