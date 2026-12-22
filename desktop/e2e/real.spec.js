@@ -15,7 +15,9 @@ const until = async (fn) => { for (let i = 0; i < 100; i++) { try { if (await fn
 async function withServer(fn) {
   const dir = mkdtempSync(join(tmpdir(), 'ccu-real-')), port = await freePort();
   writeFileSync(join(dir, 'config.yaml'), `port: ${port}\n`);
-  const env = { ...process.env, CCU_HOME: dir, CCU_DATA_DIR: join(dir, 'data') };
+  // The home folder is a throwaway too: ccu looks there for the settings of Claude Code and Codex.
+  const env = { ...process.env, CCU_HOME: dir, CCU_DATA_DIR: join(dir, 'data'), HOME: dir, USERPROFILE: dir };
+  delete env.CLAUDE_CONFIG_DIR; delete env.CODEX_HOME;
   const server = spawn(python, ['-m', 'claude_computer_use.server'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = ''; for (const s of [server.stdout, server.stderr]) s.on('data', (d) => { log += d; });
   let app;
@@ -24,7 +26,7 @@ async function withServer(fn) {
     app = await _electron.launch({ args: ['.', `--user-data-dir=${join(dir, 'app')}`], env });
     const page = await app.firstWindow(), errors = [];
     page.on('pageerror', (e) => errors.push(String(e))); page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-    await expect(page.getByRole('heading', { name: 'Nothing is waiting' })).toBeVisible();
+    await expect(page.locator('.pic')).toBeVisible();
     await fn({ page, dir, call: (...x) => page.evaluate((y) => window.ccu.call(...y), x) });
     expect(errors).toEqual([]);
   } catch (e) { e.message += `\nserver said:\n${log.slice(-1500)}`; throw e; } finally {
@@ -37,15 +39,17 @@ async function withServer(fn) {
   }
 }
 
-test('every screen works against the real server', async () => {
+const go = (page, name) => page.getByRole('navigation').getByRole('link', { name }).click();
+
+test('every page works against the real server', async () => {
   test.setTimeout(60_000);
   await withServer(async ({ page, dir, call }) => {
-    for (const name of ['Runs', 'Agents', 'Access', 'Log', 'Setup']) {
-      await page.getByRole('link', { name }).or(page.getByRole('button', { name, exact: true })).first().click();
-      await expect(page.locator('main').getByRole('heading').first()).toBeVisible();
+    for (const name of ['Permissions', 'Hooks', 'Phones', 'Activity', 'Connections', 'Setup']) {
+      await go(page, name);
+      await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
       await expect(page.getByText(/couldn't|went wrong/i)).toHaveCount(0);
     }
-    await expect(page.getByText('Claude Code').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('region', { name: 'On this computer' })).toContainText('Claude Code', { timeout: 20_000 });
 
     // Refusals come from the real server, in its own words.
     expect((await call('POST', '/v1/remote', { on: true, minutes: 30 })).status).toBe(400);
@@ -60,29 +64,30 @@ test('every screen works against the real server', async () => {
   });
 });
 
-const go = (page, name) => page.getByRole('navigation').getByRole('link', { name }).click();
-
 test('agents are added, renamed and removed on the real server, and rights need a phone', async () => {
   test.setTimeout(60_000);
   await withServer(async ({ page, call }) => {
     // Adding one that is off allows nothing new, so it needs no phone. That makes it testable here.
     expect((await call('POST', '/v1/change', { op: 'agent_set', name: 'codex-1', kind: 'codex', label: 'Codex', enabled: false })).body.status).toBe('done');
-    await go(page, 'Agents');
-    await expect(page.locator('.board tbody th')).toHaveText(['Grok', 'Claude Code']);
-    const agent = page.getByRole('region', { name: 'Codex', exact: true });
-    await page.getByRole('group', { name: 'Claude Code to Codex' }).getByRole('button', { name: 'Ask' }).click();
-    await expect(page.getByText(/Pair your phone first/)).toBeVisible();
-    await agent.getByRole('button', { name: 'Rename' }).click();
-    await agent.getByLabel('Name').fill('Codex (work)');
-    await agent.getByRole('button', { name: 'Save name' }).click();
-    await expect(page.getByRole('heading', { name: 'Codex (work)' })).toBeVisible();
+    await go(page, 'Permissions');
+    const rules = page.getByRole('region', { name: 'Who may message whom' }), rule = 'Claude Code to Codex';
+    await rules.getByRole('button', { name: `${rule}: Off`, exact: true }).click();
+    await rules.getByRole('group', { name: rule, exact: true }).getByRole('button', { name: 'Ask me' }).click();
+    await expect(rules.getByText(/Pair your phone first/)).toBeVisible();
+    await go(page, 'Setup');
+    await page.getByRole('button', { name: 'Rename Codex' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('Codex (work)');
+    await page.getByRole('button', { name: 'Save name' }).click();
+    await expect(page.getByRole('switch', { name: 'Codex (work) can be messaged' })).toBeVisible();
     // The id Setup gives this account's sign-in has a colon in it. Only look: pressing it opens a real sign-in.
     const { body } = await call('GET', '/v1/setup');
-    expect(body.items.some((i) => i.id === 'codex:codex-1')).toBe(true);
-    const work = page.getByRole('region', { name: 'Codex (work)' });
-    await work.getByRole('button', { name: 'Remove', exact: true }).click();
-    await work.getByRole('button', { name: 'Remove Codex (work)' }).click();
-    await expect(page.getByText('No agents are added yet')).toBeVisible();
+    const found = body.items.find((i) => i.id === 'codex')?.found === true; // the server lists accounts only where Codex is installed
+    expect(body.items.some((i) => i.id === 'codex:codex-1')).toBe(found);
+    const remove = page.getByRole('button', { name: 'Remove Codex (work)', exact: true });
+    await remove.click(); // asks once more, with a button that has the same name
+    await expect(page.getByRole('button', { name: 'Keep it' })).toBeFocused();
+    await remove.click();
+    await expect(page.getByText('No agents yet')).toBeVisible();
     expect((await call('GET', '/v1/state')).body.hub.agents).toEqual({});
   });
 });
@@ -100,5 +105,35 @@ test('several changes at once, the clock and connecting others, as the apps expe
     expect((await call('POST', '/v1/change', { changes: [off('codex-3'), { op: 'agent_remove', name: 'nobody' }] })).status).toBe(400);
     expect(Object.keys((await call('GET', '/v1/state')).body.hub.agents)).toEqual(['codex-1', 'codex-2']); // all or nothing
     // Never call /v1/connect here: it writes to the settings of the Codex that is really installed.
+  });
+});
+
+test('hooks, messages and rules for your own windows, as the pages expect them', async () => {
+  test.setTimeout(60_000);
+  await withServer(async ({ page, dir, call }) => {
+    const { body } = await call('GET', '/v1/state');
+    test.skip(!('hooks' in body), "this server doesn't have them yet");
+    expect(body.hooks.map((h) => h.app).sort()).toEqual(['claude-code', 'codex']);
+    for (const h of body.hooks) {
+      expect(h.file.startsWith(dir), 'only the throwaway home').toBe(true);
+      expect(h.ours.map((o) => [o.id, o.installed])).toEqual([['check', false], ['messages', false]]);
+      for (const id of ['check', 'messages']) expect((await call('GET', `/v1/hooks/${h.app}/${id}`)).body).toMatchObject({ file: h.file, entry: expect.stringContaining('hook') });
+    }
+    expect(Object.keys(body.hub.windows).sort()).toEqual(['claude-code', 'codex']);
+    expect(body.hub.talk).toEqual({});
+    expect(body.hub.limits.messages).toBeGreaterThan(0);
+
+    await go(page, 'Permissions');
+    const into = page.getByRole('region', { name: 'Into windows you have open' }), rule = 'Grok bot to your Claude Code window';
+    await into.getByRole('button', { name: `${rule}: Off`, exact: true }).click();
+    await into.getByRole('group', { name: rule, exact: true }).getByRole('button', { name: 'Ask me' }).click();
+    await expect(into.getByText(/Pair your phone first/)).toBeVisible();
+    // Stricter is done at once, and the page shows what the server then says.
+    const own = page.getByRole('region', { name: 'What Claude Code and Codex may do in your own windows' });
+    await own.getByRole('button', { name: /^Codex, Run commands: / }).click();
+    await own.getByRole('group', { name: 'Codex, Run commands', exact: true }).getByRole('button', { name: 'Off' }).click();
+    await expect(own.getByRole('button', { name: 'Codex, Run commands: Off', exact: true })).toBeVisible();
+    expect((await call('GET', '/v1/state')).body.hub.windows.codex.run).toBe('deny');
+    expect((await call('POST', '/v1/change', { op: 'talk_set', sender: '@grok', receiver: '@codex', mode: 'allow' })).status).toBe(400);
   });
 });

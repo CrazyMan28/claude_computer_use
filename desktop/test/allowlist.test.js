@@ -13,6 +13,9 @@ const yes = [
   ['POST', '/v1/change', { op: 'lock' }], ['POST', '/v1/remote', { on: true, minutes: 60 }],
   ['POST', '/v1/screen', { on: true, level: 'look', minutes: 5 }],
   ['POST', '/v1/remote/pairing', {}], ['POST', '/v1/remote/disconnect', {}],
+  ['POST', '/v1/change', { op: 'talk_set', sender: '@grok', receiver: '@codex', mode: 'ask' }], ['POST', '/v1/change', { op: 'window_rules', app: 'codex', run: 'deny' }],
+  ['GET', '/v1/hooks/claude-code/check'], ['GET', '/v1/hooks/codex/messages'],
+  ['POST', '/v1/hooks', { app: 'codex', hook: 'check', on: true }], ['POST', '/v1/hooks', { app: 'claude-code', hook: 'messages', on: false }],
 ];
 const no = [
   ['POST', '/v1/requests/req_x/resolve', {}], ['POST', '/v1/pair', {}], ['POST', '/v1/login', {}], ['POST', '/v1/login/challenge', {}],
@@ -27,6 +30,9 @@ const no = [
   ['POST', '/v1/change', { changes: [] }], ['POST', '/v1/change', { changes: [{ op: 'hub' }, { op: 'client_add', name: 'x' }] }], ['POST', '/v1/change', { changes: 'hub' }],
   ['POST', '/v1/change', { op: 'hub', changes: [{ op: 'client_add' }] }], ['POST', '/v1/change', { changes: Array(21).fill({ op: 'lock' }) }], ['POST', '/v1/change', { changes: [null] }],
   ['POST', '/v1/connect', { name: 'evil' }], ['POST', '/v1/connect'], ['POST', '/v1/connect', { name: 'codex', path: 'x' }], ['POST', '/v1/connect', { name: 'codex', on: 'no' }],
+  ['GET', '/v1/hooks'], ['GET', '/v1/hooks/forge/check'], ['GET', '/v1/hooks/codex/other'], ['GET', '/v1/hooks/codex/check/x'], ['GET', '/v1/hooks/codex/check?x=1'], ['POST', '/v1/hooks/codex/check', {}],
+  ['POST', '/v1/hooks'], ['POST', '/v1/hooks', { app: 'codex', hook: 'check' }], ['POST', '/v1/hooks', { app: 'forge', hook: 'check', on: true }], ['POST', '/v1/hooks', { app: 'codex', hook: 'x', on: true }],
+  ['POST', '/v1/hooks', { app: 'codex', hook: 'check', on: 'yes' }], ['POST', '/v1/hooks', { app: 'codex', hook: 'check', on: true, entry: 'rm' }],
   // The page gets a run's changes from the app, which shows or saves them, never from the server itself.
   ['GET', '/v1/runs/run_x/patch'],
 ];

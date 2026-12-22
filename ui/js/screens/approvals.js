@@ -1,48 +1,31 @@
 import { h } from '../dom.js';
-import { preview, runCounts, requestTitle, timeLeft } from '../view.js';
-import { signal, status, text } from '../parts.js';
+import { toolMode, tierMode } from '../rules.js';
+import { hm, kindWords, own, preview, requestTitle, saysAll, TIER, timeLeft, visible, WORD } from '../view.js';
+import { code, icon, text } from '../parts.js';
 
+/** The phone's first page. Saying yes or no happens in the phone's own screen, which shows and signs the request. */
 export default function approvals(c) {
-  const list = c.waiting, n = list.length;
-  return [
-    h('h1', {}, n ? `${n} request${n > 1 ? 's are' : ' is'} waiting` : 'Nothing is waiting'),
-    !n && h('p', { class: 'lead' }, 'When an agent needs your OK, it shows up here and on your phone.'),
-    !c.st.phones.length && h('div', { class: 'banner' }, h('div', {}, h('strong', {}, 'No phone is paired'), h('p', {}, 'Approving needs your fingerprint on a paired phone. Until then, agents can only do what is already allowed.')), h('a', { class: 'button', href: '#setup' }, 'Pair a phone')),
-    n > 0 && h('ul', { class: 'requests' }, list.map((r) => h('li', { key: r.id }, c.phone ? onPhone(c, r) : onDesktop(c, r)))),
-    c.s.notes.has('deny') && status(c, 'deny'),
-    now(c),
-  ];
+  const list = c.waiting, open = list.find((r) => r.id === c.ui.open) || list[0];
+  if (!list.length) return h('section', { class: 'calm' }, h('h2', { class: 'big' }, 'Nothing is waiting'), h('p', { class: 'lead' }, 'When something needs your OK, your phone pings and it shows up here.'));
+  return h('div', { class: 'stack' }, list.map((r) => (r === open ? card(c, r) : h('button', { class: 'rq', key: r.id, 'aria-expanded': 'false', on: { click: () => c.set({ open: r.id }, `rq-${r.id}`) } },
+    h('span', { class: 'tx' }, h('b', {}, requestTitle(c.st, r)), h('span', { class: 'sb' }, [kindWords(r), timeLeft(r.expires, c.now)].filter(Boolean).join(', '))), icon('down', true)))));
 }
 
-const left = (c, r) => { const t = timeLeft(r.expires, c.now); return t && h('span', { class: 'left' }, t); };
+const typed = ['tool', 'window_tool', 'hook_on', 'hook_off']; // what these say is a command or a file, not a sentence
 
-function onPhone(c, r) {
-  return [
-    h('button', { class: 'request', on: { click: () => c.ccu.openApproval(r.id) } }, signal('ask', 34),
-      h('span', {}, h('b', {}, requestTitle(c.st, r)), left(c, r)), h('span', { class: 'go' }, 'Read it')),
-    r.kind === 'grok_sign_in' && h('button', { class: 'under', on: { click: () => c.ccu.openSignIn() } }, "Enter Grok's code"),
-  ];
+function facts(c, r, p) {
+  const can = r.kind === 'agent_start' && own(c.st.hub?.agents || {}, r.target)?.can, tier = r.kind === 'tool' && own(c.st.tools, r.target), client = own(c.st.clients, r.actor), mode = tier && client && (toolMode(client, r.target) === 'default' ? tierMode(client, tier) : toolMode(client, r.target));
+  return [p?.project && [r.kind === 'window_tool' ? 'Folder' : 'Project', text(p.project)], r.kind === 'tool' && ['Tool', code(r.target)], tier && own(TIER, tier) && ['Group', `${TIER[tier].name}${mode ? `, set to ${WORD[mode]}` : ''}`], Array.isArray(can) && can.length > 0 && ['It can', can.map((x, i) => h('p', { key: i }, text(x)))], p?.minutes && ['Time limit', hm(p.minutes * 60)]].filter(Boolean);
 }
 
-function onDesktop(c, r) {
-  const p = preview(r);
-  return h('article', { class: 'request' }, signal('ask', 34),
-    h('div', {}, h('h2', {}, requestTitle(c.st, r)),
-      h('p', { class: 'facts' }, left(c, r), p?.project && h('span', {}, 'Project ', text(p.project))),
-      p?.message && h('div', { class: 'message', tabindex: '0', role: 'group', 'aria-label': 'Message preview' }, text(p.message))),
-    h('div', { class: 'act' }, h('p', {}, 'Approve on your phone'),
-      h('button', { 'aria-label': `Deny: ${requestTitle(c.st, r)}`, disabled: c.offline || c.s.busy.has('deny'), on: { click: () => c.s.ask('deny', 'POST', `/v1/requests/${encodeURIComponent(r.id)}/deny`) } }, 'Deny')));
-}
-
-function now(c) {
-  const { hub, remote, screen, runs, locked } = c.st, working = runs.some((r) => ['starting', 'working'].includes(r.status));
-  const rows = [
-    ['access', 'Agent hub', hub?.enabled, !hub ? 'Not in this version' : locked ? 'Stopped' : hub.enabled ? (hub.running === false ? "On, but it isn't running" : 'On') : 'Off'],
-    ['runs', 'Runs', working, runCounts(c.st)],
-    ['access', 'Remote access', remote?.on, remote?.on ? `On, ${timeLeft(remote.until, c.now)}` : 'Off'],
-    ['access', 'Screen control', screen?.on, screen?.on ? `${screen.level === 'control' ? 'Click and type' : 'Look only'}, ${timeLeft(screen.until, c.now)}` : 'Off'],
-    hub?.reduced_protection && ['access', 'Reduced protection', true, 'On'],
-  ].filter(Boolean);
-  return h('section', { class: 'now', 'aria-labelledby': 'h-now' }, h('h2', { id: 'h-now' }, 'Right now'),
-    h('ul', {}, rows.map(([to, name, on, words]) => h('li', { key: name }, h('a', { href: `#${to}` }, signal(on && !locked ? 'allow' : 'off', 28), h('b', {}, name), h('span', {}, words))))));
+function card(c, r) {
+  const p = preview(r), title = requestTitle(c.st, r), signIn = r.kind === 'grok_sign_in', said = !signIn && !saysAll(c.st, r) && p?.message, list = facts(c, r, p);
+  return h('section', { class: 'ask0', key: r.id, 'aria-labelledby': `rq-${r.id}` },
+    h('div', { class: 'kd' }, h('span', {}, kindWords(r)), h('span', { class: 'left' }, timeLeft(r.expires, c.now))),
+    h('h2', { id: `rq-${r.id}`, tabindex: '-1' }, title),
+    signIn && h('p', {}, "Type the code from Grok's own page. If you didn't start this yourself just now, deny it."),
+    said && (typed.includes(r.kind) ? h('pre', {}, text(said)) : h('p', { class: 'q' }, text(said))),
+    list.length > 0 && h('dl', {}, list.map(([k, v]) => [h('dt', { key: k }, k), h('dd', { key: `${k}-is` }, v)])),
+    h('div', { class: 'acts' }, signIn && h('button', { class: 'btn y', key: 'code', on: { click: () => c.ccu.openSignIn() } }, 'Enter the code'),
+      h('button', { class: `btn${signIn ? '' : ' y'}`, key: 'open', 'aria-label': `Approve or deny: ${visible(title)}`, on: { click: () => c.ccu.openApproval(r.id) } }, 'Approve or deny')));
 }

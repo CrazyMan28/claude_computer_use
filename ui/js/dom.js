@@ -28,6 +28,8 @@ function setProps(el, next, prev) {
     if (/^on|^style$|^srcdoc$|html$/i.test(name)) throw new Error(`refused attribute ${name}`);
     if (name === 'href' && !String(b ?? '#').startsWith('#')) throw new Error('refused link');
     if (name === 'value') el.value = b ?? '';
+    // Sizes and places in px, and nothing but numbers. The page's rules allow no style attribute.
+    else if (name === 'box') for (const k of Object.keys({ ...a, ...b })) el.style.setProperty(k, Number.isFinite(b?.[k]) ? `${b[k]}px` : '');
     // A button that turns off while it has the focus stays focusable, or the keyboard would lose its place.
     else if (name === 'disabled' && el.tagName === 'BUTTON') { const held = Boolean(b) && el === document.activeElement; el.toggleAttribute('disabled', Boolean(b) && !held); if (held) el.setAttribute('aria-disabled', 'true'); else el.removeAttribute('aria-disabled'); }
     else if (b === null || b === undefined || b === false) el.removeAttribute(name);

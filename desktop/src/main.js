@@ -1,7 +1,7 @@
 // The desktop app: one locked-down window, a tray icon, and the only code
 // that holds the desktop token.
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, protocol, session, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, protocol, session, Tray } from 'electron';
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -36,7 +36,7 @@ function run(normalize, requestTitle, waitingNow) {
   function notify({ title, body }) {
     if (!Notification.isSupported()) return;
     const n = new Notification({ title, body, icon: asset('icon.png') });
-    n.on('click', () => show('approvals'));
+    n.on('click', show); // what waits is at the top of every page
     n.show();
   }
 
@@ -110,7 +110,7 @@ function run(normalize, requestTitle, waitingNow) {
 
   function open(hidden) {
     win = new BrowserWindow({
-      width: 1180, height: 820, minWidth: 380, minHeight: 520, show: false, title: 'ccu', icon: asset('icon.png'), backgroundColor: '#12254a', autoHideMenuBar: true,
+      width: 1180, height: 820, minWidth: 640, minHeight: 520, show: false, title: 'ccu', icon: asset('icon.png'), backgroundColor: '#1f1e1c', autoHideMenuBar: true,
       webPreferences: { preload: join(import.meta.dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: false, devTools: !app.isPackaged, spellcheck: false },
     });
     if (!hidden) win.once('ready-to-show', () => win.show());
@@ -118,8 +118,7 @@ function run(normalize, requestTitle, waitingNow) {
     win.webContents.on('render-process-gone', () => { if (!quitting) setTimeout(() => win.loadURL(HOME), 1000); });
     win.loadURL(HOME);
   }
-  function show(screen) {
-    if (screen) win.loadURL(`${HOME}#${screen}`);
+  function show() {
     if (win.isMinimized()) win.restore();
     win.show(); win.focus();
   }
@@ -137,7 +136,7 @@ function run(normalize, requestTitle, waitingNow) {
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: words, enabled: false },
       { type: 'separator' },
-      { label: 'Open ccu', click: () => show() },
+      { label: 'Open ccu', click: show },
       { label: 'Stop everything', enabled: connected && !state?.locked, click: stopAll },
       { type: 'separator' },
       { label: 'Quit this app', click: () => { quitting = true; app.quit(); } },
@@ -156,6 +155,7 @@ function run(normalize, requestTitle, waitingNow) {
   app.whenReady().then(() => {
     app.setAppUserModelId('com.crazyman28.ccu');
     Menu.setApplicationMenu(null);
+    nativeTheme.themeSource = 'dark'; // the page is, so its title bar and dialogs are too
     const s = session.defaultSession;
     s.setPermissionRequestHandler((_wc, _p, done) => done(false));
     s.setPermissionCheckHandler(() => false);
@@ -170,7 +170,7 @@ function run(normalize, requestTitle, waitingNow) {
     });
     open(process.argv.includes('--hidden'));
     tray = new Tray(nativeImage.createFromPath(asset('tray-off.png')));
-    tray.on('click', () => show());
+    tray.on('click', show);
     paintTray();
     client.start();
     powerMonitor.on('resume', () => client.retryNow());

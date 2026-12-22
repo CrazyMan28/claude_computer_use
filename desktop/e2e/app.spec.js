@@ -10,7 +10,10 @@ test('the desktop app shows the server, keeps the key, and stays shut in', async
   const s = await fakeServer(), app = await open(s);
   try {
     const page = await app.firstWindow();
-    await expect(page.getByRole('heading', { name: '1 request is waiting' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
+    await expect(page.getByRole('region', { name: '1 waiting on your phone' })).toContainText('Grok bot wants to message Claude Code');
+    // The frame around the page is dark too, and the window can't be made too narrow for it.
+    expect(await app.evaluate(({ BrowserWindow, nativeTheme }) => { const [w] = BrowserWindow.getAllWindows(); return [w.getBackgroundColor().toLowerCase(), w.getMinimumSize()[0], nativeTheme.themeSource]; })).toEqual(['#1f1e1c', 640, 'dark']);
     expect(page.url()).toMatch(/^app:\/\/ccu\//);
     expect(s.seen.some((q) => q.url === '/v1/events')).toBe(true);
     expect(s.seen.every((q) => !q.headers.origin && q.headers.host === `127.0.0.1:${s.port}`)).toBe(true);
@@ -71,8 +74,8 @@ test("a run's changes are saved byte for byte where the owner says, and only pla
       globalThis.to = to;
       return clipboard.writeText === copy;
     }, file)).toBe(true);
-    await page.getByRole('navigation').getByRole('link', { name: 'Runs' }).click();
-    await page.getByRole('link', { name: /home lab/ }).click();
+    await page.getByRole('navigation').getByRole('link', { name: 'Activity' }).click();
+    await page.getByRole('link', { name: 'Open: Codex (work) on home lab' }).click();
     await page.getByRole('button', { name: 'See the changes' }).click();
     await expect(page.getByRole('region', { name: 'Changes' })).toContainText('diff --git a/x b/x');
     const save = page.getByRole('button', { name: 'Save the changes' });
@@ -86,11 +89,30 @@ test("a run's changes are saved byte for byte where the owner says, and only pla
     expect(s.patch.equals(readFileSync(file))).toBe(true);
     expect(await app.evaluate(() => globalThis.asked[1])).toMatch(/home-lab-run_1\.patch$/);
     await page.getByRole('button', { name: 'Copy the command' }).click();
-    await expect(page.getByText('Copied')).toBeVisible();
+    await expect(page.getByText('The command is copied')).toBeVisible();
     const call = (path, body) => page.evaluate(([p, b]) => ccu.call('POST', p, b).then((r) => r.status), [path, body]);
     for (const text of ['', 'a\nb', 'a\rb', 'a\u0000b', 'x'.repeat(5000), 5, null]) expect(await call('/host/copy', { text })).toBe(400);
     expect((await app.evaluate(() => globalThis.copied)).map((t) => t.startsWith('git apply '))).toEqual([true]);
     for (const run of ['../state', 'a/b', null]) expect(await call('/host/patch/save', { run })).toBe(403);
     expect(await page.evaluate(() => ccu.call('GET', '/v1/runs/run_1/patch').then((r) => r.status))).toBe(403);
+  } finally { await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {}); s.close(); }
+});
+
+test('a hook goes from its button to the server, and waits there for the phone', async () => {
+  const s = await fakeServer();
+  s.state.requests = [];
+  const app = await open(s);
+  try {
+    const page = await app.firstWindow();
+    await page.getByRole('navigation').getByRole('link', { name: 'Hooks' }).click();
+    await page.getByRole('button', { name: 'Install Incoming messages in Codex' }).click();
+    await expect(page.getByRole('dialog')).toContainText('ccu hook messages');
+    await page.getByRole('dialog').getByRole('button', { name: 'Install' }).click();
+    await expect(page.getByRole('region', { name: 'Codex' })).toContainText('Waiting for your phone');
+    expect(s.seen.filter((q) => q.method === 'POST').map((q) => [q.url, JSON.parse(q.body)])).toEqual([['/v1/hooks', { app: 'codex', hook: 'messages', on: true }]]);
+    // Only the two hooks ccu has, and only for the two apps that have hooks.
+    const call = (...x) => page.evaluate((y) => ccu.call(...y).then((r) => r.status), x);
+    expect(await call('POST', '/v1/hooks', { app: 'codex', hook: 'other', on: true })).toBe(403);
+    expect(await call('GET', '/v1/hooks/forge/check')).toBe(403);
   } finally { await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {}); s.close(); }
 });
