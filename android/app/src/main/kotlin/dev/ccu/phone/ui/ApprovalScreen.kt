@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -146,7 +147,7 @@ private fun Request(state: ApprovalState.Ready, now: Double, on: ApprovalActions
             HorizontalDivider(Modifier.padding(top = 9.dp), color = if (!low && scroll.canScrollBackward) palette.edge else Color.Transparent)
             Column((if (low) Modifier else Modifier.weight(1f, fill = false).then(scrolls)).padding(top = 4.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text(Names.title(r.kind, r.actor, r.target), Modifier.semantics { heading() }, color = palette.ink, style = MaterialTheme.typography.titleLarge)
+                Text(Names.title(r, exact = true), Modifier.semantics { heading() }, color = palette.ink, style = MaterialTheme.typography.titleLarge)
                 r.warnings.forEach { WarningPlate(it) }
                 Message(r)
                 Facts(r, state.computer)
@@ -167,7 +168,7 @@ private fun WarningPlate(w: Warning) {
         Warning.REMOTE -> "This opens a door from the internet" to
             "ccu's public address goes online so Grok bot can reach it. Only approve it if you just asked for it."
         Warning.PHONE -> "That phone could approve everything" to
-            "It would have the same power as this one. Check that the key shown below matches the one on the other phone."
+            "It would have the same power as this one. Compare the check code below with the one on the other phone. Approve only if they are the same."
         Warning.REDUCED -> "This takes a protection away" to
             "Agents would run under your own account. One that goes wrong could read or change anything you can, and ccu itself. Only approve it if you just asked for it."
         Warning.WITHOUT_ASKING -> "This will run without asking you" to
@@ -193,10 +194,11 @@ private fun WarningPlate(w: Warning) {
 private fun Facts(r: ApprovalRequest, computer: String) = Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
     val between = r.kind == Kind.AGENT_MESSAGE
     // The plain words are this app's own. The name and run or window next to them are what the computer sent.
-    fun exact(name: String, id: String) = if (id in r.limits) "$name, ${shown(r.limits[id])}" else name
+    // Nobody to answer is sent as an empty id.
+    fun exact(name: String, id: String) = if (id !in r.limits || r.limits[id] == "") name else "$name, ${shown(r.limits[id])}"
     if (between) {
-        Fact("From", Names.talker(r.actor), exact(r.actor, "from"))
-        Fact("To", Names.talker(r.target), exact(r.target, "to"))
+        Fact("From", Names.talker(r.actor, r.labels), exact(r.actor, "from"))
+        Fact("To", Names.talker(r.target, r.labels), exact(r.target, "to"))
     } else {
         Fact("From", r.actor)
         Fact(when (r.kind) {
@@ -211,7 +213,11 @@ private fun Facts(r: ApprovalRequest, computer: String) = Column(verticalArrange
     if (r.project.isNotEmpty()) Fact(if (r.kind == Kind.WINDOW_TOOL) "Folder" else "Project", r.project)
     for ((k, v) in r.limits) when {
         between && (k == "from" || k == "to") -> Unit // shown above
+        k == "changes" && r.changes != null -> Unit // in the title
+        // Those of the two sides are in the title.
+        k == "labels" -> r.labels.filterKeys { it != r.actor && it != r.target }.takeIf { it.isNotEmpty() }?.let { Fact("Other names", Json.write(it)) }
         k == "minutes" -> Fact("Time limit", if (v == 1L) "1 minute" else "${shown(v)} minutes")
+        k == "started_by" -> if (v is String && v.isNotEmpty()) Fact("Started by", Names.actor(v), v.takeIf { it != Names.actor(v) }) else Fact("Started by", Json.write(v))
         else -> Fact(k, shown(v))
     }
     Fact("Computer", computer)
@@ -222,14 +228,19 @@ private fun shown(limit: Any?): String = limit as? String ?: Json.write(limit)
 @Composable
 private fun Message(r: ApprovalRequest) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     val message = r.message
-    if (remember(message) { VisibleText.pieces(message).any { it.hidden } }) Notice("This message has hidden characters. They are marked in yellow.")
+    val marked = remember(message) { VisibleText.pieces(message).filter { it.hidden } }
+    if (marked.any { !it.gap }) Notice("This message has hidden characters. They are marked in yellow.")
+    if (marked.any { it.gap }) Notice("This message has long empty gaps. They are marked in yellow.")
     if (remember(message) { VisibleText.hasRightToLeft(message) }) {
         Notice("This message has right-to-left letters, so parts of it may show in a different order than they are stored.")
     }
-    when (r.kind) {
-        Kind.TOOL, Kind.AGENT_ASK, Kind.WINDOW_TOOL, Kind.HOOK_ON, Kind.HOOK_OFF ->
-            Box(Modifier.fillMaxWidth().background(palette.well, MaterialTheme.shapes.extraSmall).padding(horizontal = 14.dp, vertical = 12.dp)) { Words(message, MessageStyle) }
-        else -> Words(message, ProseStyle)
+    Text(Names.wrote(r, exact = true), color = palette.waitingSoft, style = MaterialTheme.typography.bodyMedium)
+    // Whatever is in the box, nothing of it is drawn outside, so it can't be taken for the words around it.
+    Box(Modifier.testTag("box").fillMaxWidth().clip(MaterialTheme.shapes.extraSmall).background(palette.well).padding(horizontal = 14.dp, vertical = 12.dp)) {
+        when (r.kind) {
+            Kind.TOOL, Kind.AGENT_ASK, Kind.WINDOW_TOOL, Kind.HOOK_ON, Kind.HOOK_OFF -> Words(message, MessageStyle)
+            else -> Words(message, ProseStyle)
+        }
     }
 }
 

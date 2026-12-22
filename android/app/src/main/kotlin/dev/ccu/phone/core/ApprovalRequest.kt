@@ -5,22 +5,22 @@ class BadRequest(message: String) : Exception(message)
 
 enum class Warning { SCREEN_CONTROL, REMOTE, PHONE, REDUCED, WITHOUT_ASKING, YOUR_WINDOW, SETTINGS_FILE }
 
-/** [does] completes "Grok bot wants to ...", and [label] is the small line above it, the same as in ui/js/view.js. */
-enum class Kind(val wire: String, val does: String, val label: String) {
-    TOOL("tool", "use a tool", "Use this computer"),
-    CHANGE("change", "change permissions", "Permission change"),
-    AGENT_START("agent_start", "start an agent", "Message"),
-    AGENT_SEND("agent_send", "text an agent", "Message"),
-    AGENT_ASK("agent_ask", "do something that needs your OK", "Needs your OK"),
-    AGENT_MESSAGE("agent_message", "send a message", "Message"),
-    WINDOW_TOOL("window_tool", "use a tool in a window you opened", "Your own window"),
-    HOOK_ON("hook_on", "add a hook to a settings file", "Hook"),
-    HOOK_OFF("hook_off", "take a hook out of a settings file", "Hook"),
-    PAIR_PHONE("pair_phone", "add another phone", "New phone"),
-    REMOVE_PHONE("remove_phone", "remove a phone", "Remove a phone"),
-    REMOTE_ON("remote_on", "turn on remote access", "Internet access"),
-    SCREEN_ON("screen_on", "turn on screen control", "Screen access"),
-    GROK_SIGN_IN("grok_sign_in", "sign in as Grok bot", "Sign in");
+/** [label] is the small line above the title, the same as in ui/js/view.js. */
+enum class Kind(val wire: String, val label: String) {
+    TOOL("tool", "Use this computer"),
+    CHANGE("change", "Permission change"),
+    AGENT_START("agent_start", "Message"),
+    AGENT_SEND("agent_send", "Message"),
+    AGENT_ASK("agent_ask", "Needs your OK"),
+    AGENT_MESSAGE("agent_message", "Message"),
+    WINDOW_TOOL("window_tool", "Your own window"),
+    HOOK_ON("hook_on", "Hook"),
+    HOOK_OFF("hook_off", "Hook"),
+    PAIR_PHONE("pair_phone", "New phone"),
+    REMOVE_PHONE("remove_phone", "Remove a phone"),
+    REMOTE_ON("remote_on", "Internet access"),
+    SCREEN_ON("screen_on", "Screen access"),
+    GROK_SIGN_IN("grok_sign_in", "Sign in");
 
     companion object {
         fun of(wire: String): Kind? = entries.find { it.wire == wire }
@@ -52,6 +52,13 @@ data class ApprovalRequest(
             Kind.HOOK_OFF -> listOfNotNull(Warning.WITHOUT_ASKING.takeUnless { target.endsWith("/messages") }, Warning.SETTINGS_FILE)
             else -> emptyList()
         }
+
+    /** The owner's own names for the agents this is about, by their real names. [parse] checked that they are text. */
+    @Suppress("UNCHECKED_CAST")
+    val labels: Map<String, String> get() = limits["labels"] as Map<String, String>? ?: emptyMap()
+
+    /** How many changes [message] asks for, one in each line. Null if the request doesn't clearly say. */
+    val changes: Long? get() = (limits["changes"] as? Long)?.takeIf { it > 0 && kind == Kind.CHANGE }
 
     companion object {
         const val MAX_MESSAGE = 8000
@@ -88,6 +95,7 @@ data class ApprovalRequest(
             if (message.codePointCount(0, message.length) > MAX_MESSAGE) throw BadRequest("This message is too long to show.")
             @Suppress("UNCHECKED_CAST")
             val limits = o["limits"] as? Map<String, Any?> ?: throw BadRequest("This request has bad limits.")
+            if ("labels" in limits && (limits["labels"] as? Map<*, *>)?.values?.all { it is String } != true) throw BadRequest("This request has bad labels.")
             val created = time("created")
             val expires = time("expires")
             if (created > expires) throw BadRequest("This request has impossible times.")

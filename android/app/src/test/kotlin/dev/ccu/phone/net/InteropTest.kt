@@ -5,6 +5,7 @@ import dev.ccu.phone.core.Decision
 import dev.ccu.phone.core.Json
 import dev.ccu.phone.core.Kind
 import dev.ccu.phone.core.Signing
+import dev.ccu.phone.core.Warning
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -92,7 +93,7 @@ class InteropTest {
         val id = ask(message)
 
         val waiting = phone.api.waiting().single()
-        assertEquals(listOf(id, "agent_start", "grok"), listOf(waiting.id, waiting.kind, waiting.actor))
+        assertEquals(listOf(id, "Grok bot wants to message the agent claude"), listOf(waiting.id, waiting.title))
         val raw = phone.api.raw(id)!!
         val r = ApprovalRequest.parse(raw, computer, id, System.currentTimeMillis() / 1000.0)
         assertEquals(message, r.message)
@@ -141,10 +142,23 @@ class InteropTest {
         val asked = Json.parse(phone.api.call("POST", "/v1/change", """{"op":"unlock"}""").text) as Map<*, *>
         assertEquals("awaiting_approval", asked["status"])
         val id = asked["id"] as String
+        assertEquals("Unlock ccu, so agents can work again", phone.api.waiting().single().title)
         val raw = phone.api.raw(id)!!
         assertEquals("change", ApprovalRequest.parse(raw, computer, id, System.currentTimeMillis() / 1000.0).kind.wire)
         phone.api.resolve(id, Decision.APPROVE, phone.approval.sign(Signing.approvalInput(Decision.APPROVE, raw)))
         assertEquals(false, pc("do" to "locked")["locked"])
+    }
+
+    /** The red warning is found by the computer's words, so this uses its own. */
+    @Test fun `a change that ends the asking is called what it does, and warns`() = runBlocking {
+        val phone = first()
+        fun change(vararg fields: Pair<String, Any?>) = runBlocking { Json.parse(phone.api.call("POST", "/v1/change", Json.write(mapOf(*fields))).text) as Map<*, *> }
+        assertEquals("done", change("op" to "window_rules", "app" to "claude-code", "run" to "ask")["status"])
+        val id = change("op" to "window_rules", "app" to "claude-code", "run" to "allow")["id"] as String
+        val r = (phone.api.load(id, computer) as Loaded.Ready).request
+        assertEquals("Let your Claude Code windows run commands and everything else WITHOUT asking you", phone.api.waiting().single().title)
+        assertEquals(1L, r.changes)
+        assertEquals(listOf(Warning.WITHOUT_ASKING), r.warnings)
     }
 
     @Test fun `a second phone waits for the first one`() = runBlocking {
@@ -156,7 +170,7 @@ class InteropTest {
         assertEquals("awaiting_approval" to null, pairing.status(wait.poll))
         val id = one.api.waiting().single().id
         val raw = one.api.raw(id)!!
-        assertTrue(ApprovalRequest.parse(raw, computer, id, System.currentTimeMillis() / 1000.0).message.contains(wait.mark))
+        assertTrue(ApprovalRequest.parse(raw, computer, id, System.currentTimeMillis() / 1000.0).message.contains("(check code ${wait.mark})"))
         one.api.resolve(id, Decision.APPROVE, one.approval.sign(Signing.approvalInput(Decision.APPROVE, raw)))
         val (status, device) = pairing.status(wait.poll)
         assertEquals("approved", status)
@@ -218,7 +232,7 @@ class InteropTest {
 
     @Test fun `the page can allow connecting and sign Grok out, with or without a body`() = runBlocking {
         val phone = first()
-        assertEquals("Turn remote access on first", (Json.parse(phone.api.call("POST", "/v1/remote/pairing").text) as Map<*, *>)["error"])
+        assertEquals("Open internet access first", (Json.parse(phone.api.call("POST", "/v1/remote/pairing").text) as Map<*, *>)["error"])
         pc("do" to "open_remote")
         for (body in listOf(null, "{}")) assertEquals(200, phone.api.call("POST", "/v1/remote/pairing", body).status)
         assertEquals(true, pc("do" to "remote_state")["pairing"])

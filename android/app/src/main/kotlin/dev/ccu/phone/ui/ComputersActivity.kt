@@ -33,7 +33,7 @@ import dev.ccu.phone.bg.PingService
 import dev.ccu.phone.data.Computer
 import dev.ccu.phone.data.Computers
 
-class ComputersActivity : SecureActivity() {
+class ComputersActivity : SecureActivity(ignoreCovered = false) {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = CcuApp.of(this)
@@ -59,7 +59,8 @@ fun ComputersScreen(computers: Computers, status: Link.Status, use: (Computer) -
     var removing by remember { mutableStateOf<Computer?>(null) }
     Title("Computers")
     if (computers.list.isEmpty()) Body("This phone isn't paired with a computer yet.")
-    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // Whoever loses their only computer can't stop anything either, until they pair again.
+    Column(Modifier.uncoveredOnly().selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for (c in computers.list) {
             val active = c.key == computers.activeKey
             Plate {
@@ -83,7 +84,7 @@ fun ComputersScreen(computers: Computers, status: Link.Status, use: (Computer) -
     MainButton("Pair with a computer", pair, Modifier.fillMaxWidth())
     if (computers.list.isNotEmpty()) {
         Heading("Hearing about requests")
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(computers.pings, role = Role.Switch, onValueChange = pings),
+        Row(Modifier.uncoveredOnly().fillMaxWidth().heightIn(min = 52.dp).toggleable(computers.pings, role = Role.Switch, onValueChange = pings),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(Modifier.weight(1f)) {
                 Text("Ring when a request comes in", color = palette.ink, style = MaterialTheme.typography.labelLarge)
@@ -98,7 +99,7 @@ fun ComputersScreen(computers: Computers, status: Link.Status, use: (Computer) -
     QuietButton("Close", close, Modifier.fillMaxWidth())
 
     removing?.let { c ->
-        AlertDialog(onDismissRequest = { removing = null }, shape = MaterialTheme.shapes.large,
+        AlertDialog(onDismissRequest = { removing = null }, modifier = Modifier.uncoveredOnly(), shape = MaterialTheme.shapes.large,
             title = { Text("Remove ${c.label}?", color = palette.ink, style = MaterialTheme.typography.titleLarge) },
             text = { Text("This deletes this phone's keys for it, so it can't approve anything there any more. If it is the computer's only phone, nothing can be approved until you pair one again. Also remove this phone in ccu on the computer.",
                 style = MaterialTheme.typography.bodyLarge) },

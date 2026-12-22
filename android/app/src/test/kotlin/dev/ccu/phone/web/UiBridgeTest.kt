@@ -20,8 +20,8 @@ class UiBridgeTest {
     private fun call(method: String, path: String, body: Any? = null) = send("do" to "call", "id" to 7, "method" to method, "path" to path, "body" to body)!!
 
     @Test fun `passes an allowed call on and answers with the same id`() {
-        val r = call("POST", "/v1/change", mapOf("op" to "lock"))
-        assertEquals(listOf(listOf("POST", "/v1/change", """{"op":"lock"}""")), calls)
+        val r = call("POST", "/v1/change", mapOf("op" to "unlock"))
+        assertEquals(listOf(listOf("POST", "/v1/change", """{"op":"unlock"}""")), calls)
         assertEquals(mapOf("id" to 7L, "status" to 200L, "body" to mapOf("ok" to true, "t" to 1790000000.5)), r)
     }
 
@@ -33,11 +33,17 @@ class UiBridgeTest {
         assertTrue(calls.isEmpty())
     }
 
+    @Test fun `a page can't ask for a change that has no switch on the phone`() {
+        for (body in listOf(mapOf("op" to "client_add", "name" to "x"), mapOf("changes" to listOf(mapOf("op" to "hub", "enabled" to true))), null))
+            assertEquals(403L, call("POST", "/v1/change", body)["status"])
+        assertTrue(calls.isEmpty())
+    }
+
     @Test fun `a GET carries no body, and big or odd bodies are refused`() {
         call("GET", "/v1/state", mapOf("a" to 1))
         assertEquals(listOf("GET", "/v1/state", null), calls.single())
-        assertEquals(413L, call("POST", "/v1/change", mapOf("a" to "x".repeat(70_000)))["status"])
-        assertEquals(400L, call("POST", "/v1/change", listOf(1))["status"])
+        assertEquals(413L, call("POST", "/v1/change", mapOf("op" to "hub", "a" to "x".repeat(70_000)))["status"])
+        assertEquals(400L, call("POST", "/v1/stop", listOf(1))["status"])
         assertEquals(1, calls.size)
     }
 

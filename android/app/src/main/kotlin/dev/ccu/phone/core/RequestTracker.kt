@@ -1,6 +1,7 @@
 package dev.ccu.phone.core
 
-data class Waiting(val id: String, val kind: String, val actor: String, val expires: Double)
+/** [title] is the one from [Names.title], so it is safe to show. */
+data class Waiting(val id: String, val title: String, val expires: Double)
 
 /** Works out which requests to announce and which notifications to take back. */
 class RequestTracker {

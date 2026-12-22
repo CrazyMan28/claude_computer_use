@@ -52,6 +52,13 @@ class ApprovalRequestTest {
         for (k in listOf("created", "expires")) for (v in listOf(null, "1100", true)) refused(raw(k to v))
     }
 
+    @Test fun `labels are names for agents, and nothing but text`() {
+        assertEquals(mapOf("codex-1" to "Codex (work)"), parse(raw("limits" to mapOf("labels" to mapOf("codex-1" to "Codex (work)")))).labels)
+        assertEquals(emptyMap<String, String>(), parse(raw()).labels)
+        for (odd in listOf(null, 5, "x", listOf("x"), mapOf("a" to 5), mapOf("a" to null), mapOf("a" to "b", "c" to mapOf("d" to "e"))))
+            refused(raw("limits" to mapOf("labels" to odd)), "labels")
+    }
+
     @Test fun `duplicate keys are refused`() =
         refused(raw().decodeToString().dropLast(1).plus(",\"message\":\"harmless\"}").toByteArray())
 
@@ -101,6 +108,12 @@ class ApprovalRequestTest {
             "Let claude message codex-1 WITHOUT asking you",
             "Claude Code windows: run commands changes from ask to allow",
             "Codex windows: change files changes from deny to allow",
+            // The words since labels came in. The ones above are from an older ccu.
+            "Let Codex click and type WITHOUT asking you",
+            "Let your Claude Code windows run commands and everything else WITHOUT asking you",
+            "music-app: let agents run this WITHOUT asking you: npm test",
+            "Let Codex start and message Codex (work) [codex-1] WITHOUT asking you",
+            "Let Forge connect to ccu, from this computer only. Its key never runs out. It may look at your screen, windows and pages WITHOUT asking you",
         )) {
             assertEquals(m, listOf(Warning.WITHOUT_ASKING), change(m))
             assertEquals(m, listOf(Warning.WITHOUT_ASKING), change("Turn the agent codex-1 on (codex)\n$m\nAllow 3 runs at the same time"))
@@ -109,6 +122,8 @@ class ApprovalRequestTest {
             "Turn the hub on: let agents start and text each other, as set under Agents", "Allow 6 runs at the same time",
             "Let claude message codex-1 after you approve each time", "Allow 40 messages per run",
             "Claude Code windows: run commands changes from deny to ask",
+            "Let Codex click and type, after you approve each time", "Turn on messages between agents, following your rules under Permissions",
+            "Let Forge connect to ccu, from this computer only. Its key never runs out. It may use no tool of this computer until you allow it",
             "Let a new agent, codex, connect from this computer only. Expires: never. Rules: read: ask, control: ask, dangerous: deny"))
             assertEquals(m, emptyList<Warning>(), change(m))
     }

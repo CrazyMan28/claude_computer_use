@@ -44,7 +44,7 @@ class UiBridge(private val call: suspend (String, String, String?) -> Reply, pri
         fun reply(status: Int, body: Any?) = Json.write(mapOf("id" to id, "status" to status, "body" to body))
         fun refuse(status: Int, why: String) = reply(status, mapOf("error" to why))
 
-        if (!BridgeRules.allows(method, path)) return refuse(403, "This can't be done from this screen.")
+        if (!BridgeRules.allows(method, path, body)) return refuse(403, "This can't be done from this screen.")
         val text = if (method == "GET" || body == null) null else {
             if (body !is Map<*, *>) return refuse(400, "expected a JSON object")
             Json.write(body).also { if (it.toByteArray().size > BridgeRules.MAX_BODY) return refuse(413, "too big") }

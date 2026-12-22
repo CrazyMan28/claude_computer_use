@@ -7,7 +7,7 @@ import org.junit.Test
 class BridgeRulesTest {
     @Test fun `the page can use the shared routes`() {
         for ((m, p) in listOf("GET" to "/v1/state", "GET" to "/v1/audit", "GET" to "/v1/audit?limit=200",
-            "POST" to "/v1/change", "GET" to "/v1/requests/req_aB-9", "POST" to "/v1/stop",
+            "GET" to "/v1/requests/req_aB-9", "POST" to "/v1/stop",
             "GET" to "/v1/runs/run_x/output", "GET" to "/v1/runs/run_x/output?after=c1", "GET" to "/v1/runs/run_x/output?after=",
             "POST" to "/v1/runs/run_x/stop", "POST" to "/v1/remote", "POST" to "/v1/screen",
             "POST" to "/v1/remote/pairing", "POST" to "/v1/remote/disconnect"))
@@ -25,6 +25,24 @@ class BridgeRulesTest {
             "POST" to "/v1/connect", "GET" to "/v1/runs/run_x/patch", "POST" to "/v1/hooks", "GET" to "/v1/hooks/codex/check",
             "POST" to "/host/patch/save", "POST" to "/host/copy"))
             assertFalse("$m $p", BridgeRules.allows(m, p))
+    }
+
+    @Test fun `the page can ask for the changes that its switches make, one at a time`() {
+        for (body in listOf(mapOf("op" to "hub", "enabled" to true), mapOf("op" to "unlock"),
+            mapOf("op" to "pair_set", "caller" to "grok", "target" to "codex-1", "mode" to "ask"),
+            mapOf("op" to "client_rules", "name" to "grok", "tiers" to mapOf("read" to "deny"))))
+            assertTrue("$body", BridgeRules.allows("POST", "/v1/change", body))
+    }
+
+    @Test fun `every other kind of change is refused`() {
+        // What the computer knows beyond that, and what nobody knows.
+        for (op in listOf("client_add", "client_remove", "agent_set", "agent_remove", "project_set", "project_remove", "talk_set",
+            "window_rules", "limits", "reduced_protection", "lock", "", "HUB", "hub ", "constructor"))
+            assertFalse(op, BridgeRules.allows("POST", "/v1/change", mapOf("op" to op, "name" to "x")))
+        val hub = mapOf("op" to "hub", "enabled" to true)
+        for (body in listOf(null, emptyMap<String, Any?>(), listOf(hub), "hub", mapOf("op" to null), mapOf("op" to listOf("hub")),
+            mapOf("changes" to listOf(hub)), hub + ("changes" to listOf(mapOf("op" to "client_add")))))
+            assertFalse("$body", BridgeRules.allows("POST", "/v1/change", body))
     }
 
     @Test fun `no trick spelling gets through`() {
