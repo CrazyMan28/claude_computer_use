@@ -21,5 +21,14 @@ object BridgeRules {
         "POST /v1/screen",
     ).map(::Regex)
 
-    fun allows(method: String, path: String): Boolean = "$method $path".let { call -> ROUTES.any { it.matches(call) } }
+    /**
+     * The changes that the page's own switches make on a phone, one at a time. The computer has more, and the
+     * desktop app (desktop/src/allowlist.js) may ask for those.
+     */
+    private val CHANGES = setOf("hub", "pair_set", "client_rules", "unlock")
+
+    fun allows(method: String, path: String, body: Any? = null): Boolean =
+        "$method $path".let { call -> ROUTES.any { it.matches(call) } } && (path != "/v1/change" || isChange(body))
+
+    private fun isChange(body: Any?) = body is Map<*, *> && body["op"] in CHANGES && "changes" !in body
 }
