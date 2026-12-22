@@ -55,7 +55,8 @@ below; `POST /v1/requests/{id}/deny`; `POST /v1/pair/start` -> `{code, expires, 
 host (null if Tailscale is off), port, fingerprint}`; `POST /v1/devices/{id}/remove`;
 `GET /v1/setup` -> `{items:[{id, name, type: cli or app, found, version, signed_in (true, false or null),
 detail, actions:[{id, label, command}]}]}`; `POST /v1/setup/{action id}` -> `{status:"started"}`,
-progress shows up in the next `GET /v1/setup` as `busy` and `last_result`.
+progress shows up in the next `GET /v1/setup` as `busy` and `last_result`;
+`POST /v1/hooks {app, hook, on}` and `GET /v1/hooks/{app}/{hook}`, below.
 
 Phone only: `POST /v1/requests/{id}/resolve {decision: approve or deny, signature}`.
 Signature input: `ccu-approval-v1\n` + decision + `\n` + the 32 raw bytes of SHA-256(raw).
@@ -69,6 +70,34 @@ browser tool, and answers `{status:"awaiting_approval", id}`. Once approved, ccu
 400, or the approval is refused, and nothing changes. For `forge` the answer also has `url` and `token`, once, for the
 owner to paste; the token works after the approval. Connecting again starts from no permissions. Asking again withdraws the earlier request. `"on": false` ends it at
 once: `{status:"done"}`.
+
+### Hooks
+
+Hooks are small commands that Claude Code and Codex run at set moments, in the windows the owner opens. `app` is
+`claude-code` or `codex`. `hook` is `check` (Permission check, `PreToolUse`) or `messages` (Incoming messages,
+`SessionStart`, `UserPromptSubmit`, `Stop`).
+
+`GET /v1/hooks/{app}/{hook}` -> `{file, entry}`: the file and the exact text ccu would add, to show first.
+`POST /v1/hooks {"app", "hook", "on": true}` -> `{status:"awaiting_approval", id}`: always the phone. Once approved, ccu
+backs the file up, adds its own entry and changes nothing else. If that can't be done safely the answer is a 400, or
+the approval is refused, and nothing changes. `"on": false` -> `{status:"done"}`, except that removing `check` waits for
+the phone while any of that app's `windows` rules is `ask` or `deny`, because it would end that rule.
+Asking again withdraws the earlier request.
+
+### Messages between agents
+
+`hub.pairs` is about starting an agent and texting it. `hub.talk` is about everything else: `"<sender>><receiver>"` with
+`off`, `ask` or `allow`. An agent that ccu started goes by its agent name (`claude`, `codex-1`), and the same name on
+both sides means two runs of it. A window the owner opened is `@claude-code` or `@codex`. Grok is `@grok`, only ever as
+a sender. The server refuses anything else:
+
+- Nobody can message Grok. Forge neither sends nor receives these.
+- `@...` to an agent name doesn't exist here: that is what `hub.pairs` is for.
+- `allow` doesn't exist when the sender is Grok, nor from an agent that ccu started into a window (only `off` and `ask`).
+- Two runs can talk only if the same app started both. An agent that ccu started still can't start others.
+
+`limits.messages` (1 to 100) is how many messages one run may send, and how many one window takes before its owner types
+in it again. A window gets messages only while its `messages` hook is installed.
 
 ## State
 
@@ -93,10 +122,19 @@ once: `{status:"done"}`.
                "codex-1": {"kind": "codex", "label": "Codex (work)", "enabled": false, "can": []}},
     "projects": {"music-app": {"path": "C:\\code\\music-app", "tests": ["npm test"], "enabled": true}},
     "pairs": {"grok>claude": "ask", "claude-code>codex-1": "allow"},
-    "limits": {"runs": 2, "minutes": 30}
+    "talk": {"claude>codex-1": "allow", "claude>claude": "ask", "@grok>@claude-code": "ask"},
+    "windows": {"claude-code": {"read": "allow", "change": "allow", "run": "ask"},
+                "codex": {"read": "allow", "change": "allow", "run": "allow"}},
+    "limits": {"runs": 2, "minutes": 30, "messages": 20}
   },
+  "windows": [{"id": "win_x", "app": "claude-code", "folder": "music-app", "busy": false, "seen": 1790000000.0, "waiting": 1}],
+  "hooks": [{"app": "claude-code", "label": "Claude Code", "found": true, "file": "C:\\Users\\you\\.claude\\settings.json", "problem": null,
+             "ours": [{"id": "check", "events": ["PreToolUse"], "installed": true, "outdated": false, "pending": false, "last_ran": 1790000000.0},
+                      {"id": "messages", "events": ["SessionStart", "UserPromptSubmit", "Stop"], "installed": false, "outdated": false,
+                       "pending": true, "last_ran": null}],
+             "others": [{"name": "format.js", "events": ["PostToolUse"]}]}],
   "runs": [{"id": "run_x", "caller": "grok", "target": "claude", "project": "music-app", "status": "working",
-            "started": 1790000000.0, "ends": 1790001800.0, "last": "Reading tests", "changes": 0}],
+            "started": 1790000000.0, "ends": 1790001800.0, "last": "Reading tests", "changes": 0, "messages": 2}],
   "remote": {"on": false, "until": null, "url": null, "pairing_until": null, "connected": false,
              "blocked": "Needs the separate account. Run ccu isolate", "problem": null},
   "screen": {"on": false, "level": null, "until": null, "blocked": null, "problem": null}
@@ -108,11 +146,22 @@ A waiting `change` has `changes`, the operations asked for (without a token's ha
 Its `target` is that name, or `3 changes`. A phone's `mark` tells two with one name apart; removal requests show it.
 `hub.problem` is why no agent can start, such as other accounts being able to open ccu's files.
 For `remote` and `screen`, `blocked` is why it can't be turned on; `problem` is why it last closed by itself.
-Limits go up to 6 runs and 120 minutes. A pair whose caller is `grok` can be `off` or `ask`, never `allow`.
+`hub.windows` says what an app may do with its own tools in windows the owner opened: `read` (read files), `change`
+(change files) and `run` (run commands, and everything else), each `allow`, `ask` or `deny`. It works only while that app's
+`check` hook is installed. `windows` lists the windows ccu knows of; `waiting` is how many messages it still has to show,
+and `busy` whether it is working. In `hooks`, `problem` is why the file can't be read, `outdated` that ccu's entry differs from
+what it would write now (install again to fix), and `last_ran` when it last ran since ccu started. Codex runs a new or changed
+hook only after its owner trusts it with `/hooks` in Codex; ccu can't see that, so show it until `last_ran` is set. A run's
+`messages` counts what it sent and received.
+Limits go up to 6 runs, 120 minutes and 100 messages. A pair whose caller is `grok` can be `off` or `ask`, never `allow`.
 
 Request `raw` is UTF-8 JSON: `{v, computer, id, nonce, policy_revision, kind, actor, target, project,
 message, limits, created, expires}`. Kinds: `tool`, `change`, `agent_start`, `agent_send`,
-`agent_ask`, `pair_phone`, `remove_phone`, `remote_on`, `screen_on`, `grok_sign_in`. A `grok_sign_in`
+`agent_ask`, `agent_message`, `window_tool`, `hook_on`, `hook_off`, `pair_phone`, `remove_phone`, `remote_on`, `screen_on`,
+`grok_sign_in`. In `agent_message` the actor and target are written as in `hub.talk`, `project` is the sender's project or empty, and
+`limits` has `from` and `to` (a `run_` or `win_` id). In `window_tool` the actor is the app, the target its tool, `project` the
+window's folder and the message the tool's input. In `hook_on` and `hook_off` the target is `<app>/<hook>` and the message says exactly what
+changes in which file. A `grok_sign_in`
 message does not contain the code: the phone asks the owner to type the code shown in the browser, sends it as
 `POST /v1/signin/lookup {code}` -> `{request}`, and then shows that request to sign.
 
@@ -135,5 +184,6 @@ separate accounts, a program that clears its own environment and leaves its proc
 `client_rules {name, tiers?, tools?, enabled?}` (rules: allow, ask, deny, and
 for tools `default`), `client_remove {name}` (and what it could start), `hub {enabled}`, `agent_set {name, kind?, label?, enabled?}`,
 `agent_remove {name}` (and who could start it), `project_set {name, path?, tests?, enabled?}`, `project_remove {name}`,
-`pair_set {caller, target, mode: off, ask or allow}`, `limits {runs?, minutes?}`,
+`pair_set {caller, target, mode: off, ask or allow}`, `limits {runs?, minutes?, messages?}`,
+`talk_set {sender, receiver, mode: off, ask or allow}`, `window_rules {app, read?, change?, run?}` (allow, ask or deny),
 `reduced_protection {on}`. The server decides what needs approval; the UI never guesses.
