@@ -36,7 +36,7 @@ class Request:
     id: str
     raw: bytes
     expires: float
-    policy_revision: int
+    policy_revision: str
 
 
 def signing_input(decision: str, raw: bytes) -> bytes:
@@ -51,6 +51,13 @@ def _verified(public_key: str, signature: bytes, message: bytes) -> bool:
         return False
 
 
+def verify_b64(public_key: str, signature: str, message: bytes) -> bool:
+    try:
+        return _verified(public_key, base64.b64decode(signature, validate=True), message)
+    except (binascii.Error, ValueError):
+        return False
+
+
 class RequestStore:
     def __init__(self, registry: DeviceRegistry, computer_id: str) -> None:
         self._registry = registry
@@ -59,7 +66,7 @@ class RequestStore:
         self._lock = threading.Lock()
 
     def create(self, *, kind: str, actor: str, target: str, project: str, message: str,
-               limits: dict, policy_revision: int, ttl: float, now: float | None = None) -> Request:
+               limits: dict, policy_revision: str, ttl: float, now: float | None = None) -> Request:
         if len(message) > MAX_MESSAGE:
             raise ApprovalError(f"message is too long to show in full (limit {MAX_MESSAGE} characters)")
         now = time.time() if now is None else now
@@ -81,6 +88,10 @@ class RequestStore:
             self._waiting = {k: r for k, r in self._waiting.items() if r.expires > now}
             return list(self._waiting.values())
 
+    def discard(self, request_id: str) -> None:
+        with self._lock:
+            self._waiting.pop(request_id, None)
+
     def void_all(self) -> int:
         with self._lock:
             n = len(self._waiting)
@@ -88,7 +99,7 @@ class RequestStore:
             return n
 
     def resolve(self, request_id: str, device_id: str, decision: str, signature: str, *,
-                policy_revision: int, now: float | None = None) -> str:
+                policy_revision: str, now: float | None = None) -> str:
         """Check everything, then use the request up. All under one lock."""
         if decision not in (APPROVE, DENY):
             raise ApprovalError("unknown decision")

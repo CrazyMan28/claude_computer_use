@@ -12,11 +12,10 @@ HTTP: query strings end up in logs and browser history). The token decides the
 ``ccu client add``), and every tool call goes through that client's policy:
 allow, ask (approve on your phone), or deny. See SECURITY.md.
 
-The extension WebSocket still uses the config.yaml token (header or ``?token=``).
+The extension WebSocket has its own token. The desktop app uses /v1 with a third.
 
-A second, separate listener serves the phone approval page (default
-127.0.0.1:8831). Both listeners refuse to bind anything but loopback or a
-Tailscale address unless policy.yaml says ``allow_public_bind: true``.
+Phones reach a separate TLS listener on this computer's Tailscale address (port
+8834). It is supervised on its own, so Tailscale being off never stops this one.
 """
 
 from __future__ import annotations
@@ -29,6 +28,7 @@ if sys.platform == "win32":
     from claude_computer_use import platform_boot  # noqa: F401
 
 import asyncio  # noqa: E402
+import hmac  # noqa: E402
 from contextlib import asynccontextmanager  # noqa: E402
 
 from fastapi import FastAPI, Request, WebSocket  # noqa: E402
@@ -41,9 +41,9 @@ from mcp.server.transport_security import TransportSecuritySettings  # noqa: E40
 
 from claude_computer_use import __version__, auth, session, tools_browser, tools_desktop  # noqa: E402
 from claude_computer_use.browser_bridge import bridge  # noqa: E402
-from claude_computer_use.config import load_config  # noqa: E402
-from claude_computer_use.security import approvals, policy  # noqa: E402
-from claude_computer_use.security.approval_app import build_app as build_approval_app  # noqa: E402
+from claude_computer_use.config import load_config, role_token  # noqa: E402
+from claude_computer_use.security import api, device_api, listeners, policy  # noqa: E402
+from claude_computer_use.security.core import CoreError, ToolDenied, get_core  # noqa: E402
 
 SERVER_NAME = "ccu"
 
@@ -78,8 +78,8 @@ class SecureFastMCP(FastMCP):
 
     async def call_tool(self, name, arguments):
         try:
-            await approvals.authorize(self._client_name(), name, arguments)
-        except approvals.ToolDenied as exc:
+            await get_core().authorize(self._client_name(), name, arguments)
+        except ToolDenied as exc:
             raise ToolError(str(exc)) from None
         return await super().call_tool(name, arguments)
 
@@ -162,6 +162,11 @@ class HostGuard:
 
 app = FastAPI(title="Claude Computer Use", lifespan=lifespan)
 app.add_middleware(HostGuard)
+api.install_errors(app)
+
+
+def tool_names() -> list[str]:
+    return [t.name for t in mcp._tool_manager.list_tools()]
 
 
 @app.middleware("http")
@@ -169,7 +174,16 @@ async def auth_middleware(request: Request, call_next):
     peer = request.client.host if request.client else None
     if not policy.peer_allowed(peer):
         return JSONResponse(status_code=403, content={"error": "Forbidden"})
-    if request.url.path == "/health" or request.method == "OPTIONS":
+    if request.url.path == "/health":
+        return await call_next(request)
+    if request.url.path.startswith("/v1/"):
+        # The desktop app. A web page always sends Origin on these; the app never does.
+        if "origin" in request.headers:
+            return JSONResponse(status_code=403, content={"error": "Forbidden"})
+        token = _bearer(request.headers) or ""
+        if not (policy.is_local(peer, request.headers)
+                and hmac.compare_digest(token.encode(), role_token("desktop").encode())):
+            return JSONResponse(status_code=401, content={"error": "Unauthorized"})
         return await call_next(request)
     if policy.resolve_client(_bearer(request.headers), peer, request.headers) is None:
         return JSONResponse(
@@ -201,10 +215,39 @@ async def ws_extension(websocket: WebSocket):
     await bridge.handle(websocket)
 
 
+app.include_router(api.router(get_core, lambda _r: "desktop", tool_names))
+
+
+@app.post("/v1/requests/{rid}/deny")
+async def deny_request(rid: str):
+    get_core().dismiss(rid, "desktop")
+    return {"status": "denied"}
+
+
+@app.post("/v1/pair/start")
+async def pair_start():
+    ip = await asyncio.to_thread(listeners.tailscale_ip)
+    return {**device_api.pairing(get_core()).start(), "host": ip, "port": listeners.DEVICE_PORT,
+            "fingerprint": listeners.certificate().fingerprint}
+
+
+@app.post("/v1/devices/{device_id}/remove")
+async def remove_phone(device_id: str):
+    core = get_core()
+    phones = core.registry.list()
+    device = next((d for d in phones if d["id"] == device_id), None)
+    if device is None:
+        raise CoreError("no such phone")
+    if len(phones) == 1:
+        raise CoreError("This is your only phone. Pair another first, or run `ccu reset-phones` as administrator")
+    rid = core.request(kind="remove_phone", actor="desktop", target=device["name"], ttl=600,
+                       message=f"Remove the phone {device['name']}. It can't approve anything after this.",
+                       on_done=lambda o: o == "approved" and core.registry.remove(device_id))
+    return {"status": "awaiting_approval", "id": rid}
+
+
 # Mounted last so /health and /ws/extension win routing.
 app.mount("/", mcp_app)
-
-approval_app = build_approval_app(lambda: [t.name for t in mcp._tool_manager.list_tools()])
 
 _TAILSCALE = [ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48")]
 
@@ -232,20 +275,19 @@ def check_bind(host: str, pol: dict | None = None) -> None:
 async def _serve_all(host: str, port: int) -> None:
     import uvicorn
 
-    pol = policy.load_policy()
-    ap = pol["approver"]
-    a_host, a_port = str(ap.get("listen_host") or "127.0.0.1"), int(ap.get("listen_port") or 8831)
-    check_bind(host, pol)
-    check_bind(a_host, pol)
-    servers = [
-        # access_log=False: keeps the extension's ?token= out of logs.
-        uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning", access_log=False)),
-        uvicorn.Server(uvicorn.Config(approval_app, host=a_host, port=a_port,
-                                      log_level="warning", access_log=False)),
-    ]
+    check_bind(host)
+    # access_log=False: keeps the extension's ?token= out of logs.
+    main_server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning",
+                                                access_log=False, proxy_headers=False))
+    phone_app = device_api.build_app(get_core(), tool_names)
+    phone = asyncio.create_task(listeners.supervise(
+        listeners.tailscale_ip, lambda ip: listeners.serve_device(phone_app, ip)))
     print(f"ccu v{__version__} listening on http://{host}:{port}/mcp", flush=True)
-    print(f"ccu approvals on http://{a_host}:{a_port}/approve", flush=True)
-    await asyncio.gather(*(s.serve() for s in servers))
+    try:
+        await main_server.serve()
+    finally:
+        phone.cancel()
+        await asyncio.gather(phone, return_exceptions=True)
 
 
 def main() -> None:

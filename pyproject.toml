@@ -21,6 +21,7 @@ dependencies = [
     "dbus-fast>=2.24; sys_platform == 'linux'",
     "evdev>=1.7; sys_platform == 'linux'",
     "pywayland>=0.4.17; sys_platform == 'linux'",
+    "segno>=1.6",
 ]
 
 [project.scripts]

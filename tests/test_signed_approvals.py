@@ -1,35 +1,15 @@
 """Signed approvals: only a paired phone's approval key can approve one exact request."""
 
-import base64
 import json
 import threading
 
 import pytest
-from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from claude_computer_use.security import devices, signing
+from fakephone import Phone
 
 NOW = 1_800_000_000.0
-
-
-class Phone:
-    """What the Android app does: two P-256 keys, signs what it received."""
-
-    def __init__(self):
-        self.approval = ec.generate_private_key(ec.SECP256R1())
-        self.session = ec.generate_private_key(ec.SECP256R1())
-
-    @staticmethod
-    def public(key) -> str:
-        der = key.public_key().public_bytes(
-            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
-        return base64.b64encode(der).decode()
-
-    @staticmethod
-    def sign(key, decision: str, raw: bytes) -> str:
-        sig = key.sign(signing.signing_input(decision, raw), ec.ECDSA(hashes.SHA256()))
-        return base64.b64encode(sig).decode()
 
 
 @pytest.fixture

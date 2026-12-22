@@ -10,6 +10,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from claude_computer_use import config
+from policyhelp import add_client, edit
 
 DESKTOP_TOOLS = {
     "session_info", "desktop_screenshot", "mouse_move", "mouse_click", "mouse_drag",
@@ -173,9 +174,7 @@ def test_foreign_host_header_is_refused(client):
 
 
 def test_new_client_with_deny_preset_sees_no_tools_and_cannot_call(client):
-    from claude_computer_use.security import policy
-
-    token = policy.add_client("grok-deny", preset="deny")
+    token = add_client("grok-deny", preset="deny")
     sid = _session(client, token)
     r = _rpc(client, "tools/list", rid=2, session=sid, token=token)
     assert _payload(r)["result"]["tools"] == []
@@ -185,10 +184,10 @@ def test_new_client_with_deny_preset_sees_no_tools_and_cannot_call(client):
 
 
 def test_per_tool_allow_runs_and_everything_else_stays_denied(client):
-    from claude_computer_use.security import audit, policy
+    from claude_computer_use.security import audit
 
-    token = policy.add_client("grok-one", preset="deny")
-    policy.set_rules("grok-one", tools={"browser_status": "allow"})
+    token = add_client("grok-one", preset="deny")
+    edit("client_rules", "grok-one", tools={"browser_status": "allow"})
     sid = _session(client, token)
     r = _rpc(client, "tools/list", rid=2, session=sid, token=token)
     assert {t["name"] for t in _payload(r)["result"]["tools"]} == {"browser_status"}
@@ -200,16 +199,16 @@ def test_per_tool_allow_runs_and_everything_else_stays_denied(client):
 
 
 def test_ask_rule_waits_for_approval_and_a_no_is_a_deny(client, monkeypatch):
-    from claude_computer_use.security import approvals, policy
+    from claude_computer_use.security import core
 
-    token = policy.add_client("grok-ask", preset="ask")
+    token = add_client("grok-ask", preset="ask")
     seen = []
 
     async def fake_ask(c, tool, args, pol):
         seen.append((c, tool))
-        return False, "denied on phone"
+        return "denied on phone"
 
-    monkeypatch.setattr(approvals.hub, "ask", fake_ask)
+    monkeypatch.setattr(core.get_core(), "_ask", fake_ask)
     sid = _session(client, token)
     res = _call(client, token, sid, "browser_status")
     assert res["isError"] is True and "not approved" in res["content"][0]["text"]
@@ -217,15 +216,13 @@ def test_ask_rule_waits_for_approval_and_a_no_is_a_deny(client, monkeypatch):
 
 
 def test_kill_switch_denies_even_the_local_client(client):
-    from claude_computer_use.security import policy
-
     sid = _session(client, _token())
-    policy.set_kill_switch(True)
+    edit("lock")
     try:
         res = _call(client, _token(), sid, "browser_status")
         assert res["isError"] is True and "kill switch" in res["content"][0]["text"]
     finally:
-        policy.set_kill_switch(False)
+        edit("unlock")
     assert _call(client, _token(), sid, "browser_status").get("isError") is not True
 
 

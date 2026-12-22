@@ -10,7 +10,7 @@
   Security (see SECURITY.md):
     ccu client add NAME     give another agent (e.g. a Grok bot) its own token
     ccu client list|set|rotate|remove
-    ccu approver pair       link your phone to the approval page
+    ccu pair-phone          show a QR code for the ccu app on your phone
     ccu lock / ccu unlock   kill switch: deny every agent call
     ccu audit               show recent tool calls and decisions
 
@@ -88,6 +88,61 @@ def health(port: int, timeout: float = 2.0) -> dict | None:
             return json.loads(r.read().decode())
     except (urllib.error.URLError, OSError, ValueError):
         return None
+
+
+POLL_SECONDS = 1.0
+
+
+def _core(method: str, path: str, body: dict | None = None, timeout: float = 10) -> dict:
+    """Call the running server as this computer's owner. ConnectionError if it's down."""
+    port = int(cfgmod.load_config()["port"])
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}", method=method,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={"Authorization": f"Bearer {cfgmod.role_token('desktop')}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode())
+    except urllib.error.HTTPError as exc:
+        try:
+            why = json.loads(exc.read().decode())["error"]
+        except (ValueError, KeyError):
+            why = f"the server answered {exc.code}"
+        raise SystemExit(f"ccu: {why}") from None
+    except (urllib.error.URLError, OSError) as exc:
+        raise ConnectionError(str(exc)) from None
+
+
+def _ask_core(method: str, path: str, body: dict | None = None) -> dict:
+    try:
+        return _core(method, path, body)
+    except ConnectionError:
+        raise SystemExit("ccu: the server isn't running. Start it with `ccu start`, then try again") from None
+
+
+def _settle(answer: dict) -> bool:
+    """True once done. Loosening waits here for the phone."""
+    if answer["status"] == "done":
+        return True
+    print("Approve this on your phone. Waiting (Ctrl+C to stop waiting)…", flush=True)
+    while True:
+        status = _ask_core("GET", f"/v1/requests/{answer['id']}")["status"]
+        if status != "awaiting_approval":
+            print({"approved": "Approved on your phone."}.get(status, f"Not changed: {status}."))
+            return status == "approved"
+        time.sleep(POLL_SECONDS)
+
+
+def _change(op: str, **fields) -> bool:
+    return _settle(_ask_core("POST", "/v1/change", {"op": op, **fields}))
+
+
+def _elevated() -> bool:
+    if IS_WIN:
+        import ctypes
+
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    return os.geteuid() == 0
 
 
 def _port_free(port: int) -> bool:
@@ -549,64 +604,80 @@ def cmd_client(args) -> int:
     if not args.name:
         raise SystemExit("client name required")
     if args.action in ("add", "rotate"):
-        if args.action == "rotate":
-            old = policy.load_policy()["clients"].get(args.name)
-            if not old or args.name == policy.LOCAL_CLIENT:
-                raise SystemExit("no such client (rotate claude-code with `ccu setup --rotate-token`)")
-        token = policy.add_client(args.name, preset=args.preset, ttl_days=args.ttl_days,
-                                  loopback_only=args.local_only)
-        if args.action == "rotate":
-            policy.set_rules(args.name, tiers=old.get("tiers"), tools=old.get("tools"))
-        port = int(cfgmod.load_config()["port"])
-        what = "New token for" if args.action == "rotate" else f"Client ({args.preset}):"
-        print(f"{what} {args.name!r}. It is shown once; give it only to that agent:")
+        known = args.name in policy.load_policy()["clients"]
+        if args.action == "rotate" and (not known or args.name == policy.LOCAL_CLIENT):
+            raise SystemExit("no such client (rotate claude-code with `ccu setup --rotate-token`)")
+        token = policy.new_token()
+        if not _change("client_add", name=args.name, token_sha256=policy.hash_token(token), preset=args.preset,
+                       ttl_days=args.ttl_days, loopback_only=args.local_only):
+            return 1
+        print(f"Token for {args.name!r}. It is shown once; give it only to that agent:")
         print(f"  {token}")
-        print(f"MCP URL: http://<this PC's Tailscale IP>:{port}/mcp  (header Authorization: Bearer <token>)")
-        print("Every call it makes follows its rules; 'ask' waits for you on the approval page.")
+        port = int(cfgmod.load_config()["port"])
+        print(f"MCP URL: http://127.0.0.1:{port}/mcp  (header Authorization: Bearer <token>)")
         return 0
     if args.action == "remove":
-        print("removed" if policy.remove_client(args.name) else "no such client")
+        return 0 if _change("client_remove", name=args.name) else 1
+    fields = {"tiers": _rule_pairs(args.tier), "tools": _rule_pairs(args.tool)}
+    if args.enable or args.disable:
+        fields["enabled"] = bool(args.enable)
+    return 0 if _change("client_rules", name=args.name, **fields) else 1
+
+
+def cmd_pair_phone(args) -> int:
+    from urllib.parse import urlencode
+
+    import segno
+
+    before = {p["id"] for p in _ask_core("GET", "/v1/state")["phones"]}
+    p = _ask_core("POST", "/v1/pair/start")
+    if not p["host"]:
+        raise SystemExit("ccu: Tailscale is off on this computer. Turn it on, then try again")
+    link = "ccu://pair?" + urlencode({"h": p["host"], "p": p["port"], "f": p["fingerprint"],
+                                      "c": p["code"], "i": p["computer"]})
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")  # the QR blocks need it on Windows
+    print("In the ccu app on your phone, tap Pair and scan this. It works once, for 5 minutes.\n")
+    segno.make(link, error="m").terminal(sys.stdout, compact=True)
+    print(f"\n{link}")
+    if args.no_wait:
         return 0
-    if args.action == "set":
-        enabled = True if args.enable else False if args.disable else None
-        try:
-            c = policy.set_rules(args.name, tiers=_rule_pairs(args.tier), tools=_rule_pairs(args.tool),
-                                 enabled=enabled)
-        except KeyError:
-            raise SystemExit("no such client") from None
-        print(f"tiers {c.get('tiers')}  tools {c.get('tools')}  enabled {c.get('enabled', True)}")
-        return 0
-    return 2
+    while time.time() < p["expires"]:
+        new = [d for d in _ask_core("GET", "/v1/state")["phones"] if d["id"] not in before]
+        if new:
+            print(f"Paired with {new[0]['name']}.")
+            return 0
+        time.sleep(POLL_SECONDS)
+    print("No phone paired in time. Run this again for a new code.")
+    return 1
 
 
-def cmd_approver(args) -> int:
-    from claude_computer_use.security import policy
+def cmd_reset_phones(args) -> int:
+    """For a lost phone. Leaves everything locked until a new phone is paired."""
+    from claude_computer_use.security import audit, policy
+    from claude_computer_use.security.core import get_core
 
-    if args.listen:
-        def edit(pol):
-            pol["approver"]["listen_host"] = args.listen
-        policy.update_policy(edit)
-    if args.ntfy is not None:
-        policy.update_policy(lambda pol: pol["approver"].__setitem__("ntfy_url", args.ntfy))
-    token = policy.new_approver_token()
-    ap = policy.load_policy()["approver"]
-    base = f"http://{ap['listen_host']}:{ap['listen_port']}/approve"
-    policy.update_policy(lambda pol: pol["approver"].__setitem__("public_url", base))
-    print("Open this link once on your phone (on Tailscale), then 'Add to Home screen':")
-    print(f"  {base}#token={token}")
-    print("Any older phone pairing stops working. Restart the server (`ccu stop; ccu start`) "
-          "if you changed --listen.")
-    if ap["listen_host"].startswith("127."):
-        print("Note: the page only listens on this PC. Use --listen <your Tailscale IP> to reach it from your phone.")
+    if not _elevated():
+        raise SystemExit("ccu: run this from a terminal opened as administrator")
+    policy.update_policy(lambda pol: pol.__setitem__("kill_switch", True))
+    reg = get_core().registry
+    n = sum(reg.remove(d["id"]) for d in reg.list())
+    audit.record("cli", "reset_phones", "done", f"{n} removed")
+    print(f"Removed {n} phone(s) and locked ccu. Run `ccu pair-phone`, then `ccu unlock`.")
     return 0
 
 
 def cmd_lock(args) -> int:
     from claude_computer_use.security import audit, policy
 
-    policy.set_kill_switch(args.on)
-    audit.record("cli", "kill_switch", "on" if args.on else "off")
-    print("kill switch ON: every agent call is denied" if args.on else "kill switch off")
+    if not args.on:
+        return 0 if _change("unlock") else 1
+    try:
+        _core("POST", "/v1/stop")
+    except ConnectionError:
+        policy.update_policy(lambda pol: pol.__setitem__("kill_switch", True))
+        audit.record("cli", "stop", "done", "server was not running")
+    print("Locked. Every agent is stopped and every call is refused until you unlock on your phone.")
     return 0
 
 
@@ -663,14 +734,14 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--disable", action="store_true")
     c.set_defaults(fn=cmd_client)
 
-    a = sub.add_parser("approver", help="phone approval page")
-    a.add_argument("action", choices=["pair"])
-    a.add_argument("--listen", help="address for the approval page, e.g. your Tailscale IP 100.x.y.z")
-    a.add_argument("--ntfy", help="ntfy topic URL for push alerts ('' to turn off)")
-    a.set_defaults(fn=cmd_approver)
+    pp = sub.add_parser("pair-phone", help="show a QR code for the ccu app on your phone")
+    pp.add_argument("--no-wait", action="store_true", help="print the code and exit")
+    pp.set_defaults(fn=cmd_pair_phone)
+    sub.add_parser("reset-phones", help="lost phone: remove every phone (needs administrator)").set_defaults(
+        fn=cmd_reset_phones)
 
-    sub.add_parser("lock", help="kill switch on: deny every agent call").set_defaults(fn=cmd_lock, on=True)
-    sub.add_parser("unlock", help="kill switch off").set_defaults(fn=cmd_lock, on=False)
+    sub.add_parser("lock", help="emergency stop: stop agents and refuse every call").set_defaults(fn=cmd_lock, on=True)
+    sub.add_parser("unlock", help="let agents work again (approve on your phone)").set_defaults(fn=cmd_lock, on=False)
 
     au = sub.add_parser("audit", help="recent tool calls and decisions")
     au.add_argument("-n", type=int, default=30)

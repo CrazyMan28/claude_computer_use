@@ -134,3 +134,9 @@ def get_bearer_token() -> str:
 def get_server_config() -> tuple[str, int]:
     cfg = load_config()
     return cfg["host"], int(cfg["port"])
+
+
+def computer_id() -> str:
+    """A random id for this computer, so a signature can't be reused on another."""
+    cfg = load_config()
+    return str(cfg.get("computer_id") or save_config({"computer_id": "pc_" + secrets.token_urlsafe(12)})["computer_id"])

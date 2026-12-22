@@ -48,7 +48,7 @@ Works in Chrome, Edge and Brave (load it the same way in their extensions pages)
 ### How pairing and auth work
 
 - **Claude Code → server:** `ccu setup` runs `claude mcp add --transport http ccu http://127.0.0.1:8830/mcp --header "Authorization: Bearer <token>"`. The server rejects any request without a valid token (HTTP 401), only accepts this token from this PC, and only listens on `127.0.0.1` unless you move it to your Tailscale address.
-- **Extension → server:** the extension needs the same token, but you never copy it. `ccu setup` registers a Chrome **native messaging host** (`com.ccu.bridge`) in your user registry. When the extension starts, it asks that host for `{port, token}`, then connects to `ws://127.0.0.1:8830/ws/extension`.
+- **Extension → server:** the extension has its own token, and you never copy it. `ccu setup` registers a Chrome **native messaging host** (`com.ccu.bridge`) in your user registry. When the extension starts, it asks that host for `{port, token}`, then connects to `ws://127.0.0.1:8830/ws/extension`.
 - **Only CCU Bridge can ask:** the host's manifest allows exactly one extension ID (`fbldfgondodonajfkcfofmfabnjighea`). That ID never changes, because the extension's manifest contains a fixed public key.
 - **New token:** `ccu setup --rotate-token` makes one. The extension re-pairs automatically, and Claude Code is re-registered.
 - **Fallback:** if native pairing can't work, run `ccu pair --show` and paste the port and token into the extension's Options page.
@@ -60,14 +60,13 @@ agent (a Grok bot, another assistant) gets its **own** token, and by default
 every call it makes waits for you to approve it on your phone:
 
 ```powershell
-ccu client add grok                          # prints grok's token, shown once
-ccu approver pair --listen 100.x.y.z         # your Tailscale IP; open the link on your phone
-ccu stop; ccu start
+ccu pair-phone                               # scan the QR code in the ccu app, once
+ccu client add grok                          # approve on your phone, then its token is shown once
 ```
 
-From the phone page you approve or deny each call, set allow/ask/deny per tool
-or per risk tier, disable an agent, or hit the kill switch (`ccu lock` does the
-same on the PC). Every call is logged (`ccu audit`). Details: [SECURITY.md](SECURITY.md).
+From the app you approve or deny each call, set allow/ask/deny per tool or per
+risk tier, turn an agent off, or stop everything (`ccu lock` does the same on the
+PC). Every call is logged (`ccu audit`). Details: [SECURITY.md](SECURITY.md).
 
 ## Running next to Cindro (or other computer-use servers)
 
@@ -120,8 +119,9 @@ Claude Code asks your permission before each tool call, as with any MCP server. 
 | `ccu pair [--show]` | Chrome pairing help; `--show` prints the port and token |
 | `ccu uninstall [--purge]` | Undo setup; `--purge` also deletes the config, token and logs |
 | `ccu client add/list/set/rotate/remove` | Tokens and per-tool permissions for other agents |
-| `ccu approver pair [--listen IP] [--ntfy URL]` | Link your phone to the approval page |
-| `ccu lock` / `ccu unlock` | Kill switch: deny every agent call |
+| `ccu pair-phone` | Show a QR code that pairs the ccu app on your phone |
+| `ccu reset-phones` | Lost phone: remove every phone and lock (administrator) |
+| `ccu lock` / `ccu unlock` | Stop everything; unlocking needs your phone |
 | `ccu audit [--verify]` | Recent tool calls and decisions |
 
 ## Uninstall

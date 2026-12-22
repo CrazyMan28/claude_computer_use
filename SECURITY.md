@@ -53,37 +53,32 @@ before, so `ccu audit --verify` shows if the log was edited.
 
 ## Phone approvals
 
-The approval page runs on its **own port** (default 8831), separate from
-`/mcp`. An agent token can't use it and the approver token can't call tools.
+Anything that gives an agent more access, and every call whose rule is `ask`,
+needs a signature from your paired phone. The desktop app and `ccu` can only ask.
 
-1. Put the page on your Tailscale address and pair your phone:
+1. `ccu pair-phone` shows a QR code. Scan it in the ccu app. The code works once,
+   for five minutes, and also carries this computer's certificate fingerprint, so
+   the app talks to this computer only.
+2. The app makes two keys inside the phone. The **approval key** needs your
+   fingerprint every time. The **session key** signs in, denies and stops.
+3. Each request is built once as exact bytes. The phone signs a hash of those
+   bytes and ccu checks it against the ones it kept. An approval works once, for
+   that request only, and dies if any permission changes first.
 
-   ```powershell
-   ccu approver pair --listen 100.x.y.z     # this PC's Tailscale IP
-   ccu stop; ccu start
-   ```
+Turning things off, denying, locking and stopping never need the phone.
 
-   Open the printed link on your phone (it must be on your tailnet), then
-   **Add to Home screen**. The token sits in the link's `#fragment`, which the
-   browser never sends to a server; the page saves it and removes it from the
-   address bar.
+A second phone needs the first one's signature. Lost your only phone? Run
+`ccu reset-phones` as administrator: it removes every phone and leaves ccu locked.
 
-2. Optional push alerts: `ccu approver pair --ntfy https://your-ntfy/your-topic`.
-   Only "grok wants to run type_text" is sent, never the arguments. A
-   self-hosted ntfy is best; on ntfy.sh use a long random topic.
-
-From the page you can approve once, deny, **always allow** or **always deny** a
-tool for that agent, change tier and tool rules, disable an agent, and flip the
-**kill switch**. Creating agents and tokens is only possible on the PC.
-
-The page shows the full arguments of each waiting call (for example the text
-`type_text` would type, or the script `browser_eval` would run) so you know
-exactly what you are approving.
+**What this can't stop:** a program already running as you can edit ccu's own
+files. Signatures protect you from remote callers and from agents that run under
+a separate account.
 
 ## Network
 
-- Both listeners refuse to bind anything but `127.0.0.1` or a Tailscale address
-  (100.64.0.0/10, fd7a:115c:a1e0::/48). `allow_public_bind: true` in
+- The main listener refuses to bind anything but `127.0.0.1` or a Tailscale address
+  (100.64.0.0/10, fd7a:115c:a1e0::/48). The phone listener (8834, TLS) uses only a
+  Tailscale address. `allow_public_bind: true` in
   `policy.yaml` overrides this; don't.
 - Requests from outside loopback and Tailscale ranges are refused
   (`allowed_networks` in `policy.yaml`).
@@ -104,9 +99,9 @@ ccu client rotate grok                  # new token, same rules
 ccu client set grok --disable
 ccu client remove grok
 ccu client list
-ccu lock / ccu unlock                   # kill switch
+ccu lock / ccu unlock                   # emergency stop; unlocking needs your phone
 ccu audit / ccu audit --verify
-ccu setup --rotate-token                # new token for Claude Code + the extension
+ccu setup --rotate-token                # new tokens for Claude Code, the extension and the desktop app
 ```
 
 Presets: `ask` (default), `watch`, `readonly`, `trusted`, `deny`.
@@ -115,8 +110,10 @@ Presets: `ask` (default), `watch`, `readonly`, `trusted`, `deny`.
 
 | File | What |
 |---|---|
-| `~/.ccu/config.yaml` | port, host, the `claude-code`/extension token |
-| `~/.ccu/policy.yaml` | clients (token hashes only), rules, kill switch, approver settings |
+| `~/.ccu/config.yaml` | port, host, one token each for Claude Code, the extension and the desktop app |
+| `~/.ccu/devices.json` | paired phones (public keys only) |
+| `~/.ccu/tls/` | this computer's certificate and key for the phone listener |
+| `~/.ccu/policy.yaml` | clients (token hashes only), rules, kill switch |
 | `%LOCALAPPDATA%\ccu\audit.jsonl` | audit log |
 
 ## Moving an existing agent over
