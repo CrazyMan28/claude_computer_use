@@ -32,8 +32,8 @@ class ProtectedTest {
         assertEquals(emptyList<String>(), screens.filterNot { SecureActivity::class.java.isAssignableFrom(Class.forName(it)) })
     }
 
-    private val open = listOf(MainActivity::class.java, StopActivity::class.java)
-    private val filtered = listOf(ApprovalActivity::class.java, PairActivity::class.java, SignInActivity::class.java, ComputersActivity::class.java)
+    private val open = listOf(MainActivity::class.java, StopActivity::class.java, ComputersActivity::class.java)
+    private val filtered = listOf(ApprovalActivity::class.java, PairActivity::class.java, SignInActivity::class.java)
 
     private fun <T : SecureActivity> start(screen: Class<T>): T {
         // Android grants this one when the app is installed.

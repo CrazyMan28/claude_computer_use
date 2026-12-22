@@ -13,12 +13,20 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.fragment.app.FragmentActivity
 
 /**
  * A screen that other apps can't see. From Android 12 on, what they draw over it is hidden too. Before that,
- * [ignoreCovered] drops every touch while something is on top, so nobody can be tricked into tapping. It is off where a tap
- * can only stop, deny or ask for something: a screen dimmer must never keep the owner from stopping everything.
+ * [ignoreCovered] drops every touch while something is on top, so nobody can be tricked into tapping. It is off on screens
+ * with a way to stop everything, because a screen dimmer must never keep the owner from that. What else needs it there, and
+ * every dialog, uses [uncoveredOnly]: a dialog is a window of its own, so its touches never come through here.
  */
 abstract class SecureActivity(private val ignoreCovered: Boolean = true) : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,12 +44,31 @@ abstract class SecureActivity(private val ignoreCovered: Boolean = true) : Fragm
 
     /** The system filter only covers touches that are fully obscured. This also drops partly covered ones. */
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        val covered = MotionEvent.FLAG_WINDOW_IS_OBSCURED or 0x2 // FLAG_WINDOW_IS_PARTIALLY_OBSCURED, Android 10+
-        if (!ignoreCovered || event.flags and covered == 0) return super.dispatchTouchEvent(event)
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            Toast.makeText(this, "Another app is drawing over this screen. Close it first.", Toast.LENGTH_LONG).show()
-        }
+        if (!ignoreCovered || !event.covered) return super.dispatchTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) sayCovered(this)
         return true
+    }
+}
+
+/** Whether another app draws over the window, all of it or a part. */
+private val MotionEvent.covered get() = flags and (MotionEvent.FLAG_WINDOW_IS_OBSCURED or 0x2) != 0 // FLAG_WINDOW_IS_PARTIALLY_OBSCURED, Android 10+
+
+private fun sayCovered(context: Context) =
+    Toast.makeText(context, "Another app is drawing over this screen. Close it first.", Toast.LENGTH_LONG).show()
+
+/** Nothing in here can be tapped while another app draws over the window. It can still be scrolled. */
+@Composable
+fun Modifier.uncoveredOnly(): Modifier {
+    val context = LocalContext.current
+    return pointerInput(context) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial) // before anything inside gets it
+                if (event.motionEvent?.covered != true) continue
+                if (event.changes.any { it.changedToDown() }) sayCovered(context)
+                event.changes.forEach { if (it.changedToDown() || it.changedToUp()) it.consume() }
+            }
+        }
     }
 }
 
