@@ -40,9 +40,20 @@ try {
     $want = (Select-String '^version = "(.+)"' "$repo\pyproject.toml").Matches[0].Groups[1].Value
     Check "the new version ($now) is running" ($now -eq $want -and $now -ne $was)
     Check 'Claude Code''s token still works after a good upgrade, or was replaced for being exposed' ([bool](Token))
+
+    # A Claude Code window that waits for messages keeps ccu's hook program running, and Windows locks its files.
+    Set-Content "$dir\window.json" '{"session_id": "upgrade-test", "cwd": "C:\\code"}'
+    $waiting = Start-Process "$dir\tools\claude-computer-use\Scripts\ccu-hook.exe" 'claude-code', 'wait' -RedirectStandardInput "$dir\window.json" -WindowStyle Hidden -PassThru
+    Start-Sleep 5
+    Check 'a window can wait for messages' (-not $waiting.HasExited)
+    $why = Install "$dir\new"
+    Check "an upgrade works while a window waits ($why)" ($null -eq $why -and (Version) -eq $want)
+    Check 'its waiting program has ended' ($waiting.WaitForExit(1000))
+
     $acl = (Get-Acl "$dir\data-backup").Access
     Check 'only you and SYSTEM can read the backup' ($acl.Count -eq 2 -and -not ($acl | Where-Object IsInherited))
 } finally {
+    if ($waiting -and -not $waiting.HasExited) { & taskkill.exe /PID $waiting.Id /T /F *> $null }
     if (Test-Path "$dir\bin\ccu.exe") { & "$dir\bin\ccu.exe" stop *> $null }
     if ($failed) { Get-Content "$dir\log.txt" -Tail 60 }
     Start-Sleep 1

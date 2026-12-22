@@ -243,3 +243,13 @@ def test_patch_saves_the_exact_bytes(core, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(cli, "_fetch", lambda method, path, *a, **k: raw if path == "/v1/runs/run_1/patch" else None)
     assert run("patch", "run_1", "-o", str(tmp_path / "p.diff")) == 0
     assert (tmp_path / "p.diff").read_bytes() == raw and "git apply" in capsys.readouterr().out
+
+
+def test_programs_that_wait_for_ccu_can_tell_it_was_stopped_on_purpose(tmp_path, monkeypatch):
+    monkeypatch.setenv("CCU_DATA_DIR", str(tmp_path))
+    cli.pid_file().write_text("12345")
+    there = []
+    monkeypatch.setattr(cli, "_started", lambda pid: 0.0)
+    monkeypatch.setattr(cli, "_run", lambda argv: there.append(cli.pid_file().exists()))
+    monkeypatch.setattr(cli.os, "kill", lambda *a: there.append(cli.pid_file().exists()))
+    assert cli.stop_server() is True and there == [False]  # gone before the server was

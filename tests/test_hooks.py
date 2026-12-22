@@ -251,6 +251,24 @@ def test_waiting_wakes_the_window_with_the_message(run):
     assert code == 2 and "wake up" in err and text == ""
 
 
+@pytest.mark.parametrize("on_purpose", [True, False])
+def test_waiting_ends_when_ccu_was_stopped_on_purpose(desk, monkeypatch, on_purpose):
+    """An update replaces the program's files, and Windows locks those of a program that runs."""
+    cfg.pid_file().parent.mkdir(parents=True, exist_ok=True)
+    cfg.pid_file().write_text("1")
+    tries = []
+
+    def down(*_a):
+        tries.append(1)
+        if on_purpose or len(tries) == 3:
+            cfg.pid_file().unlink()  # what `ccu stop` does. A crash leaves the file there
+        raise OSError("nobody there")
+
+    monkeypatch.setattr(program.time, "sleep", lambda _s: None)
+    assert program.run("claude-code", "wait", {"session_id": "s"}, down) == (0, "", "")
+    assert len(tries) == (1 if on_purpose else 3)
+
+
 @pytest.mark.parametrize("rule,decision", [("allow", None), ("ask", "deny"), ("deny", "deny")])
 def test_when_ccu_does_not_answer_only_what_is_allowed_goes_on(desk, rule, decision):
     edit("window_rules", app="claude-code", run=rule)

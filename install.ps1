@@ -42,7 +42,7 @@ function Backup-Ccu($at) {
     Set-Content (Join-Path $at.backup 'ccu-backup.txt') 'Made by the ccu installer before an upgrade.'
     Copy-CcuFolder $at.tool (Join-Path $at.backup 'tool')
     New-Item -ItemType Directory (Join-Path $at.backup 'bin') | Out-Null
-    foreach ($exe in 'ccu.exe', 'ccu-native-host.exe', 'ccu-serve-w.exe') {
+    foreach ($exe in 'ccu.exe', 'ccu-hook.exe', 'ccu-native-host.exe', 'ccu-serve-w.exe') {
         $f = Join-Path $at.bin $exe
         if (Test-Path $f) { Copy-Item $f (Join-Path $at.backup 'bin') }
     }

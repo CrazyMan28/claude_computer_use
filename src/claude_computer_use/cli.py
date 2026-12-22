@@ -277,8 +277,7 @@ def _claude() -> str | None:
 
 # ----------------------------------------------------------------- autostart + process
 
-def pid_file() -> Path:
-    return cfgmod.data_dir() / "server.pid"
+pid_file = cfgmod.pid_file
 
 
 def _user_unit() -> Path:
@@ -372,6 +371,7 @@ def stop_server() -> bool:
     if began is None or began > written + 1:  # the number now belongs to a program that started later
         pid_file().unlink(missing_ok=True)
         return False
+    pid_file().unlink(missing_ok=True)  # first, so the hooks that wait see it is on purpose, and end
     try:
         if IS_WIN:
             _run(["taskkill", "/PID", str(pid), "/T", "/F"])
@@ -381,7 +381,6 @@ def stop_server() -> bool:
             os.kill(pid, signal.SIGTERM)
     except OSError:
         pass
-    pid_file().unlink(missing_ok=True)
     return True
 
 

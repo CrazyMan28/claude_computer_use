@@ -48,6 +48,11 @@ def data_dir() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "ccu"
 
 
+def pid_file() -> Path:
+    """There from when ccu starts until it is stopped on purpose. After a crash it stays."""
+    return data_dir() / "server.pid"
+
+
 # Backwards-compatible module constants (resolved at import time).
 CONFIG_DIR = config_dir()
 CONFIG_FILE = config_file()

@@ -61,6 +61,8 @@ def _wait(who: dict, post: Callable) -> tuple[int, str, str]:
         try:
             got = post("/hook/v1/wait", {**who, "n": n}, 60)
         except Exception:  # noqa: BLE001 - ccu may be restarting
+            if not config.pid_file().exists():  # stopped on purpose. An update can't replace files that are in use
+                break
             n = None
             time.sleep(5)
             continue
