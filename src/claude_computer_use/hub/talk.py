@@ -226,7 +226,7 @@ class Talk:
             r.asks.add(rid)
 
     def _arrive(self, m: Message, peer) -> None:
-        audit.record(m.sender, "agent_message", "sent", "", {"to": f"{name_of(peer)} {peer.id}", "message": m.text})
+        audit.record(m.sender, "agent_message", "sent", "", {"to": f"{name_of(peer)} {peer.id}", "length": len(m.text)})
         m.status = "queued"
         self._put(peer, m)
 

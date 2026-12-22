@@ -80,7 +80,7 @@ class Core:
                 limits=limits or {}, policy_revision=policy.revision(), ttl=ttl)
             self._info[req.id] = {"id": req.id, "raw": req.raw, "expires": req.expires,
                                   "kind": kind, "actor": actor, "target": target, "on_done": on_done,
-                                  "still": still, "shown": shown or {}}
+                                  "still": still, "shown": shown or {}, "project": project}
         self.notify()
         return req.id
 
@@ -97,7 +97,8 @@ class Core:
         self._outcomes[rid] = outcome
         while len(self._outcomes) > KEEP_OUTCOMES:
             self._outcomes.pop(next(iter(self._outcomes)))
-        audit.record(info["actor"], info["kind"], outcome, info["target"], request=rid)
+        audit.record(info["actor"], info["kind"], outcome, info["target"],
+                     {"folder": info["project"]} if info["kind"] == "window_tool" else None, request=rid, target=info["target"])
         if failed:
             raise failed if isinstance(failed, CoreError) else CoreError(
                 f"That was approved, but it could not be done ({type(failed).__name__}). Try again")
@@ -303,8 +304,10 @@ class Core:
         return APPROVED
 
     async def ask(self, client: str, tool: str, args: dict | None, pol: dict, kind: str = "tool", project: str = "",
-                  still: Callable[[], bool] | None = None) -> str:
-        """Ask the phone about one use of a tool and wait. "approved", or why not."""
+                  still: Callable[[], bool] | None = None, asked: list | None = None) -> str:
+        """Ask the phone about one use of a tool and wait. "approved", or why not.
+
+        ``asked`` gets the request's id once there is one: from then on its outcome is in the log."""
         if sum(w["actor"] == client for w in self.waiting()) >= int(pol.get("max_pending_per_client", 3)):
             return "too many requests waiting for approval"
         if not self.registry.list():
@@ -322,6 +325,8 @@ class Core:
                                message=json.dumps(args or {}, indent=1, default=str, ensure_ascii=False))
         except ApprovalError as exc:
             return str(exc)
+        if asked is not None:
+            asked.append(rid)
         try:
             outcome = await asyncio.wait_for(answer, timeout=ttl)
         except asyncio.TimeoutError:
