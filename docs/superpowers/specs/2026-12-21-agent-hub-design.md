@@ -21,87 +21,115 @@ agent able to approve anything; a UI toggle that silently weakens security.
 
 | Process | Runs as | Listens on | Purpose |
 |---|---|---|---|
-| ccu core (exists) | owner | 127.0.0.1:8830 | Desktop tools, policy, approvals, audit, broker API for the hub |
-| ccu device API (new listener in core) | owner | Tailscale IP:8834, TLS | Android app only |
-| hub, local listener | agent account if isolated, else owner | 127.0.0.1:8833 | MCP for Claude Code, Codex, Forge |
-| hub, public listener | same process as above | 127.0.0.1:8832 | The only Funnel target: MCP + OAuth |
-| Desktop app | owner | none | Electron UI, talks to core on loopback with its own token |
+| ccu core (exists) | owner | 127.0.0.1:8830 | Desktop tools, policy, approvals, audit, broker API |
+| device API (supervised by core) | owner | Tailscale IP:8834, TLS | Android app only |
+| hub | `ccu-hub` if isolated, else owner | 127.0.0.1:8833 local, 127.0.0.1:8832 public | MCP for local agents; the only Funnel target |
+| agent runs | `ccu-agents` if isolated, else owner | none | Claude Code, Codex |
+| desktop app | owner | none | Electron UI, own token to core on loopback |
 
-The hub is a separate process because `ccu stop` kills its process tree, and so
-that the internet-facing code is never in the process that holds desktop tools.
+Ports 8831-8834 are reserved: `choose_port` never picks them. 8830 starts first
+and alone. The device listener is supervised with backoff, so a missing
+Tailscale address can never take down Claude Code or Chrome.
+
+Each role has its own token: Claude, extension, desktop, hub. The desktop token
+may read, tighten and request, never loosen. The hub token reaches only a fixed
+broker method list. Host and Origin are checked on every route, with no CORS.
 
 ## Approvals (core)
 
-- A paired phone holds a P-256 key in Android Keystore, usable only after a
-  strong-biometric check per signature. Core stores the public key only.
-- A request is a canonical JSON object: version, request id, nonce, kind, actor,
-  target, project, full message, limits, created, expires. The phone signs
-  `ccu-approval-v1\n` + decision + `\n` + sha256(canonical JSON).
-- The phone computes the hash natively from the JSON it received, and the native
-  biometric prompt shows actor, action and target. The web UI never supplies the
-  bytes that get signed.
-- Core verifies device, signature, decision, expiry and single use, atomically.
-- Deny, stop and any tightening need no fingerprint. Approve and any loosening
-  always do, from every UI. A desktop toggle to "on" creates a phone request.
-- Requests over 8,000 characters are refused, never truncated.
-- "Always allow" is removed. Texts from Grok always need approval.
-- Timeouts: 10 minutes for agent actions, 60 seconds for screen actions.
-- Policy changes that loosen anything are stored with the phone's signature.
-- First pairing: `ccu pair-phone` shows a QR code with address, TLS certificate
-  fingerprint and a single-use code valid for 5 minutes. Pairing a further phone
-  needs a signature from a paired one, or an elevated prompt if it is lost.
-  Pairing is refused while remote access or screen control is on.
+- Core builds each request once as exact UTF-8 bytes, stores them and sends them.
+  The phone hashes the bytes it received and core verifies against its stored
+  bytes. Nothing is re-serialised, so there is no canonical JSON.
+- Signed input: `ccu-approval-v1\n` + decision + `\n` + SHA-256(bytes).
+- The bytes include computer id, policy revision, request id, nonce, kind, actor,
+  target, project, full message, limits, created and expires.
+- The phone keeps two P-256 keys per computer. The approval key needs a strong
+  biometric for each use. The session key signs login, deny and stop only, and
+  core rejects it for approve or loosen.
+- A native screen renders the full request from a strict parse (duplicate or
+  unknown keys rejected, control and bidi characters made visible), and only that
+  screen can sign. The web UI lists requests but can't sign or supply bytes.
+- Resolving is one atomic step: check device, signature, decision, expiry, policy
+  revision and single use, then re-run the full policy check.
+- Stop, disable, lock, restart and any policy change void waiting requests.
+- `agent_start` and `agent_send` return at once with an id and
+  `awaiting_approval`, and take an idempotency key. Agent requests last 10
+  minutes and screen requests 60 seconds. The run timer starts at launch.
+- One signed start covers a stated scope: edits inside the run's own clone and the
+  project's named test commands. Network, outside paths and other commands ask.
+- Messages over 8,000 characters are refused, never cut.
+- "Always allow" is gone. Texts from Grok always ask.
+- Every loosening path, CLI included, goes through a signed request. The old 8831
+  page loses all routes that approve, unlock or loosen.
+- Pairing: `ccu pair-phone` shows a QR code with address, certificate fingerprint
+  and a 5-minute single-use code. The first phone is trusted on first use. Later
+  phones need a signature from a paired phone, or an elevated reset. Pairing is
+  refused while remote access or screen control is on.
 
 ## Funnel and Grok sign-in
 
-- `ccu remote on --for <duration>`: phone approval, max 8 hours. Runs Funnel in
-  the foreground as a child process so it dies with its parent. Startup, stop
-  and expiry verify with `tailscale funnel status` that our port is closed.
-- Public routes: `/mcp`, `/.well-known/oauth-*`, `/register`, `/token`,
-  `/revoke`. Everything else is 404. The consent page is served only on the
-  Tailscale device API and must be approved by phone signature.
-- OAuth 2.1, authorization code + PKCE S256, exact redirect URI match, resource
-  (audience) check. Registration only inside a 10-minute pairing window. Access
-  token 10 minutes. Refresh tokens rotate; reuse revokes the whole grant.
-- Tokens are stored as hashes. The public listener never accepts local tokens
-  and never trusts forwarded headers for identity.
-- Limits: 64 KiB bodies, header/body timeouts, global and per-token rates.
-  Repeated failed authentication closes the Funnel and alerts the phone.
-- Remote access refuses to start while the hub runs as the owner, unless the
-  owner signs an explicit "allow without isolation" change.
-- Whether Grok supports this flow is unverified. No static-token fallback on the
-  public listener.
+- `ccu remote on --for <duration>`: signed, 8 hours maximum. Core owns the Funnel
+  child in a kill-on-close job object. Every public request also checks a
+  wall-clock deadline, so sleep can't extend it. Never `tailscale funnel reset`:
+  only our own port is closed, and that is verified.
+- Public routes: `/mcp`, OAuth metadata, `/authorize`, `/register`, `/token`,
+  `/revoke`. Everything else is 404.
+- `/authorize` is a static page showing a short code. The owner types that code
+  into the phone, which signs client id, redirect URI, resource and scopes. Only
+  the browser session that holds the code gets redirected. A stranger's Grok shows
+  a different code, so it can't be approved as the owner's.
+- One pending authorization at a time. Registration is open only during a
+  10-minute pairing window and closes after the first signed grant. Callback URLs
+  are an exact allowlist.
+- Public clients only (`none`) with PKCE S256. Metadata is overridden to say so.
+  `validate_token_resource=True`, and the provider binds the resource itself.
+  Codes and refresh tokens are consumed atomically and reuse revokes the grant.
+  Access tokens last 10 minutes. Only token hashes are stored.
+- Limits: 64 KiB bodies, timeouts, separate budgets for `/token`, `/register`,
+  `/authorize` and `/mcp`. Junk is rejected cheaply and alerts at most once per
+  period. It does not close the Funnel, because then anyone could switch it off.
+  Refresh-token reuse does close it.
+- Remote access is refused unless the hub is isolated.
+- Whether Grok supports this is unverified. No static-token fallback in public.
 
 ## Hub
 
 Tools: `agent_profiles`, `agent_start`, `agent_send`, `agent_status`,
 `agent_output`, `agent_diff`, `agent_stop`, `agent_list`. Callers see only their
-own runs. Every start and send asks core's broker first; broker down means no.
+own runs. Core's broker decides; broker down means no.
 
 - Pairs are directional and off by default. Depth is one: a hub-started run gets
-  no hub access. Two runs at once in total. 30 minutes per run.
-- Projects are named entries with a fixed path. Every run gets its own worktree
-  on a `ccu/<run id>` branch. No push.
-- No caller-supplied paths, flags, environment, or permission modes.
-- Claude: the real `claude.exe`, `-p` with stream-json in and out,
-  `--strict-mcp-config` with only a permission-prompt tool, so tool prompts
-  become phone requests. `--max-budget-usd` set.
-- Codex: one `codex app-server` per profile over stdio with its own
-  `CODEX_HOME`; `on-request` approvals and `workspace-write` sandbox. Server
-  approval requests become phone requests. Never `danger-full-access`.
-- Forge: core pairs with Forge as a device and exposes only create, send, status
-  and stop. Forge approvals stay in Forge. While a hub-started Forge run is
-  active, starts from Forge are refused.
-- Output is redacted for known secrets, paged, and marked as untrusted text.
+  no hub access. Two runs at once. 30 minutes per run.
+- Projects are named entries with a fixed path. Each run gets an independent clone
+  (no shared objects, no remote, no credential helper), not a worktree. The owner
+  imports results as a patch. Uncommitted owner changes are not included, and the
+  UI says so.
+- Hub git calls disable hooks and fsmonitor and use `--no-ext-diff --no-textconv`.
+- No caller-supplied paths, flags, environment or permission modes. The child
+  environment is built from an allowlist.
+- Every run is in a kill-on-close job object (process group on Linux). The hub
+  kills all runs if core's heartbeat stops.
+- Claude: absolute `claude.exe`, never the PATH shim. `-p`, stream-json in and
+  out, `--permission-mode manual`, `--setting-sources` without project,
+  `disableAllHooks`, explicit `--tools`, `--strict-mcp-config`,
+  permission-prompt tool. Tested against a hostile repo.
+- Codex: absolute binary, one `app-server` per profile over stdio, own
+  `CODEX_HOME` with a generated clean config and its own sign-in. Replies are only
+  accept, decline or cancel; unknown requests are declined.
+- Forge comes last, through its device pairing API (
+  `src/main/remote/server.ts`), create, send, status and stop only.
+- Output is redacted, paged by cursor and marked as untrusted text.
 
 ## Screen control for Grok
 
-Separate switch: fingerprint to start, 15 minutes maximum, bound to the one
-OAuth grant. The hub forwards a short allowlist of screen tools to core, and core
-checks the grant on every call. Look, click and type run without prompts;
-launch, clipboard, Office writes and window close ask; `browser_eval` and
-`browser_cdp` are blocked. A banner shows on screen. Ends on timer, emergency
-stop or Funnel close.
+Off by default, signed, 15 minutes maximum, bound to one OAuth grant that core
+issued. Two levels: look only (default), and look plus click and type.
+
+Click and type is close to full control of the computer, and the approval screen
+says so. Core checks the foreground window before every input and refuses
+terminals, the Run dialog, ccu's own windows, password managers and Tailscale.
+This lowers the risk; it doesn't remove it. `browser_eval`, `browser_cdp` and
+`app_launch` are blocked. A banner shows on screen.
 
 ## Apps
 
@@ -123,27 +151,59 @@ Setup detects Claude Code, Codex, Forge, Tailscale and their versions and login
 state, marks each as CLI or app, and offers install or sign-in. Installs run only
 commands from a fixed built-in list, after the owner clicks.
 
+## Emergency stop
+
+In order: close the public listener, kill the Funnel, kill all runs, void
+requests and grants, release held input, set the lock. It works from the phone,
+the desktop app and `ccu lock`, without a fingerprint. Unlocking needs one.
+
+## Upgrade and rollback
+
+1. Back up `~/.ccu`, the extension folder and the installed version.
+2. Stop the server, install, and split the shared token by role.
+3. Re-register Claude Code; the extension re-pairs itself.
+4. Check `/health` and one tool call. On failure, roll back automatically with the
+   Funnel, hub and screen control off and the tokens rotated.
+
 ## Isolation
 
-`ccu isolate` prepares a non-admin `ccu-agents` account, a hub logon task and
-shared project clones. It needs an elevated prompt, so the owner runs it. On
-Linux it creates a system user and a systemd unit with sandboxing options.
+Two non-admin accounts: `ccu-hub` (internet-facing code and its secrets) and
+`ccu-agents` (what the agents run as). Agents can't read the hub's secrets, and
+neither can read or write core's code, policy or device registry. `ccu isolate`
+sets this up and needs an elevated prompt, so the owner runs it. Each agent signs
+in again under the new account. Linux uses two system users and systemd units.
+
+**Trust boundary.** Phone signatures protect against remote callers and isolated
+agents. They can't fully protect against a program already running as the owner,
+which could edit ccu itself. So: remote access requires isolation; running agents
+without it needs a signed "reduced protection" choice; core checks file
+permissions on its own files at startup and turns hub features off if other
+accounts can read or write them. Codex sandbox accounts currently have access
+entries on ccu's folders, and setup removes those and rotates the tokens.
 
 ## Phases
 
-1. Core: signed approvals, device API, broker, switches, PR #2 gap fixes.
-2. Hub: runs, worktrees, Claude and Codex adapters, local MCP.
-3. Public listener: OAuth, Funnel controller, limits.
-4. Web UI and desktop app, detection and installers (Windows and Linux).
-5. Android app.
-6. Screen control, Forge, isolation scripts, final install on Windows.
+0. Grok sign-in test server (needs the owner's Grok account to run).
+1. Core: signed approvals, roles, broker, supervised listeners, PR #2 gaps, and a
+   minimal Android approver so something can approve.
+2. Hub: isolated clones, job objects, Claude adapter, then Codex.
+3. Public listener: OAuth, Funnel control, limits.
+4. Web UI, desktop app for Windows and Linux, detection and installers.
+5. Full Android app.
+6. Screen control, Forge, isolation scripts, upgrade and install on Windows.
 
-Each phase is test-first: a failing test is seen before the code. Each phase ends
-with three subagent reviews (code and security, plan correctness, UI or
-usability), fixes, and the full test suite.
+Each phase is test-first: the failing test is seen before the code. Each phase
+ends with three subagent reviews (code and security, plan correctness, UI and
+usability), fixes, and the full suite.
 
 ## Cannot be proven by automated tests here
 
 Grok's real sign-in, fingerprint and overnight pings on the owner's phone, the
 isolated Windows account (needs elevation), and desktop packages on real Linux.
 These are reported as untested until someone runs them.
+
+## Review record
+
+One adversarial review on 2026-12-21 raised 20 findings (6 blockers). All were
+accepted into this version except its advice to defer the Linux package, the
+installers and the three reviews per phase, which the owner asked for.
