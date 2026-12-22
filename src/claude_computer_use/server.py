@@ -42,6 +42,7 @@ from mcp.server.transport_security import TransportSecuritySettings  # noqa: E40
 from claude_computer_use import __version__, auth, session, tools_browser, tools_desktop  # noqa: E402
 from claude_computer_use.browser_bridge import bridge  # noqa: E402
 from claude_computer_use.config import load_config, role_token  # noqa: E402
+from claude_computer_use.hub import service as hub  # noqa: E402
 from claude_computer_use.security import api, device_api, listeners, policy  # noqa: E402
 from claude_computer_use.security.core import CoreError, ToolDenied, get_core  # noqa: E402
 
@@ -73,10 +74,13 @@ class SecureFastMCP(FastMCP):
             return []
         pol = policy.load_policy()
         # Hide tools this client can never use, so the agent doesn't try them.
-        return [t for t in tools if policy.decide(name, t.name, pol)[0] != policy.DENY
-                or pol.get("kill_switch")]
+        show_hub = hub.visible(name)
+        return [t for t in tools if (show_hub if t.name in hub.TOOLS else
+                policy.decide(name, t.name, pol)[0] != policy.DENY or pol.get("kill_switch"))]
 
     async def call_tool(self, name, arguments):
+        if name in hub.TOOLS:  # the broker has its own rules: who may use which agent
+            return await super().call_tool(name, arguments)
         try:
             await get_core().authorize(self._client_name(), name, arguments)
         except ToolDenied as exc:
@@ -105,6 +109,7 @@ def build_mcp() -> FastMCP:
     )
     tools_desktop.register(mcp)
     tools_browser.register(mcp)
+    hub.register(mcp, mcp._client_name)
     if sys.platform == "win32":
         from claude_computer_use.win import tools_windows
 
@@ -166,7 +171,7 @@ api.install_errors(app)
 
 
 def tool_names() -> list[str]:
-    return [t.name for t in mcp._tool_manager.list_tools()]
+    return [t.name for t in mcp._tool_manager.list_tools() if t.name not in hub.TOOLS]
 
 
 @app.middleware("http")
@@ -176,6 +181,10 @@ async def auth_middleware(request: Request, call_next):
         return JSONResponse(status_code=403, content={"error": "Forbidden"})
     if request.url.path == "/health":
         return await call_next(request)
+    if request.url.path.startswith("/runner/"):
+        if policy.is_local(peer, request.headers) and hub.runner_token_ok(_bearer(request.headers) or ""):
+            return await call_next(request)
+        return JSONResponse(status_code=401, content={"error": "Unauthorized"})
     if request.url.path.startswith("/v1/"):
         # The desktop app. A web page always sends Origin on these; the app never does.
         if "origin" in request.headers:
@@ -216,6 +225,7 @@ async def ws_extension(websocket: WebSocket):
 
 
 app.include_router(api.router(get_core, lambda _r: "desktop", tool_names))
+hub.install(app)
 
 
 @app.post("/v1/requests/{rid}/deny")
@@ -280,6 +290,8 @@ async def _serve_all(host: str, port: int) -> None:
     main_server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning",
                                                 access_log=False, proxy_headers=False))
     phone_app = device_api.build_app(get_core(), tool_names)
+    hub.install_owner(phone_app)
+    runner = asyncio.create_task(hub.RunnerProcess(hub.get_broker(), port).supervise())
     phone = asyncio.create_task(listeners.supervise(
         listeners.tailscale_ip, lambda ip: listeners.serve_device(phone_app, ip)))
     print(f"ccu v{__version__} listening on http://{host}:{port}/mcp", flush=True)
@@ -287,7 +299,8 @@ async def _serve_all(host: str, port: int) -> None:
         await main_server.serve()
     finally:
         phone.cancel()
-        await asyncio.gather(phone, return_exceptions=True)
+        runner.cancel()
+        await asyncio.gather(phone, runner, return_exceptions=True)
 
 
 def main() -> None:

@@ -1,0 +1,197 @@
+"""The hub over real HTTP: MCP tools for agents, the runner's API, the owner's view."""
+
+import json
+import sys
+import time
+
+import pytest
+from starlette.testclient import TestClient
+
+from claude_computer_use import config as cfg
+from claude_computer_use.hub import service
+from claude_computer_use.security import core as coremod
+from claude_computer_use.security import policy
+from policyhelp import add_client, edit
+
+H = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+HUB = {"agent_profiles", "agent_start", "agent_send", "agent_status", "agent_output", "agent_diff",
+       "agent_stop", "agent_list"}
+
+
+@pytest.fixture(scope="module")
+def web(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("hub")
+    mp = pytest.MonkeyPatch()
+    mp.setenv("CCU_HOME", str(tmp / "home"))
+    mp.setenv("CCU_DATA_DIR", str(tmp / "data"))
+    policy._cache = None
+    from claude_computer_use import server
+
+    # The MCP session manager starts once per process, so test each call without it.
+    yield TestClient(server.app, base_url="http://127.0.0.1:8830")
+    mp.undo()
+    policy._cache = None
+
+
+@pytest.fixture
+def hub(web, tmp_path):
+    repo = tmp_path / "music"
+    (repo / ".git").mkdir(parents=True)
+    pol = policy.load_policy()
+    pol["kill_switch"] = False
+    policy.save_policy(pol)
+    edit("agent_set", "codex-1", kind="codex", enabled=True)
+    edit("project_set", "music", path=str(repo), tests=[], enabled=True)
+    edit("pair_set", caller="claude-code", target="codex-1", mode="allow")
+    edit("reduced_protection", on=True)
+    edit("hub", enabled=True)
+    b = service.get_broker()
+    b.stop_all()
+    b.poll([])
+    yield b
+    b.stop_all()
+    b.poll([])
+
+
+def auth(role):
+    return {"Authorization": f"Bearer {cfg.role_token(role)}"}
+
+
+def tool(name, client="claude-code", **args):
+    return service.call(client, name, args)
+
+
+def begin(key="k"):
+    return tool("agent_start", agent="codex-1", project="music", message="hi", key=f"{key}{time.time()}")["run"]
+
+
+def test_agents_get_hub_tools_only_when_a_pair_is_on(hub):
+    assert service.visible("claude-code") is True
+    add_client("lonely")
+    assert service.visible("lonely") is False
+    edit("hub", enabled=False)
+    assert service.visible("claude-code") is False
+
+
+def test_hub_tools_are_registered_and_small(web):
+    import asyncio
+
+    from claude_computer_use import server
+
+    tools = {t.name: t for t in asyncio.run(server.FastMCP.list_tools(server.mcp))}
+    assert HUB <= set(tools)
+    # Every agent pays for these descriptions in every session.
+    size = sum(len(t.description or "") + len(json.dumps(t.inputSchema)) for n, t in tools.items() if n in HUB)
+    assert size < 4000
+    assert not HUB & set(server.tool_names())
+
+
+def test_start_send_status_output_stop_round_trip(web, hub):
+    run = begin()
+    (cmd,) = web.post("/runner/v1/poll", json={"alive": []}, headers=auth("runner")).json()["commands"]
+    assert cmd["run"] == run
+    r = web.post("/runner/v1/events", headers=auth("runner"), json={"events": [
+        {"run": run, "type": "started"}, {"run": run, "type": "output", "kind": "text", "text": "working on it"},
+        {"run": run, "type": "turn_done"}]})
+    assert r.status_code == 200
+    assert tool("agent_status", run=run)["status"] == "waiting"
+    assert tool("agent_output", run=run)["items"][0]["text"] == "working on it"
+    assert tool("agent_send", run=run, message="more", key="s")["status"] == "working"
+    assert tool("agent_stop", run=run)["status"] == "stopped"
+    (mine,) = [r for r in tool("agent_list")["runs"] if r["run"] == run]
+    assert "caller" not in mine and "id" not in mine  # nothing the agent already knows
+
+
+def test_refusals_reach_the_agent_as_plain_words(hub):
+    with pytest.raises(service.HubError, match="not allowed"):
+        tool("agent_start", agent="claude", project="music", message="hi", key="k")
+    with pytest.raises(service.HubError):
+        tool("agent_nonsense")
+
+
+def test_locked_or_disabled_callers_can_do_nothing_but_stop(hub):
+    run = begin()
+    edit("lock")
+    with pytest.raises(service.HubError, match="kill switch"):
+        tool("agent_output", run=run)
+    assert tool("agent_stop", run=run)["status"] == "stopped"
+    edit("unlock")
+    add_client("temp")
+    edit("client_rules", "temp", enabled=False)
+    with pytest.raises(service.HubError, match="disabled"):
+        tool("agent_list", client="temp")
+
+
+@pytest.mark.parametrize("role", ["claude", "desktop", "extension", "hub"])
+def test_runner_api_takes_only_the_runner_token(web, role):
+    assert web.post("/runner/v1/poll", json={"alive": []}, headers=auth(role)).status_code == 401
+
+
+def test_runner_token_opens_nothing_else(web):
+    assert web.get("/v1/state", headers=auth("runner")).status_code == 401
+    assert web.post("/mcp", json={}, headers={**auth("runner"), **H}).status_code == 401
+    assert web.post("/runner/v1/poll", json={"alive": []},
+                    headers={**auth("runner"), "x-forwarded-for": "1.1.1.1"}).status_code == 401
+
+
+def test_owner_sees_and_stops_every_run_without_a_signature(web, hub):
+    run = begin()
+    state = web.get("/v1/state", headers=auth("desktop")).json()
+    assert run in [r["id"] for r in state["runs"]]
+    agent = state["hub"]["agents"]["codex-1"]
+    assert agent["can"] and state["hub"]["pairs"] == {"claude-code>codex-1": "allow"}
+    assert web.get(f"/v1/runs/{run}/output", headers=auth("desktop")).status_code == 200
+    assert web.post(f"/v1/runs/{run}/stop", headers=auth("desktop")).json() == {"status": "done"}
+    assert web.post("/v1/runs/run_nope/stop", headers=auth("desktop")).status_code == 400
+
+
+def test_finished_patch_is_saved_for_the_owner(web, hub):
+    run = begin()
+    hub.poll([])
+    hub.events([{"run": run, "type": "started"}, {"run": run, "type": "diff", "text": "diff --git a/x b/x\n"}])
+    r = web.get(f"/v1/runs/{run}/patch", headers=auth("desktop"))
+    assert r.text == "diff --git a/x b/x\n"
+
+
+def test_a_run_the_runner_no_longer_has_is_failed(hub):
+    run = begin()
+    hub.poll([])
+    hub.events([{"run": run, "type": "started"}])
+    hub.poll([])
+    assert tool("agent_status", run=run)["status"] == "working"  # its last report may still be on the way
+    hub.poll([])
+    assert tool("agent_status", run=run)["status"] == "failed"
+
+
+# ---- the runner process
+
+def test_runner_process_lives_only_while_the_hub_may_run(hub, tmp_path):
+    code = "import sys,json; json.loads(sys.stdin.readline()); print('up',flush=True); sys.stdin.read()"
+    sup = service.RunnerProcess(hub, port=1, argv=[sys.executable, "-c", code])
+    sup.check()
+    first = sup.pid
+    assert first
+    sup.check()
+    assert sup.pid == first
+    edit("reduced_protection", on=False)
+    sup.check()
+    assert sup.pid is None
+    edit("reduced_protection", on=True)
+    sup.check()
+    coremod.get_core().stop_everything("phone")
+    assert sup.pid is None
+    sup.close()
+
+
+def test_runner_crash_fails_its_runs_and_restarts_later(hub):
+    sup = service.RunnerProcess(hub, port=1, argv=[sys.executable, "-c", "pass"])
+    run = begin()
+    sup.check()
+    sup.wait(10)
+    sup.check()
+    assert tool("agent_status", run=run)["status"] == "failed"
+    assert sup.pid is None  # backing off
+    sup.retry_at = 0
+    sup.check()
+    assert sup.pid
+    sup.close()

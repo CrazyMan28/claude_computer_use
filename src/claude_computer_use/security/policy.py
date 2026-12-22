@@ -63,6 +63,8 @@ DEFAULT_POLICY: dict = {
     "max_pending_per_client": 3,
     "allowed_networks": list(DEFAULT_NETWORKS),
     "clients": {},
+    "hub": {"enabled": False, "reduced_protection": False, "agents": {}, "projects": {}, "pairs": {},
+            "limits": {"runs": 2, "minutes": 30}},
 }
 
 LOCAL_CLIENT_DEFAULT = {
@@ -98,6 +100,7 @@ def _merged(raw: dict) -> dict:
         if k != "approver":  # the old web approval page, gone
             pol[k] = v
     pol["clients"] = dict(pol.get("clients") or {})
+    pol["hub"] = {**copy.deepcopy(DEFAULT_POLICY["hub"]), **(pol.get("hub") or {})}
     local = copy.deepcopy(LOCAL_CLIENT_DEFAULT)
     local.update(pol["clients"].get(LOCAL_CLIENT) or {})
     pol["clients"][LOCAL_CLIENT] = local
@@ -240,23 +243,33 @@ def resolve_client(token: Optional[str], peer_host: Optional[str], headers) -> O
     return None
 
 
-def decide(client_name: str, tool: str, pol: Optional[dict] = None) -> tuple[str, str]:
-    """Return (allow|ask|deny, reason)."""
+def blocked(client_name: str, pol: Optional[dict] = None) -> Optional[str]:
+    """Why this client may do nothing at all right now, or None."""
     pol = pol or load_policy()
     if pol.get("kill_switch"):
-        return DENY, "kill switch is on"
+        return "kill switch is on"
     c = pol["clients"].get(client_name)
     if not c:
-        return DENY, "unknown client"
+        return "unknown client"
     if not c.get("enabled", True):
-        return DENY, "client disabled"
+        return "client disabled"
     exp = c.get("expires_at")
     if exp:
         try:
             if datetime.fromisoformat(str(exp)) <= _now():
-                return DENY, "client token expired"
+                return "client token expired"
         except ValueError:
-            return DENY, "client expiry unreadable"
+            return "client expiry unreadable"
+    return None
+
+
+def decide(client_name: str, tool: str, pol: Optional[dict] = None) -> tuple[str, str]:
+    """Return (allow|ask|deny, reason)."""
+    pol = pol or load_policy()
+    why = blocked(client_name, pol)
+    if why:
+        return DENY, why
+    c = pol["clients"][client_name]
     rule = (c.get("tools") or {}).get(tool)
     if rule in DECISIONS:
         return rule, f"tool rule {tool}={rule}"

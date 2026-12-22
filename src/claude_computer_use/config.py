@@ -76,6 +76,8 @@ ROLE_KEYS = {
     "claude": "bearer_token",
     "extension": "extension_token",
     "desktop": "desktop_token",
+    "runner": "runner_token",
+    "hub": "hub_token",
 }
 
 

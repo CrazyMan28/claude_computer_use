@@ -34,7 +34,7 @@ class Core:
         self.registry = registry
         self.computer_id = computer_id
         self._store = RequestStore(registry, computer_id)
-        self._lock = threading.RLock()
+        self.lock = threading.RLock()
         self._info: dict[str, dict] = {}
         self._outcomes: dict[str, str] = {}
         self._stop_hooks: list[Callable[[], Any]] = []
@@ -67,7 +67,7 @@ class Core:
 
         For "approved" it runs before the request counts as resolved, and may
         raise to refuse."""
-        with self._lock:
+        with self.lock:
             req = self._store.create(
                 kind=kind, actor=actor, target=target, project=project, message=message,
                 limits=limits or {}, policy_revision=policy.revision(), ttl=ttl)
@@ -92,25 +92,25 @@ class Core:
             self._finish(rid, "expired")
 
     def waiting(self) -> list[dict]:
-        with self._lock:
+        with self.lock:
             self._sweep()
             return [{k: i[k] for k in ("id", "kind", "actor", "target", "expires")}
                     for i in self._info.values()]
 
     def raw(self, rid: str) -> bytes:
-        with self._lock:
+        with self.lock:
             self._sweep()
             if rid not in self._info:
                 raise CoreError("unknown or already used request")
             return self._info[rid]["raw"]
 
     def outcome(self, rid: str) -> Optional[str]:
-        with self._lock:
+        with self.lock:
             self._sweep()
             return "awaiting_approval" if rid in self._info else self._outcomes.get(rid)
 
     def resolve(self, rid: str, device_id: str, decision: str, signature: str) -> dict:
-        with self._lock:
+        with self.lock:
             self._sweep()
             try:
                 self._store.resolve(rid, device_id, decision, signature,
@@ -127,7 +127,7 @@ class Core:
 
     def dismiss(self, rid: str, actor: str) -> None:
         """Deny without a signature. Saying no is always allowed."""
-        with self._lock:
+        with self.lock:
             if rid not in self._info:
                 raise CoreError("unknown or already used request")
             self._store.discard(rid)
@@ -135,7 +135,7 @@ class Core:
         self.notify()
 
     def void_all(self) -> int:
-        with self._lock:
+        with self.lock:
             self._store.void_all()
             ids = list(self._info)
             for rid in ids:
@@ -145,7 +145,7 @@ class Core:
     # ---- permission changes
 
     def change(self, actor: str, op: dict) -> dict:
-        with self._lock:
+        with self.lock:
             old = policy.load_policy()
             new = policy.load_policy()
             try:
@@ -175,7 +175,7 @@ class Core:
 
     def stop_everything(self, actor: str) -> dict:
         """Emergency stop. The lock is set first, and whatever a hook does."""
-        with self._lock:
+        with self.lock:
             pol = policy.load_policy()
             pol["kill_switch"] = True
             policy.save_policy(pol)
@@ -240,7 +240,7 @@ class Core:
         except asyncio.TimeoutError:
             outcome = "expired"
         finally:
-            with self._lock:
+            with self.lock:
                 self._store.discard(rid)
                 self._finish(rid, "expired")
         return {"denied": "denied on phone", "voided": "permissions changed or everything was stopped",

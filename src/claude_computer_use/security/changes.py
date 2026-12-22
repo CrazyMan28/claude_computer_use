@@ -92,8 +92,93 @@ def _client_rules(pol, name, tiers=None, tools=None, enabled=None) -> None:
         c["enabled"] = bool(enabled)
 
 
+# ---- the hub: which agents exist, on which projects, and who may start whom
+
+KINDS = ("claude", "codex", "forge")
+MODES = ("off", "ask", "allow")
+MAX_RUNS, MAX_MINUTES = 6, 120
+# Reached from the internet, so nothing it says ever runs without the phone.
+ALWAYS_ASK = {"grok"}
+
+
+def _bool(v) -> bool:
+    if not isinstance(v, bool):
+        raise ValueError("expected on or off")
+    return v
+
+
+def _hub_on(pol, enabled) -> None:
+    pol["hub"]["enabled"] = _bool(enabled)
+
+
+def _reduced(pol, on) -> None:
+    pol["hub"]["reduced_protection"] = _bool(on)
+
+
+def _agent_set(pol, name, kind=None, label=None, enabled=None) -> None:
+    a = pol["hub"]["agents"].setdefault(_name(name), {"enabled": False})
+    if kind is not None:
+        a["kind"] = kind
+    if a.get("kind") not in KINDS:
+        raise ValueError(f"an agent is one of {', '.join(KINDS)}")
+    a["label"] = str(label or a.get("label") or name)[:40]
+    if enabled is not None:
+        a["enabled"] = _bool(enabled)
+
+
+def _agent_remove(pol, name) -> None:
+    if pol["hub"]["agents"].pop(name, None) is None:
+        raise ValueError("no such agent")
+
+
+def _project_set(pol, name, path=None, tests=None, enabled=None) -> None:
+    p = pol["hub"]["projects"].setdefault(_name(name), {"enabled": False, "tests": []})
+    if path is not None:
+        # A drive or root path. No network shares: they can move under us.
+        if not isinstance(path, str) or not re.match(r"([A-Za-z]:[\\/]|/(?!/))", path):
+            raise ValueError("use the full path of a folder on this computer")
+        p["path"] = path
+    if not p.get("path"):
+        raise ValueError("a project needs a folder")
+    if tests is not None:
+        if (not isinstance(tests, list) or len(tests) > 10
+                or not all(isinstance(t, str) and 0 < len(t) <= 200 and t.isprintable() for t in tests)):
+            raise ValueError("tests are up to 10 one-line commands")
+        p["tests"] = tests
+    if enabled is not None:
+        p["enabled"] = _bool(enabled)
+
+
+def _project_remove(pol, name) -> None:
+    if pol["hub"]["projects"].pop(name, None) is None:
+        raise ValueError("no such project")
+
+
+def _pair_set(pol, caller, target, mode) -> None:
+    if mode not in MODES:
+        raise ValueError(f"a pair is one of {', '.join(MODES)}")
+    if mode == "allow" and caller in ALWAYS_ASK:
+        raise ValueError(f"{caller} always has to ask")
+    key = f"{_name(caller)}>{_name(target)}"
+    pol["hub"]["pairs"].pop(key, None)
+    if mode != "off":
+        pol["hub"]["pairs"][key] = mode
+
+
+def _limits(pol, runs=None, minutes=None) -> None:
+    for key, v, top in (("runs", runs, MAX_RUNS), ("minutes", minutes, MAX_MINUTES)):
+        if v is None:
+            continue
+        if type(v) is not int or not 1 <= v <= top:
+            raise ValueError(f"{key} must be from 1 to {top}")
+        pol["hub"]["limits"][key] = v
+
+
 OPS = {"lock": _lock, "unlock": _unlock, "client_add": _client_add,
-       "client_remove": _client_remove, "client_rules": _client_rules}
+       "client_remove": _client_remove, "client_rules": _client_rules,
+       "hub": _hub_on, "reduced_protection": _reduced, "agent_set": _agent_set,
+       "agent_remove": _agent_remove, "project_set": _project_set, "project_remove": _project_remove,
+       "pair_set": _pair_set, "limits": _limits}
 
 
 def apply(pol: dict, op: dict) -> None:
@@ -157,6 +242,36 @@ def _client(name: str, old: dict | None, new: dict) -> list[str]:
     return out
 
 
+def _hub(old: dict, new: dict) -> list[str]:
+    out = []
+    if new.get("enabled") and not old.get("enabled"):
+        out.append("Turn the hub on: let agents start and text each other, as set under Agents")
+    if new.get("reduced_protection") and not old.get("reduced_protection"):
+        out.append("Reduced protection: let agents run under your own account, where they could read "
+                   "your files and ccu's own settings")
+    for n, a in new["agents"].items():
+        b = old["agents"].get(n) or {}
+        if a.get("enabled") and (not b.get("enabled") or a.get("kind") != b.get("kind")):
+            out.append(f"Turn the agent {n} on ({a.get('kind')})")
+    for n, p in new["projects"].items():
+        b = old["projects"].get(n) or {}
+        if p.get("enabled") and (not b.get("enabled") or p.get("path") != b.get("path")):
+            out.append(f"Let agents work on copies of {p.get('path')} (project {n})")
+        added = [t for t in p.get("tests") or [] if t not in (b.get("tests") or [])]
+        out += [f"{n}: let agents run this without asking: {t}" for t in added if p.get("enabled")]
+    for pair, mode in new["pairs"].items():
+        if MODES.index(mode) > MODES.index(old["pairs"].get(pair, "off")):
+            a, b = pair.split(">")
+            how = "after you approve each time" if mode == "ask" else "WITHOUT asking you"
+            out.append(f"Let {a} start and text {b} {how}")
+    for k, what in (("runs", "Allow {} runs at the same time"), ("minutes", "Let each run last {} minutes")):
+        if new["limits"][k] > old["limits"][k]:
+            out.append(what.format(new["limits"][k]))
+    known = {"enabled", "reduced_protection", "agents", "projects", "pairs", "limits"}
+    out += [f"Change hub setting {k}" for k in sorted({*old, *new} - known) if old.get(k) != new.get(k)]
+    return out
+
+
 def loosenings(old: dict, new: dict) -> list[str]:
     out: list[str] = []
     if old.get("kill_switch") and not new.get("kill_switch"):
@@ -170,7 +285,8 @@ def loosenings(old: dict, new: dict) -> list[str]:
                       ("max_pending_per_client", "Allow {} waiting requests per agent")):
         if (new.get(key) or 0) > (old.get(key) or 0):
             out.append(what.format(new[key]))
-    known = {"kill_switch", "clients", "allowed_networks", "allowed_hosts",
+    out += _hub(old["hub"], new["hub"])
+    known = {"kill_switch", "hub", "clients", "allowed_networks", "allowed_hosts",
              "approval_timeout_seconds", "max_pending_per_client"}
     out += [f"Change setting {k} to {new.get(k)}" for k in sorted({*old, *new} - known)
             if old.get(k) != new.get(k)]
