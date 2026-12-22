@@ -42,5 +42,13 @@ object Names {
         else -> request(actor, kind)
     }
 
+    /** Whose words the message is. An agent can write anything, also as if ccu had said it, so this stands above every message. */
+    fun wrote(kind: Kind, actor: String): String = when (kind) {
+        Kind.AGENT_MESSAGE -> talker(actor)
+        Kind.AGENT_START, Kind.AGENT_SEND, Kind.AGENT_ASK, Kind.TOOL, Kind.WINDOW_TOOL ->
+            actor(actor).let { if (it.equals("ccu", ignoreCase = true)) "Something called $it" else it }
+        Kind.CHANGE, Kind.HOOK_ON, Kind.HOOK_OFF, Kind.PAIR_PHONE, Kind.REMOVE_PHONE, Kind.REMOTE_ON, Kind.SCREEN_ON, Kind.GROK_SIGN_IN -> "ccu"
+    } + " wrote:"
+
     private fun short(id: String) = VisibleText.plain(id).replace('\n', ' ').take(40)
 }

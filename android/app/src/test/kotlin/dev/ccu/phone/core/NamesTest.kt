@@ -38,6 +38,21 @@ class NamesTest {
         assertEquals("Grok bot wants to do something new", title("brand_new", "grok", "x"))
     }
 
+    @Test fun `whoever wrote the message is named above it`() {
+        for ((kind, actor, words) in listOf(
+            Triple(Kind.AGENT_START, "grok", "Grok bot wrote:"), Triple(Kind.AGENT_SEND, "claude-code", "Claude Code wrote:"),
+            Triple(Kind.AGENT_ASK, "codex-1", "codex-1 wrote:"), Triple(Kind.TOOL, "codex", "Codex wrote:"), Triple(Kind.WINDOW_TOOL, "claude-code", "Claude Code wrote:"),
+            Triple(Kind.AGENT_MESSAGE, "@grok", "Grok bot wrote:"), Triple(Kind.AGENT_MESSAGE, "@codex", "A Codex window you opened wrote:"),
+            Triple(Kind.AGENT_MESSAGE, "grok", "The agent grok wrote:"), Triple(Kind.AGENT_MESSAGE, "ccu", "The agent ccu wrote:")))
+            assertEquals(words, Names.wrote(kind, actor))
+    }
+
+    @Test fun `ccu signs only what it wrote itself`() {
+        val own = setOf(Kind.CHANGE, Kind.HOOK_ON, Kind.HOOK_OFF, Kind.PAIR_PHONE, Kind.REMOVE_PHONE, Kind.REMOTE_ON, Kind.SCREEN_ON, Kind.GROK_SIGN_IN)
+        for (kind in Kind.entries) for (actor in listOf("grok", "desktop", "ccu", "CCU", "ccu\u200B"))
+            assertEquals("$kind from $actor", kind in own, Names.wrote(kind, actor) == "ccu wrote:")
+    }
+
     @Test fun `starting and texting an agent names it`() {
         assertEquals("Grok bot wants to start the agent codex-1", title("agent_start", "grok", "codex-1"))
         assertEquals("Claude Code wants to message the agent claude", title("agent_send", "claude-code", "claude"))
