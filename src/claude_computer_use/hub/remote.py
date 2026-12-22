@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import ipaddress
 import json
 import os
 import subprocess
@@ -20,6 +19,7 @@ from typing import Any, Callable, Optional
 
 from claude_computer_use import config as cfgmod
 from claude_computer_use.hub import isolation
+from claude_computer_use.hub.public import home_of
 from claude_computer_use.security import audit, files, policy
 from claude_computer_use.security.core import Core, CoreError
 
@@ -41,17 +41,6 @@ def _plain(v: Any, limit: int) -> str:
 
 def _hash(code: str) -> str:
     return hashlib.sha256("".join(c for c in code.upper() if c.isalnum()).encode()).hexdigest()
-
-
-def home_of(address: str) -> str:
-    """One internet connection. An IPv6 connection has a whole /64 to pick addresses from."""
-    try:
-        ip = ipaddress.ip_address(address)
-    except ValueError:
-        return ""
-    if ip.version == 6 and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    return str(ip) if ip.version == 4 else str(ipaddress.ip_network((int(ip), 64), strict=False))
 
 
 def public_targets(serve: dict) -> list[str]:

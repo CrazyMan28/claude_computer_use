@@ -51,17 +51,20 @@ class HttpLink:
     def config(self) -> dict:
         return self._call("/config", timeout=3)
 
-    def signin(self, code: str, client: str, callback: str) -> str:
-        return self._call("/signin", {"code": code, "client": client, "callback": callback})["id"]
+    def signin(self, code: str, client: str, callback: str, peer: str) -> str:
+        return self._call("/signin", {"code": code, "client": client, "callback": callback, "peer": peer})["id"]
 
-    def signin_status(self, sid: str) -> str:
-        return self._call("/signin/status", {"id": sid})["status"]
+    def signin_status(self, sid: str) -> dict:
+        return self._call("/signin/status", {"id": sid})
 
     def tools(self, grant: str) -> list[dict]:
         return self._call("/tools", {"grant": grant})["tools"]
 
     def call(self, grant: str, tool: str, args: dict) -> dict:
         return self._call("/call", {"grant": grant, "tool": tool, "args": args}, timeout=60)
+
+    def warn(self, what: str) -> None:
+        self._call("/warn", {"what": what})
 
     def alarm(self, what: str) -> None:
         self._call("/alarm", {"what": what})

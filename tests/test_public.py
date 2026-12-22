@@ -27,18 +27,31 @@ class CoreLink:
         self.open_until = self.now + 3600
         self.pairing_until = self.now + 600
         self.signins, self.calls, self.alarms, self.up = {}, [], [], True
+        self.grant, self.warnings = "", []
 
     def config(self):
         if not self.up:
             raise ConnectionError
-        return {"url": URL, "open_until": self.open_until, "pairing_until": self.pairing_until}
+        return {"url": URL, "open_until": self.open_until, "pairing_until": self.pairing_until,
+                "grant": self.grant}
 
-    def signin(self, code, client, callback):
-        self.signins[code] = {"client": client, "callback": callback, "status": "waiting"}
+    def signin(self, code, client, callback, peer):
+        self.signins[code] = {"client": client, "callback": callback, "status": "waiting", "peer": peer}
         return code
 
     def signin_status(self, sid):
-        return self.signins[sid]["status"]
+        s = self.signins[sid]
+        return {"status": s["status"], **({"grant": s["grant"]} if "grant" in s else {})}
+
+    def approve(self, code):
+        """The owner signs on the phone: core names the sign-in, and registration closes."""
+        code = code.replace("-", "")
+        self.grant = "grant_" + code
+        self.signins[code].update(status="approved", grant=self.grant)
+        self.pairing_until = 0
+
+    def warn(self, what):
+        self.warnings.append(what)
 
     def tools(self, grant):
         return [{"name": "agent_list", "description": "d", "inputSchema": {"type": "object", "properties": {}}}]
@@ -84,7 +97,7 @@ def shown_code(r):
 def get_code(web, link, cid):
     r = authorize(web, cid)
     assert r.status_code == 200, r.text
-    link.signins[shown_code(r).replace("-", "")]["status"] = "approved"
+    link.approve(shown_code(r))
     r = web.get("/authorize/wait")
     assert r.status_code == 302, r.text
     q = parse_qs(urlparse(r.headers["location"]).query)
@@ -192,16 +205,89 @@ def test_secret_clients_are_made_public(web):
 
 
 def test_after_the_first_sign_in_only_that_callback_can_register(web, link, signed_in):
+    link.now += 3
+    assert register(web).status_code == 403  # the owner has to open it again
+    link.pairing_until = link.now + 600
+    link.now += 3
     assert register(web, "https://evil.example/cb").status_code == 400
     assert register(web).status_code == 201
 
 
-def test_registrations_are_capped(web):
-    codes = [register(web).status_code for _ in range(40)]
+def come_from(web, address):
+    web.headers["X-Forwarded-For"] = address
+
+
+def test_one_address_cannot_use_up_registration(web):
+    come_from(web, "6.6.6.6")
+    codes = [register(web).status_code for _ in range(20)]
     assert codes[0] == 201 and codes[-1] == 429
+    come_from(web, "7.7.7.7")
+    assert register(web).status_code == 201
+
+
+def test_one_ipv6_connection_counts_as_one_address(web):
+    codes = []
+    for i in range(20):
+        come_from(web, f"2001:db8:1:2::{i:x}")
+        codes.append(register(web).status_code)
+    assert codes[0] == 201 and codes[-1] == 429
+    come_from(web, "2001:db8:1:3::1")
+    assert register(web).status_code == 201
+
+
+def test_a_flood_of_registrations_does_not_drop_a_waiting_sign_in(web, link):
+    cid = register(web).json()["client_id"]
+    come_from(web, "7.7.7.7")
+    r = authorize(web, cid)
+    for i in range(150):
+        come_from(web, f"6.6.{i}.6")
+        register(web)
+        link.now += 1.1
+        if i % 40 == 0:
+            web.get("/authorize/wait")
+    come_from(web, "7.7.7.7")
+    link.approve(shown_code(r))
+    q = parse_qs(urlparse(web.get("/authorize/wait").headers["location"]).query)
+    assert exchange(web, cid, q["code"][0]).status_code == 200
+    assert len(json.loads(web.path.read_text())["clients"]) <= 52
 
 
 # ---- authorize
+
+def test_core_is_told_where_the_browser_is(web, link):
+    cid = register(web).json()["client_id"]
+    come_from(web, "10.0.0.1, 203.0.113.7")
+    r = authorize(web, cid)
+    assert link.signins[shown_code(r).replace("-", "")]["peer"] == "203.0.113.7"
+
+
+def test_the_page_uses_the_words_in_the_app(web):
+    cid = register(web).json()["client_id"]
+    assert "Enter Grok&#x27;s code" in authorize(web, cid).text
+
+
+def test_no_new_sign_in_when_connecting_is_off(web, link):
+    cid = register(web).json()["client_id"]
+    link.pairing_until = 0
+    link.now += 3
+    r = authorize(web, cid)
+    assert r.status_code == 403 and not link.signins and "ccu" in r.text
+
+
+def test_grok_may_sign_in_again_when_connecting_is_off(web, link, signed_in):
+    cid, _ = signed_in
+    link.now += 3
+    assert authorize(web, cid).status_code == 200
+
+
+def test_sign_in_pages_are_limited_per_address(web, link):
+    cid = register(web).json()["client_id"]
+    come_from(web, "6.6.6.6")
+    codes = [authorize(web, cid).status_code for _ in range(30)]
+    assert codes[0] == 200 and codes[-1] == 429 and len(link.signins) < 20
+    come_from(web, "7.7.7.7")
+    assert authorize(web, cid).status_code == 200
+
 
 @pytest.mark.parametrize("bad", [
     {"redirect_uri": "https://evil.example/cb"}, {"redirect_uri": CB + "/"}, {"client_id": "nope"},
@@ -236,7 +322,7 @@ def test_page_is_static_and_escapes_what_the_client_claims(web):
 def test_another_browser_cannot_collect_the_owners_approval(web, link):
     cid = register(web).json()["client_id"]
     r = authorize(web, cid)
-    link.signins[shown_code(r).replace("-", "")]["status"] = "approved"
+    link.approve(shown_code(r))
     web.cookies.clear()
     assert web.get("/authorize/wait").status_code == 400
 
@@ -326,8 +412,24 @@ def test_disconnecting_grok_in_the_app_wipes_everything(web, link, signed_in):
     assert rpc(web, t["access_token"]).status_code == 401
     saved = json.loads(web.path.read_text())
     assert not saved["grants"] and not saved["callbacks"] and not saved["clients"]
+    link.pairing_until = link.now + 600
     link.now += 3
     assert register(web, "https://other.example/cb").status_code == 201
+
+
+def test_tokens_carry_the_name_core_gave_the_sign_in(web, link, signed_in):
+    _, t = signed_in
+    rpc(web, t["access_token"], "tools/call", {"name": "agent_list", "arguments": {}})
+    assert link.calls[-1][0] == link.grant
+
+
+def test_only_the_sign_in_core_knows_stays(web, link, signed_in):
+    _, t = signed_in
+    link.now += 3
+    assert rpc(web, t["access_token"]).status_code == 200
+    link.grant = "grant_other"
+    link.now += 3
+    assert rpc(web, t["access_token"]).status_code == 401
 
 
 def test_revoke(web, signed_in):
@@ -371,8 +473,16 @@ def test_a_flood_from_many_addresses_still_leaves_grok_working(web, signed_in):
     assert refresh(web, cid, t["refresh_token"]).status_code == 200
 
 
-def test_big_bodies_and_odd_bodies(web, signed_in):
+def test_a_flood_warns_the_owner_once(web, link):
+    for i in range(700):
+        web.post("/token", data={"client_id": "junk"}, headers={"X-Forwarded-For": f"6.6.{i % 250}.{i // 250}"})
+    assert len(link.warnings) == 1 and "wrong requests" in link.warnings[0]
+
+
+def test_big_bodies_and_odd_bodies(web, link, signed_in):
     _, t = signed_in
+    link.pairing_until = link.now + 600
+    link.now += 3
     assert web.post("/register", content=b"x" * 70_000).status_code == 413
     for body in (b"", b"[]", b"\xff", b"{", b'{"redirect_uris": {}}'):
         assert web.post("/register", content=body).status_code == 400
@@ -381,21 +491,49 @@ def test_big_bodies_and_odd_bodies(web, signed_in):
                     content=b"{").status_code == 400
 
 
-def test_slow_bodies_are_dropped(link, tmp_path):
-    app = public.build_app(link, tmp_path / "g.json", clock=lambda: link.now, body_timeout=0.05)
+def raw(app, address, receive, path="/register"):
     sent = []
 
+    async def send(m):
+        sent.append(m)
+
+    return sent, app({"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
+                      "scheme": "https", "path": path, "raw_path": path.encode(), "query_string": b"",
+                      "headers": [(b"host", b"pc.tail.ts.net"), (b"x-forwarded-for", address)],
+                      "client": ("127.0.0.1", 1), "server": ("x", 1)}, receive, send)
+
+
+async def never():
+    await asyncio.sleep(30)
+
+
+def test_slow_bodies_are_dropped(link, tmp_path):
+    app = public.build_app(link, tmp_path / "g.json", clock=lambda: link.now, body_timeout=0.05)
+    sent, call = raw(app, b"6.6.6.6", never)
+    asyncio.run(asyncio.wait_for(call, 5))
+    assert sent[0]["status"] == 408 and (b"connection", b"close") in sent[0]["headers"]
+    assert public.build_app(link, tmp_path / "g.json").body_timeout <= 3
+
+
+def test_one_address_can_only_hold_a_few_slow_bodies_open(link, tmp_path):
+    app = public.build_app(link, tmp_path / "g.json", clock=lambda: link.now, body_timeout=0.3)
+
+    async def quick():
+        return {"type": "http.request", "body": b"{}", "more_body": False}
+
     async def go():
-        async def receive():
-            await asyncio.sleep(30)
+        await raw(app, b"7.7.7.7", quick)[1]  # it has asked core once
+        slow = [raw(app, b"6.6.6.6", never) for _ in range(20)]
+        tasks = [asyncio.create_task(c) for _, c in slow]
+        await asyncio.sleep(0.1)
+        refused = sum(bool(s) and s[0]["status"] == 429 for s, _ in slow)
 
-        async def send(m):
-            sent.append(m)
+        sent, call = raw(app, b"7.7.7.7", quick)
+        await call
+        await asyncio.gather(*tasks)
+        again, call = raw(app, b"6.6.6.6", quick)
+        await call
+        return refused, sent[0]["status"], again[0]["status"]
 
-        await app({"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
-                   "scheme": "https", "path": "/register", "raw_path": b"/register", "query_string": b"",
-                   "headers": [(b"host", b"pc.tail.ts.net")], "client": ("127.0.0.1", 1), "server": ("x", 1)},
-                  receive, send)
-
-    asyncio.run(asyncio.wait_for(go(), 5))
-    assert sent[0]["status"] == 408
+    refused, other, after = asyncio.run(asyncio.wait_for(go(), 10))
+    assert refused >= 15 and other == 400 and after == 400
