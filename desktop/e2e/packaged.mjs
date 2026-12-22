@@ -4,7 +4,7 @@
 //   node e2e/packaged.mjs <the installed or unpacked app> [arguments for it]
 import { chromium } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -12,6 +12,7 @@ import { delimiter, dirname, join } from 'node:path';
 const win = process.platform === 'win32', [exe, ...more] = process.argv.slice(2), { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const freePort = () => new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
 const home = mkdtempSync(join(tmpdir(), 'ccu packed ')), bin = join(home, '.local', 'bin'), ccu = join(bin, win ? 'ccu.exe' : 'ccu'), port = await freePort(), debug = await freePort();
+if (win) mkdirSync(join(home, 'AppData', 'Local'), { recursive: true }); // or PowerShell puts its cache in the current folder
 const old = process.env.OLD_WHEEL, server = join(dirname(exe), 'resources', 'server');
 // Not the ccu of whoever runs this. The app brings its own uv too.
 const path = (process.env.PATH || '').split(delimiter).filter((d) => d && !existsSync(join(d, win ? 'ccu.exe' : 'ccu'))).join(delimiter);
@@ -42,7 +43,8 @@ try {
   await page.getByRole('heading', { name: 'On this computer' }).waitFor({ timeout: 60_000 });
   console.log('PASS the app is connected to it');
   if (!execFileSync(ccu, ['--version'], { env }).toString().includes(version)) throw new Error('another version was installed');
-  if (await page.getByText(/isn't installed yet|can be updated/).count()) throw new Error('it still wants to install something');
+  // ccu answers a little before its installer is done.
+  await until('the app has nothing left to install', async () => (await page.evaluate(() => window.ccu.call('GET', '/host/install'))).body.need === null && !(await page.getByText(/isn't installed yet|can be updated|is damaged/).count()), 90);
   console.log('PASS there is nothing left to install');
   ok = true;
 } catch (e) {

@@ -62,6 +62,7 @@ test('with no server it says so, and a missing ccu is explained', async () => {
 test('the app installs the ccu that travels inside it, and does not quit half way', async () => {
   const s = await fakeServer(false), win = process.platform === 'win32', dir = join(s.data, 'server'), { version } = JSON.parse(readFileSync('package.json', 'utf8'));
   mkdirSync(dir, { recursive: true });
+  if (win) mkdirSync(join(s.home, 'AppData', 'Local'), { recursive: true }); // or PowerShell puts its cache in the current folder
   writeFileSync(join(dir, `claude_computer_use-${version}-py3-none-any.whl`), '');
   const bin = join(s.home, '.local', 'bin');
   // Stands in for the real installer, which packaged.mjs runs in CI.

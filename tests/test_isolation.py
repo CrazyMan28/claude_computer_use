@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -413,7 +414,7 @@ def test_undo_deletes_no_folder_when_the_accounts_could_not_be_ended(monkeypatch
 
 # ---- signing in never puts the agents' account on the owner's desktop
 
-def play(monkeypatch, script, kind="codex", typed=b"", token=None):
+def play(monkeypatch, script, kind="codex", typed=b"", token=None, slow=0):
     """Both halves over a real connection, with a stand-in for the agent."""
     import socket
     import threading
@@ -423,8 +424,13 @@ def play(monkeypatch, script, kind="codex", typed=b"", token=None):
     t = threading.Thread(target=signin.main, args=([str(door.getsockname()[1]), "secret", "codex-1", kind],))
     t.start()
     said, lines = [], [typed] if typed else []
+
+    def say(text):
+        time.sleep(slow)
+        said.append(text)
+
     try:
-        code = signin.host(door, token or "secret", said.append, lambda: lines.pop() if lines else b"", patience=10)
+        code = signin.host(door, token or "secret", say, lambda: lines.pop() if lines else b"", patience=10)
     finally:
         door.close()
         t.join(15)
@@ -437,6 +443,12 @@ def test_signing_in_shows_the_link_and_passes_the_code_on(monkeypatch):
                                    "print('got ' + input('Paste code here > '))", typed=b"abc#1\n")
     assert code == 0 and "https://claude.ai/oauth/authorize?x=1&y=2" in said
     assert "Paste code here > " in said and "got abc#1" in said
+
+
+def test_a_slow_console_still_hears_that_the_sign_in_worked(monkeypatch):
+    # The program that ends first must not take its last word with it.
+    code, said = play(monkeypatch, "print('done')", slow=1)
+    assert (code, said) == (0, "done\n")
 
 
 def test_a_failed_sign_in_says_so(monkeypatch):

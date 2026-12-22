@@ -33,6 +33,12 @@ try {
     & git -C $repo archive --format=tar -o "$dir\old.tar" $Old; & "$env:SystemRoot\System32\tar.exe" -xf "$dir\old.tar" -C "$dir\old"
     # The new one without the built desktop app, so no app gets installed. And one that can't start.
     & robocopy.exe $repo "$dir\new" /E /XD .git .venv .claude node_modules desktop android dist /NFL /NDL /NJH /NJS /NP | Out-Null
+    # With a version of its own: what is in git may well have the same as the old one.
+    $want = '99.0.0'
+    foreach ($f in 'pyproject.toml', 'src\claude_computer_use\__init__.py') {
+        $text = [IO.File]::ReadAllText("$dir\new\$f") -replace '(?m)^((?:__version__|version) = ").+?"', "`${1}$want`""
+        [IO.File]::WriteAllText("$dir\new\$f", $text)
+    }
     & robocopy.exe "$dir\new" "$dir\broken" /E /NFL /NDL /NJH /NJS /NP | Out-Null
     Set-Content "$dir\broken\src\claude_computer_use\server.py" 'raise SystemExit("broken on purpose")'
 
@@ -57,7 +63,6 @@ try {
     $why = Install "$dir\new"
     Check "a good upgrade works ($why)" ($null -eq $why)
     $now = Version
-    $want = (Select-String '^version = "(.+)"' "$repo\pyproject.toml").Matches[0].Groups[1].Value
     Check "the new version ($now) is running" ($now -eq $want -and $now -ne $was)
     Check 'Claude Code''s token still works after a good upgrade, or was replaced for being exposed' ([bool](Token))
 

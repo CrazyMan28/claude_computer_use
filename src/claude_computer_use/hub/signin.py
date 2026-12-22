@@ -107,11 +107,16 @@ def main(argv: list[str]) -> None:
             pass
         p.kill()  # the console went away
 
-    threading.Thread(target=typed, daemon=True).start()
+    listener = threading.Thread(target=typed, daemon=True)
+    listener.start()
     try:
         while got := p.stdout.read1(4096):
             line.sendall(got.replace(b"\0", b""))
         line.sendall(b"\0%d" % abs(p.proc.wait(10)))
+        # Closing while the listener waits resets the connection on Windows, and the exit code is lost.
+        # So the console, which hangs up once it has the code, goes first.
+        line.shutdown(socket.SHUT_WR)
+        listener.join(30)
     finally:
         p.kill()
         line.close()
