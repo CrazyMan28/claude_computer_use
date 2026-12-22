@@ -1,22 +1,25 @@
 // The picture on Connections: who is where, and one line for each rule. Only
 // numbers and words come out of here; the page turns them into boxes and lines.
 
-import { hm, nameOf, own, TIER, toSeconds, whoName, WORD } from './view.js';
+import { hm, nameOf, own, TIER, timeLeft, toName, toSeconds, whoName, WORD } from './view.js';
 import { callers, connection, pairMode, targets, tierMode, TIERS } from './rules.js';
 
-const ROW = 34, CARD = 74, TO = 64, TOP = 82, SPREAD = 15;
+const ROW = 34, CARD = 74, TOP = 82, SPREAD = 15;
 
-export function picture(s, now) {
-  const all = targets(s), from = [], lines = [];
+const eyes = (s, now) => (s.screen?.on ? ['allow', `${s.screen.level === 'control' ? 'Uses' : 'Sees'} the screen, ${timeLeft(s.screen.until, now)}`] : ['off', 'Screen closed']);
+
+/** `thin` is the narrow window, where a card needs a second line. */
+export function picture(s, now, thin) {
+  const TO = thin ? 76 : 64, all = targets(s), from = [], lines = [];
   let y = TOP, wall = TOP;
   callers(s).forEach((a, i) => {
     if (i === 1) { wall = y + 8; y += 46; }
     const on = all.filter((b) => pairMode(s, a, b) !== 'off'), off = all.filter((b) => !on.includes(b)), name = whoName(s, a);
-    const rows = on.map((b) => { const mode = pairMode(s, a, b); return { a, b, mode, words: WORD[mode], to: `${a}>${b}`, label: `${name} to ${nameOf(s, b)}: ${WORD[mode]}` }; });
-    if (off.length) rows.push({ a, b: null, mode: 'off', words: on.length ? `${off.length} off` : 'All off', to: `${a}>${off[0]}`, label: `${name} can't message ${on.length ? off.map((b) => nameOf(s, b)).join(', ') : 'anyone'}` });
+    const rows = on.map((b) => { const mode = pairMode(s, a, b); return { a, b, mode, words: WORD[mode], to: `${a}>${b}`, label: `${name} to ${toName(s, a, b)}: ${WORD[mode]}` }; });
+    if (off.length) rows.push({ a, b: null, mode: 'off', words: on.length ? `${off.length} off` : 'All off', to: `${a}>${off[0]}`, label: `${name} can't message ${on.length ? off.map((b) => toName(s, a, b)).join(', ') : 'anyone'}` });
     const c = connection(s, a, now), h = Math.max(rows.length * ROW, CARD), pad = (h - rows.length * ROW) / 2, client = own(s.clients, a);
     rows.forEach((l, j) => lines.push({ ...l, y: y + pad + j * ROW + ROW / 2, stop: !l.b || s.locked, dead: s.locked || !c.live || !s.hub.enabled || Boolean(l.b && !s.hub.agents[l.b]?.enabled) }));
-    from.push({ id: a, name, ...c, y, h, can: c.live && client && a !== 'grok' ? TIERS.map((t) => [tierMode(client, t), TIER[t].short]) : [] });
+    from.push({ id: a, name, ...c, y, h, can: !c.live ? [] : a === 'grok' ? [eyes(s, now)] : client ? TIERS.map((t) => [tierMode(client, t), TIER[t].short]) : [] });
     y += h + (i ? 16 : 14);
   });
   if (from.length < 2) { wall = y + 8; y += 46; }

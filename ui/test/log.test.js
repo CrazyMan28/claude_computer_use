@@ -17,8 +17,8 @@ test('a message: asked, allowed by a rule, or answered', () => {
 });
 
 test('how a run ended', () => {
-  assert.deepEqual(line('claude-code', 'agent_run', 'done', 'nothing more to do', { target: 'codex-1' }), ['Codex (work) finished', 'Started by Claude Code. nothing more to do']);
-  assert.deepEqual(line('grok', 'agent_run', 'stopped', 'stopped by the owner', { target: 'claude' }), ['Claude Code was stopped', 'Started by Grok bot. stopped by the owner']);
+  assert.deepEqual(line('claude-code', 'agent_run', 'done', 'nothing more to do', { target: 'codex-1' }), ['Codex (work) finished', 'Started by Claude Code. Nothing more to do']);
+  assert.deepEqual(line('grok', 'agent_run', 'stopped', 'stopped by the owner', { target: 'claude' }), ['Claude Code was stopped', 'Started by Grok bot. Stopped by the owner']);
   assert.deepEqual(line('grok', 'agent_run', 'failed'), ['An agent failed', 'Started by Grok bot.']);
 });
 

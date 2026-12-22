@@ -57,6 +57,13 @@ export function partyName(s, id) {
   return key.startsWith('@') ? `your ${whoName(s, key.slice(1))} window` : nameOf(s, key);
 }
 
+/** The receiving side. The same name on both sides is another one of it. */
+export function toName(s, caller, target) { const to = nameOf(s, target); return whoName(s, caller) === to ? `another ${to}` : to; }
+export function partyTo(s, sender, receiver) {
+  if (sender !== receiver) return partyName(s, receiver);
+  return String(receiver).startsWith('@') ? `another ${whoName(s, receiver.slice(1))} window` : `another ${nameOf(s, receiver)}`;
+}
+
 // ---- what can be allowed, in words
 
 export const WORD = { off: 'Off', ask: 'Ask me', allow: 'Allow' };
@@ -105,8 +112,8 @@ const how = (mode, each) => own({ ask: `, after you approve each ${each}`, allow
 /** One change in full. Nothing if it does more than these words would say. */
 function changeWords(s, o) {
   const { op, name, app, ...rest } = o, keys = Object.keys(rest), one = keys.length === 1 && keys[0];
-  if (op === 'pair_set' && how(o.mode)) return `Let ${whoName(s, o.caller)} message ${nameOf(s, o.target)}${how(o.mode, 'message')}`;
-  if (op === 'talk_set' && how(o.mode)) return `Let ${partyName(s, o.sender)} message ${o.sender === o.receiver ? 'another ' : ''}${partyName(s, o.receiver)}${how(o.mode, 'message')}`;
+  if (op === 'pair_set' && how(o.mode)) return `Let ${whoName(s, o.caller)} message ${toName(s, o.caller, o.target)}${how(o.mode, 'message')}`;
+  if (op === 'talk_set' && how(o.mode)) return `Let ${partyName(s, o.sender)} message ${partyTo(s, o.sender, o.receiver)}${how(o.mode, 'message')}`;
   if (op === 'window_rules' && own(OWN_WINDOW, one) && how(o[one])) return `Let ${whoName(s, app)} ${OWN_WINDOW[one].verb} in your own windows${how(o[one], 'time')}`;
   if (op === 'client_add') return `Let ${whoName(s, name)} connect to ccu`;
   if (op === 'client_rules' && ['tiers', 'tools', 'enabled'].includes(one)) {
@@ -122,6 +129,9 @@ function changeWords(s, o) {
   return null;
 }
 
+/** Whether the title already is the whole change, so its message would only repeat it. */
+export const saysAll = (s, r) => { const ops = opsOf(r); return r.kind === 'change' && ops.length === 1 && Boolean(changeWords(s, ops[0])); };
+
 function hookTitle(s, r, verb) {
   const [app, id] = String(r.target ?? '').split('/');
   return `${verb} ${own(HOOK, id) || 'a hook'} ${verb === 'Remove' ? 'from' : 'in'} ${whoName(s, app)}`;
@@ -130,8 +140,8 @@ function hookTitle(s, r, verb) {
 export function requestTitle(s, r) {
   const who = whoName(s, r.actor), ops = opsOf(r);
   switch (r.kind) {
-    case 'agent_start': case 'agent_send': return `${who} wants to message ${nameOf(s, r.target)}`;
-    case 'agent_message': return `${Cap(partyName(s, r.actor))} wants to message ${r.actor === r.target ? 'another ' : ''}${partyName(s, r.target)}`;
+    case 'agent_start': case 'agent_send': return `${who} wants to message ${toName(s, r.actor, r.target)}`;
+    case 'agent_message': return `${Cap(partyName(s, r.actor))} wants to message ${partyTo(s, r.actor, r.target)}`;
     case 'agent_ask': return `${nameOf(s, r.actor)} wants to do something that needs your OK`;
     case 'window_tool': return `${Cap(partyName(s, `@${r.actor}`))} wants to use ${nameOf(s, r.target)}`;
     case 'tool': return `${who} wants to ${toolDoes(r.target)}`;
@@ -184,13 +194,19 @@ export function timeLeft(until, now) {
   return s < 3600 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} left` : `${hm(s)} left`;
 }
 
+export const isToday = (t, now) => new Date(t * 1000).toDateString() === new Date(now * 1000).toDateString();
+export const dateOf = (t) => new Date(t * 1000).toLocaleDateString([], { day: 'numeric', month: 'short' });
 export const timeOf = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 export function clock(v, now = Date.now() / 1000) {
   const t = toSeconds(v);
   if (t === null) return '';
-  const d = new Date(t * 1000);
-  return d.toDateString() === new Date(now * 1000).toDateString() ? timeOf(t)
-    : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${timeOf(t)}`;
+  return isToday(t, now) ? timeOf(t) : `${dateOf(t)}, ${timeOf(t)}`;
+}
+
+export function ago(v, now) {
+  const t = toSeconds(v), m = t === null ? null : Math.floor((now - t) / 60);
+  if (m === null) return '';
+  return m < 1 ? 'just now' : m < 60 ? `${m} minute${m === 1 ? '' : 's'} ago` : `${isToday(t, now) ? 'at ' : ''}${clock(t, now)}`;
 }
 
 // ---- runs

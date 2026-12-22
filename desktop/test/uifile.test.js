@@ -7,7 +7,7 @@ const root = resolve('some', 'ui');
 test('serves the page and its files', () => {
   assert.deepEqual(uiFile(root, 'app://ccu/'), { path: join(root, 'index.html'), type: 'text/html; charset=utf-8' });
   assert.equal(uiFile(root, 'app://ccu/js/app.js').type, 'text/javascript; charset=utf-8');
-  assert.equal(uiFile(root, 'app://ccu/fonts/cabin-latin.woff2').type, 'font/woff2');
+  assert.equal(uiFile(root, 'app://ccu/fonts/hanken-grotesk-latin.woff2').type, 'font/woff2');
   assert.equal(uiFile(root, 'app://ccu/js/app.js?v=1').path, join(root, 'js', 'app.js'));
 });
 for (const u of ['app://other/index.html', 'https://ccu/index.html', 'app://ccu/..%2f..%2fsecret.js', 'app://ccu/%2e%2e/%2e%2e/x.js', 'app://ccu/js/..%5c..%5cx.js',

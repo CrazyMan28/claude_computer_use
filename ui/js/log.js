@@ -1,7 +1,7 @@
 // What happened, as one sentence and one more for how it ended. Entries come
 // from the server's log, so everything in them is shown made safe.
 
-import { Cap, HOOK, nameOf, own, partyName, toolDoes, visible, whoName, whyWords, WORD } from './view.js';
+import { Cap, HOOK, nameOf, own, partyName, partyTo, toName, toolDoes, visible, whoName, whyWords, WORD } from './view.js';
 
 const ENDS = {
   approved: 'You approved it.', denied: 'You denied it.', expired: 'Nobody answered in time.', voided: 'It was cancelled.',
@@ -23,23 +23,23 @@ const RAN = { done: 'finished', failed: 'failed', stopped: 'was stopped', denied
 function rule(s, a) {
   const mode = own(WORD, a.mode);
   if (!mode) return '';
-  if (a.op === 'pair_set') return `${whoName(s, a.caller)} to ${nameOf(s, a.target)} is ${mode}. `;
-  return a.op === 'talk_set' ? `${Cap(partyName(s, a.sender))} to ${partyName(s, a.receiver)} is ${mode}. ` : '';
+  if (a.op === 'pair_set') return `${whoName(s, a.caller)} to ${toName(s, a.caller, a.target)} is ${mode}. `;
+  return a.op === 'talk_set' ? `${Cap(partyName(s, a.sender))} to ${partyTo(s, a.sender, a.receiver)} is ${mode}. ` : '';
 }
 
 export function logLine(s, e) {
   const you = YOU(e.client), who = you ? 'You' : whoName(s, e.client), reason = visible(e.reason), args = e.args || {};
   const ok = ['approved', 'allowed', 'done'].includes(e.outcome), end = own(ENDS, e.outcome) || [visible(e.outcome), reason].filter(Boolean).join(': ');
   const on = (name) => (e.outcome === 'allowed' ? (e.target ? name(e.target) : 'an agent') : name(e.reason)); // an ask that waited has its target as the reason
-  const agent = (t) => nameOf(s, t), asked = (what) => `${who} asked to ${what}`;
+  const agent = (t) => nameOf(s, t), other = (t) => toName(s, e.client, t), asked = (what) => `${who} asked to ${what}`;
   switch (e.tool) {
-    case 'agent_start': case 'agent_send': return { title: ok ? `${who} messaged ${on(agent)}` : asked(`message ${on(agent)}`), sub: end };
+    case 'agent_start': case 'agent_send': return { title: ok ? `${who} messaged ${on(other)}` : asked(`message ${on(other)}`), sub: end };
     case 'agent_message': {
-      const from = Cap(partyName(s, e.client)), to = on((t) => partyName(s, t));
+      const from = Cap(partyName(s, e.client)), to = on((t) => partyTo(s, e.client, t));
       return { title: ok ? `${from} messaged ${to}` : `${from} asked to message ${to}`, sub: end };
     }
     case 'agent_ask': return { title: `${agent(e.client)} asked for your OK`, sub: end };
-    case 'agent_run': return { title: `${e.target ? agent(e.target) : 'An agent'} ${own(RAN, e.outcome) || visible(e.outcome)}`, sub: `Started by ${who}. ${whyWords(reason)}`.trim() };
+    case 'agent_run': return { title: `${e.target ? agent(e.target) : 'An agent'} ${own(RAN, e.outcome) || visible(e.outcome)}`, sub: `Started by ${who}. ${Cap(whyWords(reason))}`.trim() };
     case 'window_tool': return { title: `${Cap(partyName(s, `@${e.client}`))} asked to use ${reason}`, sub: end };
     case 'hook_on': case 'hook_off': {
       const [app, id] = String(e.reason ?? '').split('/');

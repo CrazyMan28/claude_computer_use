@@ -1,84 +1,84 @@
-// The controls every screen is built from.
+// The controls every page is built from. None of them know what a rule means.
 
 import { h } from './dom.js';
-import { switchView, visible } from './view.js';
-
-export const WORD = { off: 'Off', ask: 'Ask', allow: 'Allow' };
-
-/** A railway signal: arm level is off, halfway is ask, straight up is allow. */
-export function signal(mode, size = 24) {
-  return h('svg', { class: `signal ${mode}`, viewBox: '0 -2 24 24', width: size, height: size, 'aria-hidden': 'true' },
-    h('path', { class: 'post', d: 'M5 14v8' }),
-    h('g', { class: 'arm' }, h('rect', { x: 5, y: 10.5, width: 17, height: 7, rx: 1 }), h('path', { class: 'stripe', d: 'M17.5 11v6' })),
-    h('circle', { class: 'pivot', cx: 5, cy: 14, r: 3 }));
-}
+import { MODES, switchView } from './rules.js';
+import { own, visible, WORD } from './view.js';
 
 const ICONS = {
-  approvals: 'M4 5h16v11H11l-5 4v-4H4zM9 10.5l2.2 2.2L15.5 8.5',
-  runs: 'M4 6h9M4 12h6M4 18h9M15 9l5 3.5-5 3.5z',
-  agents: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM3 20c0-3.5 2.5-6 6-6s6 2.5 6 6M16 5a3 3 0 0 1 0 6M18 14.5c1.9.9 3 2.9 3 5.5',
-  access: 'M8 7h9a4 4 0 0 1 0 0M4 7h1.5M11 7h9M8.2 9.7a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4zM4 17h9M18.5 17H20M15.8 19.7a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4z',
-  log: 'M5 4h14v16H5zM9 9h6M9 13h6',
-  setup: 'M14.5 6.5a4 4 0 0 1 5-1.5l-2.7 2.7 1.5 1.5L21 6.5a4 4 0 0 1-5.5 5L8 19a2.1 2.1 0 0 1-3-3l7.5-7.5a4 4 0 0 1 2-2z',
+  connections: 'M7.5 12.5l5-5M8.5 5.5l1.6-1.6a3.5 3.5 0 0 1 5 5l-1.6 1.6M11.5 14.5l-1.6 1.6a3.5 3.5 0 0 1-5-5l1.6-1.6',
+  permissions: 'M3 6h7M14.5 6H17M3 14h2.5M10 14h7M12.3 3.8v4.4M7.7 11.8v4.4',
+  hooks: 'M12.5 3v8.5a3.75 3.75 0 0 1-7.5 0V9.5l2.5 2M12.5 3H15M12.5 3H10',
+  phones: 'M6 2.5h8v15H6zM9 15h2',
+  activity: 'M3.5 5.5h.1M7 5.5h9.5M3.5 10h.1M7 10h9.5M3.5 14.5h.1M7 14.5h9.5',
+  setup: 'M16.5 5.2l-2.6 2.6-1.7-1.7 2.6-2.6a4 4 0 0 0-5.3 5L3.6 14.400a1.4 1.4 0 0 0 2 2l5.9-5.9a4 4 0 0 0 5-5.3z',
+  approvals: 'M10 2.8l6 2.2v5c0 3.6-2.5 6.1-6 7.2-3.5-1.1-6-3.6-6-7.2V5zM7.5 10l1.9 1.9 3.3-3.9',
+  stop: 'M7 3h6l4 4v6l-4 4H7l-4-4V7zM8 8h4v4H8z', stopped: 'M7 3h6l4 4v6l-4 4H7l-4-4V7z',
+  in: 'M4.5 10.5l3.7 3.7 7.3-8', no: 'M10 5v10M5 10h10', bad: 'M10 3.5l7 12.5H3zM10 8.2v3.6M10 13.8v.1',
+  wait: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM10 6.2V10l2.600 1.700', other: 'M5.5 9h9v7h-9zM7.5 9V6.5a2.5 2.500 0 0 1 5 0V9',
+  back: 'M12 4.500L6.500 10l5.500 5.500', fold: 'M8 5l5 5-5 5', down: 'M5 8l5 5 5-5',
 };
-export const icon = (name) => h('svg', { class: 'icon', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, h('path', { d: ICONS[name] }));
+ICONS.modes = ICONS.permissions;
+export const icon = (name, small) => h('svg', { class: small ? 's' : null, viewBox: '0 0 20 20', 'aria-hidden': 'true' }, h('path', { d: ICONS[name] }));
+
+/** Empty and stopped, half and dashed, full and solid: the three can be told apart without colour. */
+const GLYPH = { off: 'M6.7 10h6.6', ask: 'M10 3a7 7 0 0 1 0 14z', allow: 'M6.7 10.4l2.3 2.3 4.3-5' };
+export const glyph = (mode) => h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' }, h('circle', { class: 'r', cx: 10, cy: 10, r: 7 }), h('path', { class: 'i', d: GLYPH[mode] }));
 
 export const text = (v) => h('bdi', {}, visible(v));
+export const code = (v) => h('code', {}, text(v));
+export const dot = (kind, ...words) => h('span', { class: 'stt' }, h('i', { class: `d ${kind}` }), h('span', {}, words));
 
 /** What is waiting, or what went wrong, for one control. */
 export function status(c, key) {
   const p = c.pending(key), n = c.s.notes.get(key);
   if (p) {
-    return h('div', { class: 'waiting', role: 'status', key: `w-${key}` }, signal('ask', 20),
-      h('span', {}, c.phone ? 'Waiting for your fingerprint' : 'Waiting for your phone'),
-      c.phone ? h('button', { class: 'quiet', on: { click: () => c.ccu.openApproval(p.id) } }, 'Open request')
-        : h('button', { class: 'quiet', disabled: c.offline, on: { click: () => c.cancel(key, p.id) } }, 'Cancel request'));
+    return h('p', { class: 'wn', role: 'status', key: `w-${key}` }, `${own(WORD, p.mode) ? `${WORD[p.mode]} is waiting` : 'Waiting'} for your ${c.phone ? 'fingerprint' : 'phone'}`,
+      c.phone && h('button', { class: 'btn sm', on: { click: () => c.ccu.openApproval(p.id) } }, 'Open the request'));
   }
   return n && h('p', { class: `note ${n.tone}`, role: 'status', key: `n-${key}` }, text(n.text));
 }
 
-/** Something to copy: a command, an address, a key. */
-export function copyable(c, value, what, { button = true } = {}) {
-  return h('div', { class: 'copy', key: `copy-${what}` }, h('p', { class: 'code' }, text(value)),
-    button && h('button', { on: { click: () => c.copy(value) } }, `Copy the ${what}`), c.ui.copied === value && h('span', { role: 'status' }, 'Copied'));
-}
+export const note = (key, tone, ...words) => h('p', { class: `note ${tone}`, key, role: 'status' }, words);
 
-export function toggle(c, { key, label, on, blocked, flip }) {
-  const v = switchView({ on, blocked, pending: c.pending(key), offline: c.offline, busy: c.s.busy.has(key) });
+/** One subject with its rows. */
+export const group = (id, title, about, ...rows) => h('section', { class: 'grp', key: id, 'aria-labelledby': `h-${id}` },
+  h('h2', { id: `h-${id}` }, title), [about].flat().filter(Boolean).map((a) => h('p', { class: 'ab' }, a)), rows);
+
+/** What it is on the left, its control on the right. `under` is what the control has to say. */
+export const row = ({ key, title, sub, under, wrap, lead }, ...controls) => h('div', { class: `row${wrap ? ' wrap' : ''}`, key }, lead,
+  h('div', { class: 'tx' }, h('b', {}, title), sub && h('span', { class: 'sb' }, sub), under), controls);
+
+export function toggle(c, { key, label, on, flip }) {
+  const v = switchView({ on, pending: c.pending(key), offline: c.offline, busy: c.s.busy.has(key) });
   return h('button', {
-    class: `switch${v.waiting ? ' asked' : ''}`, role: 'switch', 'aria-label': label, 'aria-checked': String(v.on),
+    class: 'sw', role: 'switch', 'aria-label': label, 'aria-checked': String(v.on), key: `sw-${key}`,
     // A busy switch stays focusable, so the keyboard doesn't lose its place.
-    disabled: v.disabled && !c.s.busy.has(key), key: `sw-${key}`, on: { click: () => flip(!v.on) },
-  }, h('span', { class: 'track' }, h('span', { class: 'knob' })), h('span', { class: 'word', 'aria-hidden': 'true' }, v.waiting ? 'Asked' : v.on ? 'On' : 'Off'));
+    disabled: v.disabled && !c.s.busy.has(key), on: { click: () => flip(!v.on) },
+  });
 }
 
-/** Off, ask or allow. The pressed one is always what the server says. */
-export function lever(c, { key, label, mode, pick, id, modes = Object.keys(WORD) }) {
-  const p = c.pending(key), wanted = p?.mode ?? c.wanted.get(key);
-  return h('div', { class: 'lever', role: 'group', 'aria-label': label, id, key: `lv-${key}` },
-    modes.map((m) => h('button', {
-      class: `${m}${p && m === wanted && m !== mode ? ' asked' : ''}`, 'aria-pressed': String(m === mode), disabled: c.offline || Boolean(p),
-      on: { click: () => { if (m !== mode) { c.wanted.set(key, m); pick(m); } } },
-    }, signal(m, 22), WORD[m])));
+/** Off, ask or allow. The pressed one is always what the server says, the dotted one what waits for the phone. */
+export function modes(c, { key, label, mode, pick, modes: list = MODES }) {
+  const p = key && c.pending(key);
+  return h('div', { class: 'mg', role: 'group', 'aria-label': label, key: `mg-${key || label}` }, list.map((m) => h('button', {
+    class: `m ${m}${m === mode ? ' on' : p?.mode === m ? ' wt' : ''}`, 'aria-pressed': String(m === mode), disabled: c.offline || Boolean(p), on: { click: () => { if (m !== mode) pick(m); } },
+  }, glyph(m), WORD[m])));
 }
 
-export function choice({ label, options, value, pick, disabled }) {
-  return h('div', { class: 'choice', role: 'group', 'aria-label': label },
-    options.map(([v, words, more]) => h('button', { 'aria-pressed': String(v === value), disabled, on: { click: () => pick(v) } },
-      h('span', {}, words), more && h('small', {}, more))));
-}
+export const seg = ({ label, options, value, pick, disabled }) => h('div', { class: 'seg', role: 'group', 'aria-label': label, key: `seg-${label}` },
+  options.map(([v, words]) => h('button', { 'aria-pressed': String(v === value), disabled, on: { click: () => { if (v !== value) pick(v); } } }, words)));
 
-/** One subject: what it is on the left, the controls on the right. */
-export function section(id, title, about, ...controls) {
-  return h('section', { class: 'section', 'aria-labelledby': `h-${id}`, key: id },
-    h('div', { class: 'about' }, h('h2', { id: `h-${id}` }, title), [about].flat().filter(Boolean).map((a) => (typeof a === 'string' ? h('p', {}, a) : a))),
-    h('div', { class: 'controls' }, controls));
-}
+/** Something to copy: a command, an address, a key. */
+export const copyable = (c, value, what) => h('div', { class: 'fact', key: `copy-${what}` }, h('code', { class: 'addr' }, text(value)),
+  h('button', { class: 'btn', 'aria-label': `Copy the ${what}`, on: { click: () => c.copy(value, `The ${what} is copied`) } }, 'Copy'));
 
 /** Ask once more before something that can't be undone. */
-export function confirm(c, { key, ask, yes, no = 'Keep it', run }) {
-  if (c.ui.confirm !== key) return h('button', { class: 'quiet', disabled: c.offline || Boolean(c.pending(key)), key: `c-${key}`, id: `ask-${key}`, on: { click: () => c.set({ confirm: key }) } }, ask);
-  return h('div', { class: 'row', key: `cc-${key}` },
-    h('button', { class: 'danger', disabled: c.offline, on: { click: () => { c.set({ confirm: null }); run(); } } }, yes),
-    h('button', { class: 'quiet', mount: (el) => el.focus(), on: { click: () => c.set({ confirm: null }, `ask-${key}`) } }, no));
+export function confirm(c, { key, ask, label, yes, no = 'Keep it', run }) {
+  if (c.ui.confirm !== key) return h('button', { class: 'btn sm r', 'aria-label': label, disabled: c.offline || Boolean(c.pending(key)), key: `c-${key}`, id: `ask-${key}`, on: { click: () => c.set({ confirm: key }) } }, ask);
+  return h('div', { class: 'acts', key: `cc-${key}` },
+    h('button', { class: 'btn sm r2', disabled: c.offline, on: { click: () => { c.set({ confirm: null }); run(); } } }, yes),
+    h('button', { class: 'btn sm', mount: (el) => el.focus(), on: { click: () => c.set({ confirm: null }, `ask-${key}`) } }, no));
 }
+
+export const dialog = ({ id, title, close }, ...kids) => h('dialog', { class: 'dlg', 'aria-labelledby': `${id}-title`, key: id, mount: (el) => el.showModal(), on: { cancel: (e) => { e.preventDefault(); close(); } } },
+  h('h2', { id: `${id}-title` }, title), kids);

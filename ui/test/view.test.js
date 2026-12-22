@@ -24,6 +24,12 @@ test('names come from the hub, then known names, then the id made safe', () => {
   assert.equal(v.partyName(s, 'codex-1'), 'Codex (work)');
   assert.equal(v.partyName(s, '@x\u202E'), 'your x[U+202E] window');
   assert.equal(v.Cap('your window'), 'Your window');
+  // Claude Code can start another Claude Code, and one window can write to another of the same app.
+  assert.equal(v.toName(s, 'claude-code', 'claude'), 'another Claude Code');
+  assert.equal(v.toName(s, 'claude-code', 'codex-1'), 'Codex (work)');
+  assert.equal(v.partyTo(s, 'claude', 'claude'), 'another Claude Code');
+  assert.equal(v.partyTo(s, '@codex', '@codex'), 'another Codex window');
+  assert.equal(v.partyTo(s, '@codex', '@claude-code'), 'your Claude Code window');
 });
 
 test('normalize survives a server that has no hub, remote or screen yet', () => {
@@ -75,6 +81,19 @@ test('a change says what it would do, from what the server says was asked', () =
   assert.equal(t({ op: 'hub', enabled: true }, { op: 'unlock' }, { op: 'hub', enabled: true }), 'Make 3 changes');
   assert.equal(v.requestTitle(s, { kind: 'change', actor: 'desktop', target: 'pair_set' }), 'Change who may message whom');
   assert.equal(v.requestTitle(s, { kind: 'change', actor: 'desktop', target: 'new_op' }), 'Change new_op');
+});
+
+test('a card leaves the message out only when its title says all of it', () => {
+  const s = v.normalize(base()), all = (o) => v.saysAll(s, { kind: 'change', changes: o });
+  assert.equal(all([{ op: 'limits', runs: 4 }]), true);
+  assert.equal(all([{ op: 'limits', runs: 4, minutes: 60 }]), false);
+  assert.equal(all([{ op: 'limits', runs: 4 }, { op: 'unlock' }]), false);
+  assert.equal(v.saysAll(s, { kind: 'agent_start' }), false);
+});
+
+test('when a hook last ran', () => {
+  assert.equal(v.ago(1000, 1030), 'just now'); assert.equal(v.ago(1000, 1060), '1 minute ago'); assert.equal(v.ago(1000, 1130), '2 minutes ago');
+  assert.match(v.ago(1000, 90000), /\d/); assert.equal(v.ago(null, 5), '');
 });
 
 test('what the owner asked for is theirs to cancel', () => {

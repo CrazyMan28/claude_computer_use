@@ -47,6 +47,9 @@ test('what the agents are doing', () => {
   assert.equal(p.from[1].id, 'claude-code');
   assert.deepEqual(p.from[1].can, [['allow', 'Look'], ['ask', 'Click'], ['off', 'Run']]);
   assert.deepEqual(p.from[0].can, []);
+  const grok = (screen) => draw((s) => { s.remote = { on: true, connected: true, until: 900 }; s.screen = screen; }).from[0].can;
+  assert.deepEqual(grok({ on: false }), [['off', 'Screen closed']]);
+  assert.deepEqual(grok({ on: true, level: 'look', until: 400 }), [['allow', 'Sees the screen, 6:40 left']]);
 });
 
 test('an older core without a hub still gives a picture', () => {
