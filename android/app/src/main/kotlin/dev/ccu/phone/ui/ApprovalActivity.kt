@@ -190,7 +190,7 @@ class ApprovalActivity : SecureActivity() {
         model.show(null)
         prompt.authenticate(BiometricPrompt.PromptInfo.Builder()
             .setTitle("Approve this?")
-            .setSubtitle(Names.request(shown.request.actor, shown.request.kind))
+            .setSubtitle(Names.title(shown.request.kind, shown.request.actor, shown.request.target))
             .setNegativeButtonText("Cancel")
             .setAllowedAuthenticators(BIOMETRIC_STRONG)
             .setConfirmationRequired(true)

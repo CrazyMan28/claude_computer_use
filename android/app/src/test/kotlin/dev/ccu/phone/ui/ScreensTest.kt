@@ -7,11 +7,23 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -19,11 +31,18 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.drawToBitmap
 import androidx.test.core.app.ApplicationProvider
+import dev.ccu.phone.R
 import dev.ccu.phone.bg.Link
 import dev.ccu.phone.core.ApprovalRequest
 import dev.ccu.phone.core.Json
@@ -64,9 +83,9 @@ class ScreensTest {
             "kind" to kind, "actor" to actor, "target" to target, "project" to "music-app", "message" to message, "limits" to limits,
             "created" to 1000.0, "expires" to 1600.0)).toByteArray(), "pc_x", "req_1", 1100.0)
 
-    private fun show(name: String, dark: Boolean = false, font: Float = 1f, content: @Composable () -> Unit) {
+    private fun show(name: String, font: Float = 1f, content: @Composable () -> Unit) {
         compose.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, font)) { CcuTheme(dark, content) }
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, font)) { CcuTheme(content) }
         }
         shot(name)
     }
@@ -77,8 +96,8 @@ class ScreensTest {
         File(System.getProperty("ccu.shots")!!).apply { mkdirs() }.resolve("$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 90, it) }
     }
 
-    private fun approval(name: String, state: ApprovalState, on: ApprovalActions = ApprovalActions(), dark: Boolean = false, font: Float = 1f) =
-        show(name, dark, font) { ApprovalScreen(state, 1100.0, on) }
+    private fun approval(name: String, state: ApprovalState, on: ApprovalActions = ApprovalActions(), font: Float = 1f) =
+        show(name, font) { ApprovalScreen(state, 1100.0, on) }
 
     private val approve get() = compose.onNodeWithText("Approve")
 
@@ -99,14 +118,14 @@ class ScreensTest {
 
     @Test fun `deny never waits for reading`() {
         var denied = 0
-        approval("approve-dark", ApprovalState.Ready(request(message = long), "Desk"), ApprovalActions(deny = { denied++ }), dark = true)
+        approval("approve-deny", ApprovalState.Ready(request(message = long), "Desk"), ApprovalActions(deny = { denied++ }))
         compose.onNodeWithText("Deny").assertIsEnabled().performClick()
         assertEquals(1, denied)
     }
 
     @Test fun `time running out turns both answers off`() {
         var now by mutableDoubleStateOf(1100.0)
-        compose.setContent { CcuTheme(false) { ApprovalScreen(ApprovalState.Ready(request(message = "ok"), "Desk"), now, ApprovalActions()) } }
+        compose.setContent { CcuTheme { ApprovalScreen(ApprovalState.Ready(request(message = "ok"), "Desk"), now, ApprovalActions()) } }
         repeat(4) { compose.onNodeWithTag("request").performTouchInput { swipeUp() } }
         approve.assertIsEnabled()
         compose.onNodeWithText("8:20 left").assertExists()
@@ -122,7 +141,7 @@ class ScreensTest {
         repeat(4) { compose.onNodeWithTag("request").performTouchInput { swipeUp() } }
         approve.assertDoesNotExist()
         compose.onNodeWithText("Enter Grok's code").assertIsEnabled()
-        compose.onNodeWithText("Someone on the internet wants to sign in as Grok").assertExists()
+        compose.onNodeWithText("Someone on the internet wants to sign in as Grok bot").assertExists()
     }
 
     @Test fun `hidden characters and dangerous kinds stand out`() {
@@ -170,18 +189,20 @@ class ScreensTest {
 
     @Test fun welcome() = show("welcome") { Welcome {} }
 
-    @Test fun `welcome dark`() = show("welcome-dark", dark = true) { Welcome {} }
-
     @Test fun `sign in`() {
         var sent = ""
         show("signin") { SignInScreen(SignInState(problem = "That code is wrong or too old."), { sent = it }, {}) }
         compose.onNodeWithText("Continue").assertIsNotEnabled()
         compose.onNodeWithText("Enter Grok's code").assertExists()
+        compose.onNode(hasSetTextAction()).performTextInput("BCDF-GHJK")
+        shot("signin-typed")
+        compose.onNodeWithText("Continue").assertIsEnabled().performClick()
+        assertEquals("BCDF-GHJK", sent)
     }
 
     @Test fun `stop needs a second tap`() {
         var stopped = 0
-        show("stop", dark = true) { StopScreen(StopState(), { stopped++ }, {}) }
+        show("stop") { StopScreen(StopState(), { stopped++ }, {}) }
         assertEquals(0, stopped)
         compose.onNodeWithText("Stop everything now").performClick()
         assertEquals(1, stopped)
@@ -202,5 +223,143 @@ class ScreensTest {
         compose.onNodeWithText("ba7816bf").assertExists()
     }
 
-    @Test fun `computer bar`() = show("bar") { ComputerBar("Desk", Link.Status(true)) {} }
+    @Test fun `the bar says in words whether the computer is there`() {
+        var status by mutableStateOf(Link.Status(true))
+        show("bar") { ComputerBar("Desk", status) {} }
+        val bar = compose.onNodeWithText("Desk").assertHeightIsAtLeast(48.dp)
+        bar.assert(hasStateDescription("Connected"))
+        status = Link.Status(false, "Can't reach your computer.")
+        bar.assert(hasStateDescription("Not connected"))
+        shot("bar-off")
+    }
+
+    // ---- messages between agents, windows and hooks
+
+    private fun scrollToEnd() = repeat(12) { compose.onNodeWithTag("request").performTouchInput { swipeUp() } }
+
+    private fun style(tag: String): TextStyle {
+        val out = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(out) }
+        return out.single().layoutInput.style
+    }
+
+    @Test fun `a message into a window shows both sides, the exact names, and what that window may do`() {
+        approval("message-to-window", ApprovalState.Ready(request("agent_message", "The login test passes again. Please pull the branch and run the whole suite once more before you merge.",
+            mapOf("from" to "run_7", "to" to "win_3"), "@claude-code", "@grok"), "Desk"))
+        for (t in listOf("Message", "Grok bot wants to message a Claude Code window you opened", "This window can do what you can",
+            "@grok, run_7", "@claude-code, win_3", "music-app")) compose.onNodeWithText(t).assertExists(t)
+        compose.onNodeWithTag("message").assertTextEquals("The login test passes again. Please pull the branch and run the whole suite once more before you merge.")
+    }
+
+    @Test fun `a message between two agents that ccu started has no window note`() {
+        approval("message-between-agents", ApprovalState.Ready(request("agent_message", "Can you check my change to the player?",
+            mapOf("from" to "run_7", "to" to "run_8", "more" to 5, "level" to listOf("x")), "codex-1", "claude"), "Desk"))
+        compose.onNodeWithText("The agent claude wants to message the agent codex-1").assertExists()
+        compose.onNodeWithText("This window can do what you can").assertDoesNotExist()
+        // Everything in the signed request is on screen, also what this app has no words for.
+        compose.onNodeWithText("More").assertExists()
+        compose.onNodeWithText("[\"x\"]").assertExists()
+    }
+
+    @Test fun `odd names and ids in a message are never hidden`() {
+        approval("message-odd", ApprovalState.Ready(request("agent_message", "hi", mapOf("from" to 7, "to" to "win_3\u200B"), "@codex\u202E", "grok"), "Desk"))
+        compose.onNodeWithText("The agent grok wants to message something called @codex[U+202E]").assertExists()
+        compose.onNodeWithText("@codex[U+202E], win_3[U+200B]").assertExists()
+        compose.onNodeWithText("grok, 7").assertExists()
+        compose.onNodeWithText("This window can do what you can").assertExists()
+    }
+
+    private val hook = "Add this to C:\\Users\\you\\.claude\\settings.json, under hooks:\n\n\"PreToolUse\": [\n  {\"hooks\": [{\"type\": \"command\", \"command\": \"ccu hook check\"}]}\n]"
+
+    @Test fun `a hook says it changes a settings file and shows the whole text in monospace`() {
+        approval("hook-on", ApprovalState.Ready(request("hook_on", hook, emptyMap(), "claude-code/check", "desktop"), "Desk"))
+        compose.onNodeWithText("The desktop app wants to add a hook to a settings file").assertExists()
+        compose.onNodeWithText("This changes a settings file on your computer").assertExists()
+        compose.onNodeWithText("This will run without asking you").assertDoesNotExist()
+        compose.onNodeWithTag("message").assertTextEquals(hook)
+        assertEquals(MessageStyle.fontFamily, style("message").fontFamily)
+    }
+
+    @Test fun `taking the permission check away warns in red`() {
+        approval("hook-off", ApprovalState.Ready(request("hook_off", hook.replace("Add this to", "Remove this from"), emptyMap(), "claude-code/check", "desktop"), "Desk"))
+        compose.onNodeWithText("This will run without asking you").assertExists()
+        compose.onNodeWithText("This changes a settings file on your computer").assertExists()
+    }
+
+    @Test fun `a tool in a window shows the tool, the folder and the input in monospace`() {
+        approval("window-tool", ApprovalState.Ready(request("window_tool", "{\n \"command\": \"npm install && npm test\"\n}", emptyMap(), "Bash", "claude-code"), "Desk"))
+        compose.onNodeWithText("Claude Code wants to use a tool in a window you opened").assertExists()
+        compose.onNodeWithText("Bash").assertExists()
+        compose.onNodeWithText("Folder").assertExists()
+        assertEquals(MessageStyle.fontFamily, style("message").fontFamily)
+    }
+
+    @Test fun `new permission sentences warn before something happens without asking`() {
+        approval("change-talk", ApprovalState.Ready(request("change", "Let claude message codex-1 WITHOUT asking you\nClaude Code windows: run commands changes from ask to allow\nAllow 40 messages per run",
+            emptyMap(), "3 changes", "desktop"), "Desk"))
+        compose.onNodeWithText("This will run without asking you").assertExists()
+    }
+
+    @Test fun `the new kinds also have to be read to the end`() {
+        var kind by mutableStateOf("agent_message")
+        compose.setContent { CcuTheme { key(kind) { ApprovalScreen(ApprovalState.Ready(request(kind, long, target = "@codex"), "Desk"), 1100.0, ApprovalActions()) } } }
+        for (k in listOf("agent_message", "window_tool", "hook_on", "hook_off")) {
+            kind = k
+            compose.waitForIdle()
+            approve.assertIsNotEnabled()
+            compose.onNodeWithText("Deny").assertIsEnabled()
+            scrollToEnd()
+            approve.assertIsEnabled()
+        }
+    }
+
+    @Test fun `answers and time stay on screen and big enough to hit, also at double text size`() {
+        var font by mutableFloatStateOf(1f)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, font)) {
+                CcuTheme { ApprovalScreen(ApprovalState.Ready(request("agent_message", long, target = "@codex"), "Desk"), 1100.0, ApprovalActions()) }
+            }
+        }
+        for (f in listOf(1f, 2f)) {
+            font = f
+            compose.waitForIdle()
+            for (t in listOf("Deny", "Approve")) compose.onNodeWithText(t).assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+            compose.onNodeWithText("8:20 left").assertIsDisplayed()
+            shot("message-font-$f")
+        }
+    }
+
+    /** There is no room to keep the answers in place then, so they come after the message. */
+    @Test @Config(qualifiers = "w740dp-h340dp-land-420dpi")
+    fun `on its side with double text size everything can still be read and answered`() {
+        approval("message-sideways-large", ApprovalState.Ready(request("agent_message", long, target = "@codex"), "Desk"), font = 2f)
+        compose.onNodeWithTag("request").assertHeightIsAtLeast(150.dp)
+        approve.assertIsNotEnabled()
+        repeat(60) { compose.onNodeWithTag("request").performTouchInput { swipeUp() } }
+        approve.assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("Deny").assertIsDisplayed().assertIsEnabled()
+    }
+
+    @Test @Config(qualifiers = "w740dp-h340dp-land-420dpi")
+    fun `on its side the answers stay in place`() {
+        approval("message-sideways", ApprovalState.Ready(request("agent_message", long, target = "@codex"), "Desk"))
+        compose.onNodeWithTag("request").assertHeightIsAtLeast(100.dp)
+        compose.onNodeWithText("Deny").assertIsDisplayed().assertIsEnabled()
+        approve.assertIsDisplayed().assertIsNotEnabled()
+    }
+
+    @Test fun `the four ways a request can end`() {
+        var outcome by mutableStateOf("approved")
+        compose.setContent { CcuTheme { ApprovalScreen(ApprovalState.Over(outcome), 1100.0, ApprovalActions()) } }
+        for ((o, title) in listOf("approved" to "Approved", "denied" to "Denied", "expired" to "It ran out of time", "voided" to "It was cancelled")) {
+            outcome = o
+            compose.onNodeWithText(title).assertIsDisplayed()
+            shot("over-$o")
+        }
+    }
+
+    @Test fun `the app icon`() = show("icon") {
+        val icon = compose.activity.getDrawable(R.mipmap.ic_launcher)!!
+        androidx.compose.foundation.Image(icon.toBitmap(432, 432).asImageBitmap(), "ccu")
+    }
 }

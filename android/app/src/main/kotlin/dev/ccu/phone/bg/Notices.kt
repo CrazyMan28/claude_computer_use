@@ -55,7 +55,7 @@ class Notices(private val context: Context) {
             Intent(context, DenyReceiver::class.java).setAction(w.id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         fun base(title: String) = NotificationCompat.Builder(context, REQUESTS)
             .setSmallIcon(R.drawable.ic_notice)
-            .setColor(FRAME)
+            .setColor(BLUE)
             .setContentTitle(title)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
         manager.notify(w.id, REQUEST_ID, base(Names.request(w.actor, Kind.of(w.kind)))
@@ -74,7 +74,7 @@ class Notices(private val context: Context) {
     fun ongoing(computer: String, status: Link.Status): Notification =
         NotificationCompat.Builder(context, CONNECTION)
             .setSmallIcon(R.drawable.ic_notice)
-            .setColor(FRAME)
+            .setColor(BLUE)
             .setContentTitle(if (status.connected) "Listening to $computer" else "Not connected to $computer")
             .setContentText(when {
                 status.connected -> "New requests will ring here"
@@ -100,6 +100,6 @@ class Notices(private val context: Context) {
         private const val REQUEST_ID = 2
         private const val REQUESTS = "requests"
         private const val CONNECTION = "connection"
-        private const val FRAME = 0xFF12254A.toInt()
+        private const val BLUE = 0xFF9CC3F2.toInt()
     }
 }
