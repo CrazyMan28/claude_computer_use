@@ -1,6 +1,7 @@
 """Windows the owner opened: messages that arrive in them, and what their own tools may do."""
 
 import asyncio
+import itertools
 import json
 import threading
 import time
@@ -15,6 +16,7 @@ from test_broker import broker, commands, core, phone, repo  # noqa: F401
 from test_talk import begin, talk
 
 CC, CX = "claude-code", "codex"
+KEYS = itertools.count()  # not the clock: on Windows two calls can get the same time, and a repeated key sends nothing
 
 
 @pytest.fixture
@@ -36,7 +38,7 @@ def opened(b, session="s1", app=CC, **kw):
 
 
 def say(b, to, message="hello", who="@claude-code", key=None, window=""):
-    return b.talk.send(who, to, message, key or f"k{time.time_ns()}", window)
+    return b.talk.send(who, to, message, key or f"key{next(KEYS)}", window)
 
 
 def shown(b):
