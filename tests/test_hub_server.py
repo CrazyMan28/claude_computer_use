@@ -217,3 +217,26 @@ def test_runner_crash_fails_its_runs_and_restarts_later(hub):
     sup.check()
     assert sup.pid
     sup.close()
+
+
+def test_a_text_whose_delivery_failed_reaches_the_runner_after_all(web, hub, monkeypatch):
+    from claude_computer_use.hub import runner
+
+    link, lose = runner.HttpLink(1, "t"), []
+
+    def call(path, body, _timeout):
+        r = web.post("/runner/v1" + path, json=body, headers=auth("runner"))
+        if lose:
+            raise ConnectionError(lose.pop())
+        return r.content
+
+    monkeypatch.setattr(link, "_call", call)
+    run = begin()
+    assert [c["cmd"] for c in link.poll([])] == ["start"]
+    link.events([{"run": run, "type": "started"}, {"run": run, "type": "turn_done"}])
+    tool("agent_send", run=run, message="more", key="s")
+    lose.append("the line broke")
+    with pytest.raises(ConnectionError):
+        link.poll([run])
+    assert [c["message"] for c in link.poll([run])] == ["more"]
+    assert link.poll([run]) == []

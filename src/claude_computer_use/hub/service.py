@@ -219,8 +219,11 @@ def runner_routes() -> APIRouter:
                 await asyncio.wait_for(wake.wait(), 1)
             except asyncio.TimeoutError:
                 pass
+            finally:
+                b.wake = lambda: None  # nobody is waiting any more
             commands = b.take()
-        return {"commands": commands}
+        got = body.get("got")
+        return b.batch(commands, got if isinstance(got, int) else 0)
 
     @r.post("/events")
     async def events(request: Request):

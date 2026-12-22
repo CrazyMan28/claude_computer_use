@@ -16,6 +16,8 @@ from typing import Any, Callable
 from claude_computer_use.security import policy
 
 _desktop = ThreadPoolExecutor(1, "ccu-desktop")
+# Asked when a call's turn comes: it may have waited behind another one, and be forbidden by now.
+STILL: contextvars.ContextVar = contextvars.ContextVar("still_allowed", default=None)
 
 
 class Stopped(Exception):
@@ -30,6 +32,7 @@ def check_stopped(_what: str = "") -> None:
 async def run(fn: Callable[[], Any]) -> Any:
     """``fn`` on the desktop thread, with this task's context. A guard set there stays in force."""
     def work() -> Any:
+        (STILL.get() or check_stopped)()
         if sys.platform == "win32":
             from claude_computer_use.win import backend_windows
 

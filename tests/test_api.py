@@ -327,3 +327,33 @@ def test_real_tls_socket_serves_the_pinned_certificate_then_stops(core, monkeypa
     seen, reply = asyncio.run(go())
     assert seen == listeners.certificate().fingerprint
     assert reply.startswith(b"HTTP/1.1 401")
+
+
+@pytest.mark.parametrize("door", ["desktop", "phone"])
+@pytest.mark.parametrize("file", [b"clients: [unclosed", b"\xff\xfe\x00bad", b"- a\n- b\n", b"clients: 5\n", "busy"])
+def test_the_stop_button_works_when_the_permissions_cannot_be_read(desk, dev, phone, monkeypatch, door, file):
+    c = desk
+    if door == "phone":
+        c = TestClient(dev.app, headers={"host": "100.64.0.9:8834",
+                                         "Authorization": f"Bearer {login(dev, phone).json()['token']}"})
+    if file == "busy":
+        def busy():
+            raise PermissionError("another program has it open")
+
+        monkeypatch.setattr(policy, "_load", busy)
+    else:
+        policy.policy_file().write_bytes(file)
+        policy._cache = None
+    r = c.post("/v1/stop")
+    assert r.status_code == 200 and r.json()["status"] == "done" and policy.locked()
+    assert c.get("/v1/state").json()["locked"] is True
+    assert file == "busy" or policy.policy_file().read_bytes() == file
+    policy._forced = ""
+
+
+def test_a_strange_name_is_still_refused_when_the_permissions_cannot_be_read(desk):
+    policy.policy_file().parent.mkdir(parents=True, exist_ok=True)
+    policy.policy_file().write_bytes(b"clients: [unclosed")
+    policy._cache = None
+    assert desk.post("/v1/stop", headers={"host": "evil.example"}).status_code == 421
+    assert not policy.forced()

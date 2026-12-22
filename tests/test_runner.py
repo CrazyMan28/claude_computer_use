@@ -106,6 +106,20 @@ def made(tmp_path, files, name="proj", commits=1):
     return d, git
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="folder links as Windows has them")
+@pytest.mark.parametrize("to", [".", "sub"])
+def test_a_folder_link_that_goes_round_in_circles_does_not_spoil_the_patch(source, tmp_path, to):
+    import _winapi
+
+    ws = workspace.Workspace.create(tmp_path / "run", workspace.make_bundle(str(source)))
+    (ws.work / "sub").mkdir()
+    subprocess.run(["git", "init", "-q", str(ws.work / "sub")], check=True)
+    (ws.work / "sub" / "new.txt").write_bytes(b"new\n")
+    _winapi.CreateJunction(str((ws.work / to).resolve()), str(ws.work / "sub" / "loop"))
+    d = ws.diff()
+    assert d.count(b"diff --git") == 1 and b"sub/new.txt" in d
+
+
 @pytest.mark.parametrize("files", [{"a.txt": b"hi\n", "base/x": b"1"}, {"a.txt": b"hi\n", "base": b"1"}])
 def test_a_file_named_like_our_branch_is_no_problem(tmp_path, files):
     ws = workspace.Workspace.create(tmp_path / "run", workspace.make_bundle(str(made(tmp_path, files)[0])))
@@ -470,6 +484,14 @@ def test_codex_runs_a_test_only_at_the_top_of_its_copy_and_with_nothing_extra(tm
     assert (sent == [{"id": 1, "result": {"decision": "accept"}}]) is ok and bool(asked) is not ok
     for k in set(extra) & {"additionalPermissions", "somethingNew"}:
         assert k in asked[0]
+
+
+def test_the_owner_sees_all_that_codex_wants(tmp_path):
+    work, a, sent, asked = codex(tmp_path)
+    wants = {"fileSystem": {"read": [f"C:\\tools\\folder{i}" for i in range(40)], "write": ["C:\\Users\\owner"]}}
+    a.receive({"id": 1, "method": "item/commandExecution/requestApproval", "params": {
+        "command": "npm run build", "cwd": str(work), "additionalPermissions": wants}})
+    assert not sent and "Users\\\\owner" in asked[0] and "\u2026" not in asked[0]
 
 
 def test_only_the_real_shell_is_taken_off_a_command():

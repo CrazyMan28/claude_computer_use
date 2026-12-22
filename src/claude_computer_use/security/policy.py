@@ -129,7 +129,7 @@ def load_policy() -> dict:
         return _load()
     try:
         pol = _load()
-    except (OSError, yaml.YAMLError):
+    except Exception:  # noqa: BLE001 - locked either way, whatever is wrong with the file
         pol = _merged({})
     pol["kill_switch"] = True
     return pol
@@ -252,7 +252,10 @@ def is_local(host: Optional[str], headers) -> bool:
 
 
 def peer_allowed(host: Optional[str], pol: Optional[dict] = None) -> bool:
-    pol = pol or load_policy()
+    try:
+        pol = pol or load_policy()
+    except Exception:  # noqa: BLE001 - this is only the first door, and the stop button is behind it
+        pol = {"allowed_networks": DEFAULT_NETWORKS}
     try:
         ip = ipaddress.ip_address(host or "")
     except ValueError:

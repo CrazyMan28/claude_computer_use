@@ -152,7 +152,9 @@ def test_lock_works_whatever_the_server_says(core, monkeypatch, capsys, problem)
     monkeypatch.setattr(cli, "_core", broken)
     monkeypatch.setattr(cli, "stop_server", lambda: stopped.append(1) or True)
     assert run("lock") == 0 and stopped == [1]
-    assert policy.load_policy()["kill_switch"] is True and "Locked" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert policy.load_policy()["kill_switch"] is True and "Locked" in said
+    assert "Forge" in said  # it runs by itself, so stopping our server doesn't stop it
 
 
 def test_lock_admits_what_it_could_not_do(core, monkeypatch, capsys):

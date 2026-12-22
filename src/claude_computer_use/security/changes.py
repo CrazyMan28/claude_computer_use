@@ -52,7 +52,7 @@ def _unlock(pol) -> None:
     pol["kill_switch"] = False
 
 
-def _client_add(pol, name, token_sha256, preset="ask", ttl_days=30, loopback_only=False) -> None:
+def _client_add(pol, name, token_sha256, preset="ask", ttl_days=30, loopback_only=False, reset=False) -> None:
     if _name(name) == LOCAL_CLIENT:
         raise ValueError("claude-code is built in")
     if not isinstance(token_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", token_sha256):
@@ -60,7 +60,7 @@ def _client_add(pol, name, token_sha256, preset="ask", ttl_days=30, loopback_onl
     if preset not in PRESETS:
         raise ValueError(f"preset must be one of {', '.join(PRESETS)}")
     now = datetime.now(timezone.utc)
-    old = pol["clients"].get(name)
+    old = None if _bool(reset) else pol["clients"].get(name)
     pol["clients"][name] = {
         "enabled": True, "token_sha256": token_sha256, "created_at": now.isoformat(),
         "expires_at": (now + timedelta(days=int(ttl_days))).isoformat() if int(ttl_days) > 0 else None,

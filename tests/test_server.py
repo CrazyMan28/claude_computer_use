@@ -365,3 +365,59 @@ def test_emergency_stop_lets_go_of_the_mouse_and_keys(monkeypatch, tmp_path):
     coremod.get_core().stop_everything("phone")
     assert let_go == [1]
     policy._cache = None
+
+
+@pytest.mark.parametrize("asked", [False, True])
+@pytest.mark.parametrize("what", ["nothing", "stop", "deny", "ask"])
+def test_a_call_that_waited_its_turn_is_checked_again(monkeypatch, tmp_path, what, asked):
+    """The desktop thread does one thing at a time, so a call can still be in the queue when it is no longer allowed."""
+    import asyncio
+    import threading
+
+    from claude_computer_use import server, worker
+    from claude_computer_use.security import core as coremod
+    from claude_computer_use.security import policy
+
+    monkeypatch.setenv("CCU_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("CCU_DATA_DIR", str(tmp_path / "data"))
+    policy._cache = None
+    m, busy, go, did = server.SecureFastMCP("t"), threading.Event(), threading.Event(), []
+    monkeypatch.setattr(m, "_client_name", lambda: "claude-code")
+
+    async def approved(*_):
+        return "approved on phone"
+
+    @m.tool()
+    def slow() -> str:
+        busy.set()
+        go.wait(5)
+        return "ok"
+
+    @m.tool()
+    def writes() -> str:
+        did.append(1)
+        return "ok"
+
+    worker.offload(m)
+
+    async def main():
+        first = asyncio.create_task(m.call_tool("slow", {}))
+        while not busy.is_set():
+            await asyncio.sleep(0.01)
+        if asked:
+            edit("client_rules", "claude-code", tools={"writes": "ask"})
+            monkeypatch.setattr(coremod.get_core(), "authorize", approved)
+        second = asyncio.create_task(m.call_tool("writes", {}))
+        await asyncio.sleep(0.1)
+        if what == "stop":
+            coremod.get_core().stop_everything("phone")
+        elif what != "nothing":
+            edit("client_rules", "claude-code", tools={"writes": what})
+        go.set()
+        await first
+        return (await asyncio.gather(second, return_exceptions=True))[0]
+
+    got = asyncio.run(main())
+    fine = what == "nothing" or (what == "ask" and asked)
+    assert bool(did) is fine and isinstance(got, Exception) is not fine
+    policy._cache = None

@@ -871,6 +871,9 @@ def cmd_lock(args) -> int:
                      "No server was found to stop. Fix that file, then run ccu lock again."))
             return 1
         audit.record("cli", "stop", "done", "the server was stopped" if stopped else "the server was not running")
+        print("Locked. The server was stopped, and the agents it ran. If Forge was working on something, stop it in Forge."
+              if stopped else "Locked. No server was running. If Forge is working on something, stop it in Forge.")
+        return 0
     print("Locked. Every agent is stopped and every call is refused until you unlock on your phone.")
     if failed:
         print(f"{failed} parts reported a problem while stopping. Run ccu stop to end everything.")

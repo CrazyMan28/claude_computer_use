@@ -139,3 +139,17 @@ def test_only_these_two_and_only_from_the_desktop(desk):
         assert desk.post("/v1/connect", json=body).status_code == 400, body
     phone = device_api.build_app(desk.core).openapi()["paths"]
     assert "/v1/state" in phone and "/v1/connect" not in phone
+
+
+def test_connecting_starts_from_nothing_allowed_and_the_phone_says_what_happens(desk):
+    from policyhelp import add_client, edit
+
+    add_client("codex", preset="trusted")
+    edit("client_rules", "codex", tools={"app_launch": "allow"})
+    rid = ask(desk).json()["id"]
+    import json
+    said = json.loads(desk.core.raw(rid))["message"]
+    assert "config.toml" in said and "no desktop or browser tool" in said
+    desk.phone.approve(desk.core, rid)
+    c = policy.load_policy()["clients"]["codex"]
+    assert set(c["tiers"].values()) == {"deny"} and not c["tools"]

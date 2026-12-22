@@ -26,6 +26,9 @@ class CoreError(Exception):
     """The operation was refused. The message is safe to show."""
 
 
+APPROVED = "approved on phone"
+
+
 class ToolDenied(Exception):
     """Raised to the MCP client; the message is what the agent sees."""
 
@@ -199,10 +202,11 @@ class Core:
         policy.validate(new)
         return new, changes.loosenings(policy.load_policy(), new)
 
-    def change(self, actor: str, body: dict, first: Callable[[], None] = lambda: None) -> dict:
+    def change(self, actor: str, body: dict, first: Callable[[], None] = lambda: None, note: str = "") -> dict:
         """One operation, or ``{"changes": [...]}``: all or nothing, with one approval.
 
-        ``first`` runs once it is approved, just before it is saved, and may raise to refuse."""
+        ``first`` runs once it is approved, just before it is saved, and may raise to refuse.
+        ``note`` is what else the owner should know before signing."""
         ops = body["changes"] if set(body) == {"changes"} else [body]
         if not isinstance(ops, list) or not 1 <= len(ops) <= MAX_CHANGES:
             raise CoreError(f"changes is a list of 1 to {MAX_CHANGES} operations")
@@ -245,7 +249,7 @@ class Core:
                 shown["op"] = what
             try:
                 rid = self.request(kind="change", actor=actor, target=what, ttl=CHANGE_TTL,
-                                   message="\n".join(loosens), on_done=done, still=still, shown=shown)
+                                   message="\n".join([*loosens, *([note] if note else [])]), on_done=done, still=still, shown=shown)
             except ApprovalError as exc:
                 raise CoreError(str(exc)) from None
             return {"status": "awaiting_approval", "id": rid}
@@ -296,7 +300,7 @@ class Core:
         audit.record(client, tool, "approved" if ok else "rejected", why, args)
         if not ok:
             raise ToolDenied(f"ccu: {tool} was not approved ({why})")
-        return "approved on phone"
+        return APPROVED
 
     async def _ask(self, client: str, tool: str, args: dict | None, pol: dict) -> str:
         if sum(w["actor"] == client for w in self.waiting()) >= int(pol.get("max_pending_per_client", 3)):

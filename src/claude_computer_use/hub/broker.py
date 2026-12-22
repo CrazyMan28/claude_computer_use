@@ -22,6 +22,7 @@ from claude_computer_use.security.signing import MAX_MESSAGE, ApprovalError
 ASK_TTL = 600
 MAX_ASKS, ASKS_TIME = 20, 600  # how often one caller may ring the phone, and in how many seconds
 MAX_QUESTIONS = 20
+BLIND = 3  # seconds the settings may be unreadable before runs are ended
 START_TIMEOUT = 120
 IDLE_TIMEOUT = 600
 KEEP_RUNS = 50
@@ -42,6 +43,10 @@ _SECRETS = re.compile(
 
 class HubError(Exception):
     """Refused. The message is safe for the calling agent to read."""
+
+
+class Unreadable(HubError):
+    """ccu's settings can't be read right now."""
 
 
 def redact(text: str) -> str:
@@ -84,6 +89,8 @@ class Broker:
         self._runs: OrderedDict[str, Run] = OrderedDict()
         self._starts: OrderedDict[tuple[str, str], tuple[tuple, str]] = OrderedDict()
         self._queue: list[dict] = []
+        self._batch: tuple[int, list[dict]] = (int(time.time()), [])  # the last orders given, and their number
+        self._blind = 0.0  # since when the settings can't be read
         self._rang: dict[str, deque] = {}
         self.wake: Callable[[], None] = lambda: None
         self.bridges: dict = {}  # kind -> what runs it, for agents the runner doesn't
@@ -101,7 +108,7 @@ class Broker:
         try:
             pol = policy.load_policy()
         except Exception:  # noqa: BLE001
-            raise HubError("ccu's settings could not be read") from None
+            raise Unreadable("ccu's settings could not be read") from None
         hub = pol["hub"]
         if pol.get("kill_switch"):
             raise HubError("ccu is locked")
@@ -288,6 +295,17 @@ class Broker:
             return out + [{"cmd": "stop", "run": r} for r in alive if r not in told
                           and (r not in self._runs or self._runs[r].status not in ACTIVE)]
 
+    def batch(self, orders: list[dict], got: int) -> dict:
+        """Numbers these orders. ``got`` is the last number the runner saw: if that isn't the last one given,
+        the reply was lost, and what still matters of it goes out again. A new runner says 0."""
+        with self._lock:
+            n, last = self._batch
+            if got and got != n:
+                orders = [c for c in last if c not in orders and (
+                    c["cmd"] == "stop" or (c["run"] in self._runs and self._runs[c["run"]].status in ACTIVE))] + orders
+            self._batch = (n + 1, orders)
+            return {"commands": orders, "n": n + 1}
+
     def take(self) -> list[dict]:
         with self._lock:
             out, self._queue = self._queue, []
@@ -385,6 +403,11 @@ class Broker:
                 if run.status in ("starting", "working", "waiting"):
                     try:
                         self._check(run.caller, run.target, run.project)
+                        self._blind = 0.0
+                    except Unreadable as exc:  # another program may have the file open for a moment
+                        self._blind = self._blind or time.time()
+                        if time.time() - self._blind > BLIND:
+                            self._end(run, "stopped", str(exc))
                     except HubError as exc:
                         self._end(run, "stopped", str(exc))
 

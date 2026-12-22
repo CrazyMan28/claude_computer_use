@@ -67,7 +67,7 @@ Approve uses the approval key, deny the session key.
 browser tool, and answers `{status:"awaiting_approval", id}`. Once approved, ccu writes `[mcp_servers.ccu]` in Codex's
 `config.toml` (`CODEX_HOME` is honoured) and changes nothing else in it. If that can't be done safely the answer is a
 400, or the approval is refused, and nothing changes. For `forge` the answer also has `url` and `token`, once, for the
-owner to paste; the token works after the approval. Asking again withdraws the earlier request. `"on": false` ends it at
+owner to paste; the token works after the approval. Connecting again starts from no permissions. Asking again withdraws the earlier request. `"on": false` ends it at
 once: `{status:"done"}`.
 
 ## State
@@ -131,7 +131,7 @@ separate accounts, a program that clears its own environment and leaves its proc
 
 ## Operations for `/v1/change`
 
-`lock`, `unlock`, `client_add {name, token_sha256, preset?: ask, watch, readonly, trusted or deny, ttl_days?, loopback_only?}`,
+`lock`, `unlock`, `client_add {name, token_sha256, preset?: ask, watch, readonly, trusted or deny, ttl_days?, loopback_only?, reset?}`,
 `client_rules {name, tiers?, tools?, enabled?}` (rules: allow, ask, deny, and
 for tools `default`), `client_remove {name}` (and what it could start), `hub {enabled}`, `agent_set {name, kind?, label?, enabled?}`,
 `agent_remove {name}` (and who could start it), `project_set {name, path?, tests?, enabled?}`, `project_remove {name}`,

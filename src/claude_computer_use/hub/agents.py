@@ -291,7 +291,7 @@ class Codex(Adapter):
         plain = {"threadId", "turnId", "itemId", "approvalId", "startedAtMs", "command", "commandActions", "cwd",
                  "reason", "proposedExecpolicyAmendment", "proposedNetworkPolicyAmendments", "availableDecisions"}
         usual = {"kind": "command", "environmentId": "local"}
-        return "".join(f"\n{k}: {_short(v)}" for k, v in p.items()
+        return "".join(f"\n{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in p.items()  # all of it, never cut
                        if v and k not in plain and usual.get(k) != v)
 
     def _question(self, rid, method: str, p: dict) -> None:

@@ -225,7 +225,7 @@ class HttpLink:
     """Core's runner API on loopback."""
 
     def __init__(self, port: int, token: str) -> None:
-        self._base, self._token = f"http://127.0.0.1:{port}/runner/v1", token
+        self._base, self._token, self._got = f"http://127.0.0.1:{port}/runner/v1", token, 0
         # No proxy settings from the environment: this must stay on this computer.
         self._open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
 
@@ -248,7 +248,9 @@ class HttpLink:
             raise ConnectionError(str(exc)) from None
 
     def poll(self, alive: list[str]) -> list[dict]:
-        return json.loads(self._call("/poll", {"alive": alive}, 10))["commands"]
+        r = json.loads(self._call("/poll", {"alive": alive, "got": self._got}, 10))
+        self._got = r["n"]
+        return r["commands"]
 
     def events(self, events: list[dict]) -> None:
         self._call("/events", {"events": events}, 30)

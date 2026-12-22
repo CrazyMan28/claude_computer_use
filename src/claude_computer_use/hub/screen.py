@@ -204,14 +204,21 @@ class Screen:
             audit.record("grok", tool, "denied", str(exc))
             raise
         audit.record("grok", tool, "allowed", f"screen: {self._level}")
-        return await self._run(tool, args, self._guard(grant))
+        guard = self._guard(grant, tool)
+        got = await self._run(tool, args, guard)
+        guard("result")  # what it saw is not handed over after the owner turned this off
+        return got
 
-    def _guard(self, grant: str) -> Callable[[str], None]:
-        """Asked right before every key, click and mouse move of a running tool."""
+    def _guard(self, grant: str, tool: str) -> Callable[[str], None]:
+        """Asked when a tool starts, right before every key, click and mouse move, and before its answer is given."""
         def check(kind: str) -> None:
             why = ""
-            if not self.on or grant != self._grant or self._level != "control":
+            if not self.on or grant != self._grant or tool not in self.allowed():
                 why = "screen access is off"
+            elif kind in ("start", "result"):
+                pass
+            elif self._level != "control":
+                why = "Grok may only look"
             elif kind != "move" and sensitive(self._foreground() if kind == "key" else self._here()):
                 why = _OFF_LIMITS
             if why:

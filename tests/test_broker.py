@@ -457,3 +457,39 @@ def test_a_refused_text_leaves_time_for_another(core, broker, phone):
     phone.deny(core, core.waiting()[0]["id"])
     broker.tick(time.time() + 60)
     assert broker._runs[r].status == "waiting"
+
+
+def test_a_permissions_file_that_is_busy_for_a_moment_ends_nothing(core, broker, monkeypatch):
+    r, load = running(broker), policy._load
+
+    def busy():
+        raise PermissionError("another program has it open")
+
+    monkeypatch.setattr(policy, "_load", busy)
+    broker._recheck()
+    broker._recheck()
+    assert broker._runs[r].status == "working"
+    with pytest.raises(HubError, match="could not be read"):
+        start(broker, "claude-code", "codex-1", key="new")
+    broker._blind -= 4  # and now it has been a while
+    broker._recheck()
+    assert broker._runs[r].status == "stopped"
+    monkeypatch.setattr(policy, "_load", load)
+
+
+def test_orders_that_never_arrived_are_given_again(core, broker):
+    r = running(broker)
+    broker.events([{"run": r, "type": "turn_done"}])
+    first = broker.batch(broker.poll([r]), got=0)
+    broker.send("claude-code", r, "more", "s1")
+    lost = broker.batch(broker.poll([r]), got=first["n"])
+    assert [c["cmd"] for c in lost["commands"]] == ["send"]
+    again = broker.batch(broker.poll([r]), got=first["n"])  # the reply above got lost
+    assert [c["cmd"] for c in again["commands"]] == ["send"] and again["n"] != lost["n"]
+    assert broker.batch(broker.poll([r]), got=again["n"])["commands"] == []
+    broker.events([{"run": r, "type": "turn_done"}])
+    broker.send("claude-code", r, "even more", "s2")
+    gone = broker.batch(broker.poll([r]), got=again["n"])
+    broker.stop("claude-code", r)
+    assert [c["cmd"] for c in broker.batch(broker.poll([r]), got=again["n"])["commands"]] == ["stop"] and gone
+    assert broker.batch(broker.poll([]), got=0)["commands"] == []  # a new runner starts clean

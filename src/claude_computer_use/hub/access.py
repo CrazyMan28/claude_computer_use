@@ -11,6 +11,7 @@ import threading
 from fastapi import APIRouter, Request
 
 from claude_computer_use import config as cfgmod
+from claude_computer_use import worker
 from claude_computer_use.hub import service
 from claude_computer_use.hub.contain import Contained, clean_env
 from claude_computer_use.hub.remote import Remote
@@ -158,6 +159,7 @@ async def _run(tool: str, args: dict, guard) -> dict:
         from claude_computer_use.win import backend_windows
 
         backend_windows.GUARD.set(guard)
+    worker.STILL.set(lambda: guard("start"))
     # Past the client policy: Screen has decided.
     got = await FastMCP.call_tool(service.mcp_server(), tool, args)
     if isinstance(got, tuple):

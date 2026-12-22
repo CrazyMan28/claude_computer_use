@@ -513,7 +513,8 @@ def test_the_mouse_is_checked_where_it_lands(screen, tool, args):
 @pytest.mark.parametrize("change,kind", [
     (lambda s: setattr(s.desk, "front", TERMINAL), "key"), (lambda s: setattr(s.desk, "at", TERMINAL), "mouse"),
     (lambda s: s.off(), "key"), (lambda s: s.off(), "mouse"), (lambda s: s.off(), "move"),
-    (lambda s: s.remote.core.stop_everything("phone"), "move"),
+    (lambda s: s.remote.core.stop_everything("phone"), "move"), (lambda s: s.off(), "start"),
+    (lambda s: s.remote.disconnect("desktop"), "start"),
 ])
 def test_every_key_and_click_is_checked_again_as_it_happens(screen, change, kind):
     grant(screen, "control")
@@ -527,6 +528,14 @@ def test_every_key_and_click_is_checked_again_as_it_happens(screen, change, kind
     with pytest.raises(coremod.CoreError) as e:
         use(screen, "type_text", {"text": "x"})
     assert screen.desk.ran == [] and e.value.no_retry
+
+
+def test_a_picture_finished_after_the_screen_was_turned_off_is_not_handed_over(screen):
+    grant(screen)
+    screen.desk.during = lambda guard: (guard("start"), screen.off())
+    with pytest.raises(coremod.CoreError, match="off"):
+        use(screen, "desktop_screenshot")
+    assert screen.desk.ran  # it did run, and nobody gets to see it
 
 
 @pytest.mark.parametrize("keys", [
@@ -648,7 +657,8 @@ def test_a_slow_screen_tool_does_not_hold_up_the_stop(monkeypatch):
     asked = []
     ticks, text = asyncio.run(go())
     assert text == "ok" and ticks > 10
-    assert asked == ["key"] or __import__("sys").platform != "win32"  # Grok's guard, not the usual one
+    # Grok's guard, not the usual one: when its turn comes, and at every key.
+    assert asked == ["start", "key"][:2 if __import__("sys").platform == "win32" else 1]
 
 
 # ---- the wiring

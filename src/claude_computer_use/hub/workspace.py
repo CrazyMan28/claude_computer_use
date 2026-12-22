@@ -140,10 +140,14 @@ class Workspace:
     def _new_files(self, env: dict, tmp: Path) -> list[bytes]:
         """Files Git doesn't know yet. It lists a repository inside the copy as one name with a
         slash at the end and would leave out what is in it, so those are listed one by one."""
-        out, look = [], [b""]
+        out, look, seen = [], [b""], set()
         while look:
             at = look.pop()
             here = os.path.join(os.fsencode(self.work), at)
+            real = os.path.realpath(here)
+            if real in seen:  # a link back to where we already were
+                continue
+            seen.add(real)
             e = {**env, "GIT_WORK_TREE": os.fsdecode(here), "GIT_INDEX_FILE": str(tmp / "none")} if at else env
             for name in _git("ls-files", "-o", "--exclude-standard", "-z", env=e, cwd=os.fsdecode(here)).split(b"\0"):
                 if name:

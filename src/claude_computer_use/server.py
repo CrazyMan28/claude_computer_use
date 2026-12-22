@@ -46,7 +46,7 @@ from claude_computer_use.config import load_config, role_token  # noqa: E402
 from claude_computer_use.hub import access, connect, service as hub  # noqa: E402
 from claude_computer_use.security import api, device_api, devices, listeners, policy  # noqa: E402
 from claude_computer_use.setup_tools import Setup  # noqa: E402
-from claude_computer_use.security.core import CoreError, ToolDenied, get_core  # noqa: E402
+from claude_computer_use.security.core import APPROVED, CoreError, ToolDenied, get_core  # noqa: E402
 
 SERVER_NAME = "ccu"
 
@@ -83,15 +83,26 @@ class SecureFastMCP(FastMCP):
     async def call_tool(self, name, arguments):
         if name in hub.TOOLS:  # the broker has its own rules: who may use which agent
             return await super().call_tool(name, arguments)
+        client = self._client_name()
         try:
-            await get_core().authorize(self._client_name(), name, arguments)
+            asked = await get_core().authorize(client, name, arguments) == APPROVED
         except ToolDenied as exc:
             raise ToolError(str(exc)) from None
+
+        def still() -> None:
+            now, why = policy.decide(client, name)
+            if now == policy.DENY or (now == policy.ASK and not asked):
+                raise worker.Stopped(f"ccu: {name} is not allowed any more ({why})")
+
+        worker.STILL.set(still)
         return await super().call_tool(name, arguments)
 
 
 def _allowed_hosts() -> list[str]:
-    extra = [str(h) for h in (policy.load_policy().get("allowed_hosts") or [])]
+    try:
+        extra = [str(h) for h in (policy.load_policy().get("allowed_hosts") or [])]
+    except Exception:  # noqa: BLE001 - our own names still work, or nobody could press stop
+        extra = []
     return ["127.0.0.1:*", "localhost:*", "[::1]:*", *extra]
 
 
