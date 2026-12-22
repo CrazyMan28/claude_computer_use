@@ -1,9 +1,13 @@
 # Claude Computer Use (`ccu`)
 
-Desktop control and Chrome control for the regular **`claude` CLI** (Claude Code) on **Windows**.
-Claude gets tools to take screenshots, move and click the mouse, type, read text on screen (OCR), drive apps through UI Automation, work with Excel/Word/PowerPoint, and fully control Chrome tabs.
+Two things in one install:
 
-> Windows works today. Linux code is included (KDE/Sway Wayland backend) but its installer isn't wired up yet.
+- **Computer use for Claude Code:** screenshots, mouse, keyboard, on-screen text (OCR), UI Automation, Excel/Word/PowerPoint and full control of Chrome tabs.
+- **A hub for your coding agents:** Claude Code, Codex (more than one account) and Forge can start, message and stop each other in the background, where you allowed it. Grok can join from the internet for as long as you choose. You approve on your phone with your fingerprint.
+
+There is a desktop app for Windows and Linux and an Android app. Everything starts turned off.
+
+> Windows is the main platform. On Linux the server, the hub and the installer are there, but they have not been tried on a real Linux computer yet, and Grok can only look at the screen there, not control it.
 
 ## Install (Windows, one command)
 
@@ -18,7 +22,7 @@ That's it. The installer:
 1. checks that Claude Code (`claude`) is installed
 2. installs [uv](https://docs.astral.sh/uv/) if needed (it brings its own Python)
 3. installs `ccu`
-4. runs `ccu setup`, which:
+4. runs `ccu setup`, and tests the new version before it lets go of the old one. If the test fails, the old version and its settings come back. Setup:
    - creates a random access token in `%USERPROFILE%\.ccu\config.yaml`
    - starts the local server on `127.0.0.1:8830` and sets it to start at every logon
    - registers it with Claude Code as the MCP server **`ccu`**
@@ -29,7 +33,11 @@ Then start `claude` and type `/mcp`. You should see **`ccu` connected**. Try:
 
 > take a screenshot, open Notepad and type hello
 
-Re-run the same command any time to upgrade.
+Re-run the same command any time to upgrade. If you use separate accounts for agents, run `ccu isolate` again afterwards, as administrator.
+
+**From a checkout** (this also installs the desktop app if you built it): `$env:CCU_SOURCE = "C:\path\to\checkout"; ./install.ps1`
+
+**Linux:** `./install.sh`
 
 ## Add the Chrome extension (one time)
 
@@ -52,6 +60,28 @@ Works in Chrome, Edge and Brave (load it the same way in their extensions pages)
 - **Only CCU Bridge can ask:** the host's manifest allows exactly one extension ID (`fbldfgondodonajfkcfofmfabnjighea`). That ID never changes, because the extension's manifest contains a fixed public key.
 - **New token:** `ccu setup --rotate-token` makes one. The extension re-pairs automatically, and Claude Code is re-registered.
 - **Fallback:** if native pairing can't work, run `ccu pair --show` and paste the port and token into the extension's Options page.
+
+## The hub: agents that work together
+
+Open the **ccu** app. The checklist at the top of **Setup** walks through it:
+
+1. **Pair your phone.** Scan the QR code in the ccu Android app. Both need [Tailscale](https://tailscale.com). From then on, anything that gives an agent more access needs your fingerprint. Turning things off never does.
+2. **Give agents their own account.** In a PowerShell opened as administrator, run `ccu isolate`. Agents and Grok's server then can't read your files or ccu's keys. Without it you can turn on **Reduced protection** instead, but Grok stays off.
+3. **Add agents.** ccu finds Claude Code, the Claude app, Codex, the Codex app and Forge, and can install what's missing. Every Codex account you add signs in separately. With separate accounts, sign in with `ccu isolate --sign-in <agent>`.
+4. **Add projects.** Agents work on a copy and never change your folder. You look at the changes and save them as a patch.
+5. **Choose who may start whom**, each as off, ask me, or allow.
+
+Each run has a time limit and a limit on how many can run at once. **Stop everything** stops all agents, locks ccu and signs Grok out.
+
+### Grok
+
+Grok reaches ccu through Tailscale Funnel, which puts one small server on the internet. It is off until you turn it on, and always turns itself off again:
+
+1. In **Access**, turn on remote access and pick how long (at most 8 hours). Approve it on your phone.
+2. Copy the address into Grok as a custom connector.
+3. Grok's page shows a code. In the phone app, choose **Enter Grok's code**, type it, check where the sign-in came from, and approve.
+
+Grok gets only the hub tools, and asks you before each agent it starts. Separately, you can let it see or control your screen for up to 15 minutes, with a bar across the top of the screen the whole time. Read [SECURITY.md](SECURITY.md) first.
 
 ## Other agents and phone approvals
 
@@ -118,6 +148,9 @@ Claude Code asks your permission before each tool call, as with any MCP server. 
 | `ccu serve` | Run the server in the foreground (for debugging) |
 | `ccu pair [--show]` | Chrome pairing help; `--show` prints the port and token |
 | `ccu uninstall [--purge]` | Undo setup; `--purge` also deletes the config, token and logs |
+| `ccu isolate [--sign-in AGENT] [--undo]` | Give agents and Grok's server their own accounts (administrator) |
+| `ccu remote on --for MINUTES` / `off` | Open or close Grok's way in |
+| `ccu pair-forge LINK` | Let the hub use the Forge app |
 | `ccu client add/list/set/rotate/remove` | Tokens and per-tool permissions for other agents |
 | `ccu pair-phone` | Show a QR code that pairs the ccu app on your phone |
 | `ccu reset-phones` | Lost phone: remove every phone and lock (administrator) |
@@ -145,9 +178,19 @@ Then click **Remove** on CCU Bridge in `chrome://extensions`.
 uv sync
 uv run pytest            # Win32 is mocked, so this runs on Linux too
 uv run ccu serve         # run the server from the checkout
+
+cd desktop && npm ci
+npm test                 # the apps' logic
+npx playwright test      # the screens, and the desktop app against a real server
+npm start                # the desktop app
+npm run dist:win         # its installer (dist:linux on Linux)
+
+cd android && ./gradlew test assembleDebug
 ```
 
-CI (`.github/workflows/ci.yml`) runs the tests on Windows and Linux. On Windows it also runs the real `install.ps1`, checks the native host, makes live MCP calls (a screenshot and the mouse position), then uninstalls.
+`ui/` holds the screens that both apps share. `docs/api.md` describes the server's API, and `docs/superpowers/specs/2026-12-21-agent-hub-design.md` the design.
+
+CI (`.github/workflows/ci.yml`) runs the server, app and Android tests, the server on both Windows and Linux. On Windows it also runs the real `install.ps1`, checks the native host, makes live MCP calls (a screenshot and the mouse position), then uninstalls.
 
 ## Credits
 

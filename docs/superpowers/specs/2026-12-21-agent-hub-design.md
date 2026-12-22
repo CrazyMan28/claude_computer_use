@@ -213,13 +213,22 @@ Where the two disagree, this section is right.
 - The public process (127.0.0.1:8832) holds no permissions. It checks tokens and
   passes calls to core with the hub token, which opens `/hub/v1/*` only.
 - With isolation on, the runner and public process run from an admin-owned copy in
-  `C:\Program Files\ccu`, with their state in `C:\Program Files\ccu\state`. Core
-  checks the owner of the marker file `isolated.json` before trusting it.
+  `C:\Program Files\ccu`. Each writes only inside its folder under `state`; its token
+  is under `settings`, where it can only read. Nothing that runs as administrator
+  touches what is inside `state`, because the account could have planted a link.
+  Core checks the owner of the marker file `isolated.json` before trusting it.
 - Projects reach the runner as a Git bundle, so it never reads the owner's folder.
 
 **Grok sign-in**
 - Several sign-ins can wait at once (100 in total, 10 per address). One at a time
-  would let a stranger block the owner.
+  would let a stranger block the owner. An IPv6 /64 counts as one address.
+- Core names the sign-in when the owner signs, and checks that name on every call.
+  There is one at a time: a new one replaces the old. Disconnect and the emergency
+  stop end it.
+- The phone says whether the browser that started the sign-in uses the internet
+  connection of this computer or of another of the owner's devices. Tailscale
+  knows those addresses, so no outside service is asked.
+- Registration closes again after the first signed sign-in.
 - The first signed grant fixes the callback address. There is no built-in list,
   because Grok's address isn't documented.
 - A refresh token used twice within 30 seconds is refused without an alarm, since
@@ -228,7 +237,12 @@ Where the two disagree, this section is right.
 
 **Agents**
 - Claude Code asks permission through `--permission-prompt-tool stdio`.
-- Limits: at most 6 runs at once and 120 minutes each. Defaults are 2 and 30.
+- Limits: at most 6 runs at once and 120 minutes each. Defaults are 2 and 30. A run
+  that says nothing for 10 minutes, or doesn't start within 2, is stopped.
+- Each Codex run has its own app-server process.
+- Callers are clients (`claude-code`, `codex`, `forge`, `grok`), agents are what they
+  start (`claude`, `codex-1`, …). Connecting Codex or Forge as a caller makes a
+  client that can use the hub tools and nothing else.
 - Forge's bridge runs in core, because Forge's token must stay away from agents.
   Forge works in the owner's real folder, not a copy, and its approvals go to the
   phone.
@@ -237,8 +251,20 @@ Where the two disagree, this section is right.
 - Look: `desktop_screenshot`, `window_list`, `screen_find_text`. Control adds
   `mouse_move`, `mouse_click`, `mouse_drag`, `scroll`, `key_press`, `type_text` and
   `window_activate`. Nothing else is offered. No banner, no access.
+- The switch and the window are checked again right before every key, click and
+  wheel step, in the one place where ccu hands input to Windows. Letting go of a
+  button or key is always allowed.
+- Shortcuts are a short list of allowed ones, not a list of forbidden ones.
+- It belongs to the sign-in that existed when the owner was asked. Linux: look only.
+
+**Stopping**
+- The emergency stop sets the lock first, then stops runs, then closes the tunnel
+  and signs Grok out, and releases held keys and buttons. If the policy file can't
+  be written, the lock still holds in memory.
 
 **Known limits**
+- Forge can't be kept from using the hub access that Forge itself has, so a run
+  started in Forge could start others, within its pairs and limits.
 - Running a project's tests runs code the agent wrote, as `ccu-agents`. That code
   can reach the account's runner token and agent sign-ins.
 - Agents can read files that any normal Windows user can read, outside `C:\Users`.

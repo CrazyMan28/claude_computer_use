@@ -700,3 +700,24 @@ def test_the_real_desktop_names_its_windows():
     assert w is None or (isinstance(w[0], str) and isinstance(w[1], str))
     f = access.foreground()
     assert f is None or len(f) == 2
+
+
+@pytest.mark.skipif(__import__("os").environ.get("CCU_REAL_DESKTOP") != "1",
+                    reason="shows the real bar on the screen for a moment; set CCU_REAL_DESKTOP=1")
+def test_the_real_bar_appears_and_goes(tmp_path, monkeypatch):
+    import ctypes
+    import time
+
+    from claude_computer_use.hub import access
+
+    monkeypatch.setenv("CCU_HOME", str(tmp_path))
+    cfg.config_dir().mkdir(parents=True, exist_ok=True)
+    b = access.Banner()
+    assert b(True, "ccu test: this closes by itself") is True
+    pid = b._p.proc.pid
+    middle = ctypes.windll.user32.GetSystemMetrics(0) // 2
+    assert access.window_at_pixel(middle, 5)[1].startswith("Tk")
+    assert b(True, "") is True  # still there
+    b(False, "")
+    time.sleep(0.5)
+    assert not (access.window_at_pixel(middle, 5) or ("", ""))[1].startswith("Tk") and pid
