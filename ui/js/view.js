@@ -68,6 +68,8 @@ export function partyName(s, id) {
   if (key === '@grok') return NAMES.grok;
   return key.startsWith('@') ? `your ${whoName(s, key.slice(1))} window` : nameOf(s, key);
 }
+/** The same at the start of a sentence. Only ccu's own words get a capital letter: a name stays as it was written. */
+export const PartyName = (s, id) => (String(id ?? '').startsWith('@') ? Cap(partyName(s, id)) : partyName(s, id));
 
 /** The receiving side. The same name on both sides is another one of it. */
 export function toName(s, caller, target) { const to = nameOf(s, target); return whoName(s, caller) === to ? `another ${to}` : to; }
@@ -134,7 +136,7 @@ const BY_CCU = ['change', 'hook_on', 'hook_off', 'pair_phone', 'remove_phone', '
 export function wrote(state, r) {
   if (BY_CCU.includes(r.kind)) return 'ccu wrote:';
   const s = asSigned(state, r);
-  const who = r.kind === 'agent_message' ? Cap(partyName(s, r.actor)) : r.kind === 'agent_ask' ? nameOf(s, r.actor) : whoName(s, r.actor);
+  const who = r.kind === 'agent_message' ? PartyName(s, r.actor) : r.kind === 'agent_ask' ? nameOf(s, r.actor) : whoName(s, r.actor);
   return `${/^ccu$/i.test(who) ? `Something called ${who}` : who} wrote:`;
 }
 
@@ -147,9 +149,9 @@ export function requestTitle(state, r) {
   const s = asSigned(state, r), who = whoName(state, r.actor);
   switch (r.kind) {
     case 'agent_start': case 'agent_send': return `${who} wants to message ${toName(s, r.actor, r.target)}`;
-    case 'agent_message': return `${Cap(partyName(s, r.actor))} wants to message ${partyTo(s, r.actor, r.target)}`;
+    case 'agent_message': return `${PartyName(s, r.actor)} wants to message ${partyTo(s, r.actor, r.target)}`;
     case 'agent_ask': return `${nameOf(s, r.actor)} wants to do something that needs your OK`;
-    case 'window_tool': return `${Cap(partyName(s, `@${r.actor}`))} wants to use ${nameOf(s, r.target)}`;
+    case 'window_tool': return `${PartyName(s, `@${r.actor}`)} wants to use ${nameOf(s, r.target)}`;
     case 'tool': return `${who} wants to ${toolDoes(r.target)}`;
     case 'hook_on': return hookTitle(s, r, 'Install');
     case 'hook_off': return hookTitle(s, r, 'Remove');

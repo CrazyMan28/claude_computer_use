@@ -77,7 +77,7 @@ function pairModes(c, a, b) {
 const pairRow = (c, a, b, title, sub) => row({ key: `${a}>${b}`, title, sub, wrap: true, under: status(c, `pair:${a}>${b}`) }, pairModes(c, a, b));
 
 export const mayMessage = (c, a, title, about) => group('may', title, about, targets(c.st).length
-  ? targets(c.st).map((b) => pairRow(c, a, b, Cap(toName(c.st, a, b)), !c.st.hub.agents[b]?.enabled && 'Turned off, so nobody can message it'))
+  ? targets(c.st).map((b) => pairRow(c, a, b, toName(c.st, a, b) === nameOf(c.st, b) ? nameOf(c.st, b) : Cap(toName(c.st, a, b)), !c.st.hub.agents[b]?.enabled && 'Turned off, so nobody can message it'))
   : h('p', { class: 'ab' }, 'There is no agent to message yet. ', !c.phone && h('a', { href: '#setup' }, 'Add one in Setup')));
 
 const senders = (c, b) => callers(c.st).map((a) => pairRow(c, a, b, whoName(c.st, a) === nameOf(c.st, b) ? `Another ${whoName(c.st, a)}` : whoName(c.st, a)));

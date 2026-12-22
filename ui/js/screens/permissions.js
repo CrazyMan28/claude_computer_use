@@ -1,6 +1,6 @@
 import { h } from '../dom.js';
 import { apart, callers, connection, hookState, idle, modesFor, pairMode, talkAgents, talkMode, talkModes, targets, tierMode, TIERS, toRule, TRUST, windowApps, windowMode } from '../rules.js';
-import { Cap, enc, HOOK, nameOf, OWN_WINDOW, own, partyName, partyTo, TIER, timeLeft, whoName, WORD } from '../view.js';
+import { enc, HOOK, nameOf, OWN_WINDOW, own, partyName, PartyName, partyTo, TIER, timeLeft, whoName, WORD } from '../view.js';
 import { glyph, group, icon, modes, status } from '../parts.js';
 import { hubRow, limits, projects, tierModes, tooOld } from '../pieces.js';
 
@@ -80,10 +80,10 @@ function who(c) {
 function talk(c, { from, to, ...rest }) {
   const s = c.st, off = s.hub.enabled ? '' : idle(s, '');
   return {
-    corner: 'From (down), to (across)', ...rest, cols: to.map((b) => Cap(partyName(s, b))),
-    rows: from.map((a) => ({ id: a, name: Cap(partyName(s, a)), sub: a === '@grok' ? 'Internet' : null, cells: to.map((b) => {
+    corner: 'From (down), to (across)', ...rest, cols: to.map((b) => PartyName(s, b)),
+    rows: from.map((a) => ({ id: a, name: PartyName(s, a), sub: a === '@grok' ? 'Internet' : null, cells: to.map((b) => {
       const mode = talkMode(s, a, b), name = partyTo(s, a, b), some = !talkModes(a, b).includes('allow');
-      return { key: `talk:${a}>${b}`, a, b, mode, name: `${Cap(partyName(s, a))} to ${name}`, says: says(Cap(partyName(s, a)), name, mode, off) + (!some ? '' : a === '@grok' ? ` ${FROM_NET}` : " Allow isn't offered, because ccu started it and the window is yours.") };
+      return { key: `talk:${a}>${b}`, a, b, mode, name: `${PartyName(s, a)} to ${name}`, says: says(PartyName(s, a), name, mode, off) + (!some ? '' : a === '@grok' ? ` ${FROM_NET}` : " Allow isn't offered, because ccu started it and the window is yours.") };
     }) })),
     strip: (x) => modes(c, { key: x.key, label: x.name, mode: x.mode, modes: talkModes(x.a, x.b), pick: (mode) => c.s.change(x.key, { op: 'talk_set', sender: x.a, receiver: x.b, mode }) }),
   };

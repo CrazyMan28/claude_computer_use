@@ -21,6 +21,7 @@ test('a message that arrived: who got it, and never what it says', () => {
   assert.deepEqual(sent('@claude-code', '@codex win_1f'), ['Your Claude Code window messaged your Codex window', 'It was delivered.']);
   assert.deepEqual(sent('claude', 'codex-1 run_7'), ['Claude Code messaged Codex (work)', 'It was delivered.']);
   assert.deepEqual(sent('claude', 'claude run_7')[0], 'Claude Code messaged another Claude Code');
+  assert.deepEqual(sent('helper', '@codex win_1f')[0], 'helper messaged your Codex window', 'a name stays as it is');
   assert.deepEqual(details({ args: { to: '@codex win_1f', message: 'The bank code is 4471', length: 41 } }), { to: '@codex win_1f', length: 41 });
   assert.equal(details({ args: { message: 'x' } }), null);
   assert.equal(details({}), null);

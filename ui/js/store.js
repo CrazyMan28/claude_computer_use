@@ -82,7 +82,11 @@ export function createStore(ccu) {
       if (r.ok && !job.next) await s.refresh();
       s.busy.delete(key);
       if (job.next) {
-        if (waits) { s.pending.delete(key); await s.call('POST', `/v1/requests/${enc(waits)}/deny`); }
+        if (waits) {
+          s.pending.delete(key);
+          // The phone's page may not deny. There the server ends it, now or when the next one is approved.
+          if (s.platform !== 'phone') await s.call('POST', `/v1/requests/${enc(waits)}/deny`);
+        }
         job.next.done(await s.ask(key, ...job.next.args));
       }
       s.changed();

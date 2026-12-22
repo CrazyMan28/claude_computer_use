@@ -1339,6 +1339,63 @@ test('an app with many agents has one short list of who may message them', async
   await expect(region(page, 'Who may message Codex (work)')).toBeVisible(); // two are short enough
 });
 
+test('no page says "hub" or "remote access" to the owner', async ({ page }) => {
+  // Names for screen readers count too. The folder and the key names of a sample may say anything, so those are left out.
+  const words = () => page.evaluate(() => [document.body.innerText, ...[...document.querySelectorAll('[aria-label]')].map((e) => e.ariaLabel)].join('\n').match(/.*(\bhub\b|remote access|\bmark is\b).*/gi) || []);
+  for (const s of ['quiet', 'huboff', 'first', 'problem', 'locked']) {
+    for (const at of DESKTOP) { await open(page, at, `s=${s}`); expect(await words(), `${at} ${s}`).toEqual([]); }
+    for (const at of PHONE) { await phone(page, at, `s=${s}`); expect(await words(), `phone ${at} ${s}`).toEqual([]); }
+  }
+});
+
+test("an agent's name is shown exactly as the owner wrote it", async ({ page }) => {
+  await open(page, 'permissions', 's=quiet');
+  await change(page, (s) => { s.hub.agents['codex-1'].label = 'work codex'; });
+  await expect(region(page, 'Between agents ccu started').locator('thead th').nth(1)).toHaveText(/^work codex/);
+  await expect(region(page, 'Into windows you have open').locator('tbody th', { hasText: 'work codex' })).toHaveText('work codex');
+  await button(page, 'work codex to your Codex window: Off').click();
+  await expect(page.locator('#strip')).toContainText("work codex can't message your Codex window");
+  await open(page, 'connections/claude-code', 's=quiet');
+  await change(page, (s) => { s.hub.agents['codex-1'].label = 'work codex'; });
+  await expect(region(page, 'It may message').locator('b', { hasText: 'work codex' })).toHaveText('work codex');
+});
+
+test("the phone's pages ask for nothing that the Android app refuses, and use all it lets through", async ({ page }) => {
+  test.setTimeout(60_000);
+  // The app's own list, so that the two can't drift apart.
+  const kotlin = readFileSync(new URL('../../android/app/src/main/kotlin/dev/ccu/phone/core/BridgeRules.kt', import.meta.url), 'utf8');
+  const id = /ID = "([^"]+)"/.exec(kotlin)[1], may = /CHANGES = setOf\(([^)]*)\)/.exec(kotlin)[1].match(/\w+/g).sort();
+  const routes = [...kotlin.matchAll(/^\s+"((?:GET|POST) \/v1\/[^"]+)",\r?$/gm)].map((m) => new RegExp(`^(?:${m[1].replaceAll('\\\\', '\\').replaceAll('$ID', id)})$`));
+  expect(routes.length).toBeGreaterThan(5);
+  const calls = [];
+  for (const [at, s] of [['approvals', 'kinds'], ['approvals', 'signin'], ['approvals', 'on'], ['approvals', 'locked'], ['modes', 'quiet'], ['modes', 'on'], ['modes', 'closed'], ['modes', 'connect'], ['modes', 'huboff'], ['modes', 'before'], ['modes', 'locked'], ['modes', 'long']]) {
+    await phone(page, at, `s=${s}`);
+    // Presses everything on the page once, also what only shows after another press. Stop everything comes last.
+    calls.push(...await page.evaluate(async () => {
+      const rest = () => new Promise((r) => { setTimeout(r, 25); }), whose = document.querySelectorAll('.who button').length || 1;
+      const name = (e) => [e.closest('[role=group]')?.ariaLabel, e.ariaLabel, e.tagName === 'SELECT' || e.textContent].join('|');
+      for (let i = 0; i < whose; i++) {
+        document.querySelectorAll('.who button')[i]?.click(); await rest();
+        const done = new Set(), next = () => [...document.querySelectorAll('main :is(button, select):not(:disabled):not(#stop):not(.who *)')].find((e) => !done.has(name(e)));
+        for (let e = next(); e && done.size < 200; e = next()) {
+          done.add(name(e));
+          if (e.tagName === 'SELECT') { e.value = [...e.options].find((o) => o.value !== e.value).value; e.dispatchEvent(new Event('change')); } else e.click();
+          await rest();
+        }
+      }
+      document.getElementById('stop')?.click(); await rest();
+      [...document.querySelectorAll('dialog button')].at(-1)?.click(); await rest(); await rest();
+      return ccuDev.calls.map(({ method, path, body }) => ({ method, path, body }));
+    }));
+  }
+  expect(calls.length).toBeGreaterThan(150);
+  expect([...new Set(calls.filter((c) => !routes.some((r) => r.test(`${c.method} ${c.path}`))).map((c) => `${c.method} ${c.path}`))]).toEqual([]);
+  const changes = calls.filter((c) => c.path === '/v1/change').map((c) => c.body);
+  expect(changes.filter((b) => 'changes' in b)).toEqual([]);
+  expect([...new Set(changes.map((b) => b.op))].sort()).toEqual(may);
+  expect(calls.some((c) => c.path === '/v1/stop')).toBe(true);
+});
+
 // ---- keyboard
 
 const focused = (page) => dev(page, () => { const e = document.activeElement; return e === document.body ? 'nothing' : e.getAttribute('aria-label') || e.textContent; });

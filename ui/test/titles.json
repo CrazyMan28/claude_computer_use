@@ -11,6 +11,7 @@
     {"kind": "agent_message", "actor": "@grok", "target": "@codex", "limits": {}, "title": "Grok bot wants to message your Codex window"},
     {"kind": "agent_message", "actor": "codex-1", "target": "@claude-code", "limits": {"labels": {"codex-1": "Codex (work)"}, "started_by": "grok"}, "title": "Codex (work) wants to message your Claude Code window", "exact": "Codex (work) [codex-1] wants to message your Claude Code window"},
     {"kind": "agent_message", "actor": "codex-1", "target": "codex-1", "limits": {"labels": {"codex-1": "Codex (work)"}}, "title": "Codex (work) wants to message another Codex (work)", "exact": "Codex (work) [codex-1] wants to message another Codex (work) [codex-1]"},
+    {"kind": "agent_message", "actor": "helper", "target": "@claude-code", "limits": {"labels": {"helper": "helper"}}, "title": "helper wants to message your Claude Code window"},
     {"kind": "tool", "actor": "grok", "target": "mouse_click", "limits": {}, "title": "Grok bot wants to click"},
     {"kind": "tool", "actor": "codex", "target": "app_launch", "limits": {}, "title": "Codex wants to open a program"},
     {"kind": "tool", "actor": "scout", "target": "something_new", "limits": {}, "title": "scout wants to use the tool something_new"},

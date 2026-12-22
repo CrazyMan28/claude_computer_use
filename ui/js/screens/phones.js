@@ -41,7 +41,7 @@ function pairing(c) {
   if (p && !p.host && !now && !late) return group('pair', title, 'Tailscale is off, so your phone has no way to reach this computer. Turn it on here and on your phone, then try again.', h('div', { class: 'acts' }, button('Try again')));
   const m = shows && c.safe && qr(pairLink(p)), size = m && m.length + 8;
   return group('pair', title, about, now && paired(c, now), late && note('late', 'bad', 'That code ran out. Make a new one.'), h('div', { class: 'pairing', key: 'how' },
-    h('ol', { class: 'st' }, ['Install the ccu app on your phone, and turn Tailscale on there too.', 'Open the app and tap “Pair with a computer”.', 'Point it at the code on this page.', some && 'Approve it on a phone you already paired.'].filter(Boolean).map((x) => h('li', { key: x }, h('span', {}, x)))),
+    h('ol', { class: 'st' }, ['Install the ccu app on your phone first. The README says how. Turn Tailscale on there too.', 'Open the app and tap “Pair with a computer”.', 'Point it at the code on this page.', some && 'Approve it on a phone you already paired.'].filter(Boolean).map((x) => h('li', { key: x }, h('span', {}, x)))),
     h('div', { class: 'qrs', key: 'code' }, shows ? [
       m ? h('svg', { class: 'qr', role: 'img', 'aria-label': 'Pairing code', viewBox: `-4 -4 ${size} ${size}`, 'shape-rendering': 'crispEdges' }, h('path', { d: qrPath(m) })) : h('div', { class: 'qr none' }),
       h('p', { class: 'left' }, `${timeLeft(p.expires, c.now)}. Works once.`), h('button', { class: 'btn sm', on: { click: () => c.set({ pair: null }) } }, 'Hide the code'),

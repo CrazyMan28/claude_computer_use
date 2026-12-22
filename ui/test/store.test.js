@@ -88,13 +88,18 @@ test('the last press counts: it is sent once the first is answered', async () =>
 });
 
 test('a looser press that nobody wants any more does not stay waiting', async () => {
-  const f = fake(); f.platform = 'phone'; const opened = []; f.openApproval = (id) => opened.push(id);
-  const s = createStore(f); await s.refresh();
-  f.next = { status: 200, body: { status: 'awaiting_approval', id: 'r1' } };
-  await Promise.all([s.change('pair:x>y', { mode: 'allow' }), s.change('pair:x>y', { mode: 'off' })]);
-  assert.deepEqual(f.calls.filter((x) => x[0] === 'POST').map((x) => [x[1], x[2]?.mode]), [['/v1/change', 'allow'], ['/v1/requests/r1/deny', undefined], ['/v1/change', 'off']]);
-  assert.equal(s.pending.size, 0);
-  assert.deepEqual(opened, []);
+  const quick = async (platform) => {
+    const f = fake(); f.platform = platform; const opened = []; f.openApproval = (id) => opened.push(id);
+    const s = createStore(f); await s.refresh();
+    f.next = { status: 200, body: { status: 'awaiting_approval', id: 'r1' } };
+    await Promise.all([s.change('pair:x>y', { mode: 'allow' }), s.change('pair:x>y', { mode: 'off' })]);
+    assert.equal(s.pending.size, 0);
+    assert.deepEqual(opened, []);
+    return f.calls.filter((x) => x[0] === 'POST').map((x) => [x[1], x[2]?.mode]);
+  };
+  assert.deepEqual(await quick('desktop'), [['/v1/change', 'allow'], ['/v1/requests/r1/deny', undefined], ['/v1/change', 'off']]);
+  // The phone's page may not deny. The server ends the first by itself, now or when the second is approved.
+  assert.deepEqual(await quick('phone'), [['/v1/change', 'allow'], ['/v1/change', 'off']]);
 });
 
 test('turning down goes out while a looser change still waits', async () => {

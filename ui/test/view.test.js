@@ -148,6 +148,7 @@ test('whose words a message is', () => {
   assert.equal(by('window_tool', 'codex'), 'Codex wrote:');
   assert.equal(by('agent_message', '@claude-code'), 'Your Claude Code window wrote:');
   assert.equal(by('agent_ask', 'codex-1'), 'Codex (work) wrote:');
+  assert.equal(by('agent_message', 'helper'), 'helper wrote:');
   for (const kind of ['change', 'hook_on', 'hook_off', 'pair_phone', 'remove_phone', 'remote_on', 'screen_on', 'grok_sign_in']) assert.equal(by(kind, 'desktop'), 'ccu wrote:', kind);
   assert.equal(by('tool', 'ccu'), 'Something called ccu wrote:'); // nobody else gets to speak as ccu
   assert.equal(by('brand_new', 'CCU'), 'Something called CCU wrote:');
