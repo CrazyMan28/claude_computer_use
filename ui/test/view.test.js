@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as v from '../js/view.js';
 import { base } from './sample.js';
+import { readFileSync } from 'node:fs';
+
+const { titles } = JSON.parse(readFileSync(new URL('./titles.json', import.meta.url), 'utf8'));
 
 const raw = (o) => Buffer.from(JSON.stringify(o)).toString('base64');
 
@@ -44,54 +47,31 @@ test('normalize survives a server that has no hub, remote or screen yet', () => 
   assert.deepEqual(odd.hooks, [{ app: 'codex', ours: [{ id: 'check', events: ['Stop'] }], others: [] }]);
 });
 
-test('request titles say who wants what', () => {
+test('every kind of request is called what the shared list says, like in the Android app', () => {
+  for (const { kind, actor, target, limits, message = '', title } of titles) assert.equal(v.requestTitle(v.normalize({}), { kind, actor, target, raw: raw({ message, limits }) }), title);
+});
+
+test('request titles for what the shared list has no example of', () => {
   const s = v.normalize(base()), t = (kind, actor, target, more) => v.requestTitle(s, { kind, actor, target, ...more });
   assert.equal(t('agent_start', 'grok', 'claude'), 'Grok bot wants to message Claude Code');
   assert.equal(t('agent_send', 'claude-code', 'codex-1'), 'Claude Code wants to message Codex (work)');
-  assert.equal(t('agent_message', '@claude-code', '@codex'), 'Your Claude Code window wants to message your Codex window');
-  assert.equal(t('agent_message', 'claude', 'claude'), 'Claude Code wants to message another Claude Code');
-  assert.equal(t('agent_message', '@grok', '@codex'), 'Grok bot wants to message your Codex window');
-  assert.equal(t('agent_ask', 'claude', 'music-app'), 'Claude Code wants to do something that needs your OK');
-  assert.equal(t('window_tool', 'codex', 'Bash'), 'Your Codex window wants to use Bash');
-  assert.equal(t('tool', 'claude-code', 'desktop_screenshot'), 'Claude Code wants to take a screenshot');
+  assert.equal(t('agent_send', 'grok', 'codex-1', { raw: raw({ limits: { labels: { 'codex-1': 'Old name' } } }) }), 'Grok bot wants to message Old name', 'what gets signed, also after a rename');
   assert.equal(t('tool', 'claude-code', 'constructor'), 'Claude Code wants to use the tool constructor');
-  assert.equal(t('hook_on', 'desktop', 'claude-code/check'), 'Install Permission check in Claude Code');
-  assert.equal(t('hook_off', 'desktop', 'codex/messages'), 'Remove Incoming messages from Codex');
   assert.equal(t('hook_on', 'desktop', 'x\u202E'), 'Install a hook in x[U+202E]');
-  assert.equal(t('remote_on', 'desktop', 'grok'), 'Open ccu to the internet for Grok bot');
-  assert.equal(t('screen_on', 'desktop', 'grok'), 'Let Grok bot use your screen');
-  assert.equal(t('grok_sign_in', 'internet', 'Grok'), 'Someone on the internet wants to sign in as Grok bot');
   assert.equal(t('brand_new', 'grok', 'claude'), 'Grok bot asks for brand_new');
-});
-
-test('a change says what it would do, from what the server says was asked', () => {
-  const s = v.normalize(base()), t = (...ops) => v.requestTitle(s, { kind: 'change', actor: 'desktop', target: ops.length > 1 ? `${ops.length} changes` : ops[0].op, changes: ops });
-  assert.equal(t({ op: 'pair_set', caller: 'codex', target: 'forge', mode: 'ask' }), 'Let Codex message Forge, after you approve each message');
-  assert.equal(t({ op: 'pair_set', caller: 'codex', target: 'forge', mode: 'allow' }), 'Let Codex message Forge without asking you');
-  assert.equal(t({ op: 'talk_set', sender: 'claude', receiver: '@codex', mode: 'ask' }), 'Let Claude Code message your Codex window, after you approve each message');
-  assert.equal(t({ op: 'client_rules', name: 'codex', tiers: { control: 'allow' } }), 'Let Codex click and type without asking you');
-  assert.equal(t({ op: 'client_rules', name: 'codex', tools: { app_launch: 'ask' } }), 'Set “Open a program” to Ask me for Codex');
-  assert.equal(t({ op: 'client_rules', name: 'codex', tiers: { read: 'ask' }, enabled: true }), 'Change what an agent may use', 'more than one thing: nothing left out');
-  assert.equal(t({ op: 'window_rules', app: 'claude-code', run: 'allow' }), 'Let Claude Code run commands and do everything else in your own windows without asking you');
-  assert.equal(t({ op: 'limits', minutes: 120 }), 'Let each agent work for 2 h');
-  assert.equal(t({ op: 'limits', runs: 4 }), 'Let 4 agents work at the same time');
-  assert.equal(t({ op: 'limits', messages: 50 }), 'Let each agent send 50 messages');
-  assert.equal(t({ op: 'limits', runs: 4, minutes: 60 }), 'Raise the limits');
-  assert.equal(t({ op: 'unlock' }), 'Unlock ccu');
-  assert.equal(t({ op: 'hub', enabled: true }, { op: 'unlock' }, { op: 'hub', enabled: true }), 'Make 3 changes');
-  assert.equal(v.requestTitle(s, { kind: 'change', actor: 'desktop', target: 'pair_set' }), 'Change who may message whom');
-  assert.equal(v.requestTitle(s, { kind: 'change', actor: 'desktop', target: 'new_op' }), 'Change new_op');
+  assert.equal(t('change', 'desktop', 'pair_set'), 'Change your rules');
+  assert.equal(t('change', 'desktop', 'limits', { raw: raw({ message: `Let ${'x'.repeat(500)}`, limits: { changes: 1 } }) }).length, 201);
 });
 
 test('a card leaves the message out only when its title says all of it', () => {
-  const s = v.normalize(base()), all = (o) => v.saysAll(s, { kind: 'change', changes: o });
-  assert.equal(all([{ op: 'limits', runs: 4 }]), true);
-  assert.equal(all([{ op: 'limits', runs: 4, minutes: 60 }]), false);
-  assert.equal(all([{ op: 'limits', runs: 4 }, { op: 'unlock' }]), false);
-  assert.equal(v.saysAll(s, { kind: 'agent_start' }), false);
-  // These bring along more than their title: rules and an end date, a folder and the commands that may run there.
-  assert.equal(all([{ op: 'client_add', name: 'helper', preset: 'trusted' }]), false);
-  assert.equal(all([{ op: 'project_set', name: 'music-app', enabled: true }]), false);
+  const s = v.normalize(base()), all = (message, changes = 1, kind = 'change') => v.saysAll(s, { kind, raw: raw({ message, limits: { changes } }) });
+  assert.equal(all('Let 4 agents work at the same time'), true);
+  assert.equal(all('Let Forge connect to ccu, from this computer only. It may click and type WITHOUT asking you'), false);
+  assert.equal(all('One\nTwo', 2), false);
+  assert.equal(all('Unlock ccu\nA note'), false);
+  assert.equal(all('Let x\u200B work'), false, 'what is hidden is marked in the message');
+  assert.equal(all(''), false);
+  assert.equal(all('Let 4 agents work', 1, 'agent_start'), false);
 });
 
 test('when a hook last ran', () => {
@@ -159,13 +139,6 @@ test('what ccu put in place of something hidden is told apart from the same word
   assert.deepEqual(v.shown('a\u200B[U+200B]'), [{ text: 'a', hidden: false }, { text: '[U+200B]', hidden: true }, { text: '[U+200B]', hidden: false }]);
   assert.deepEqual(v.shown(`a\n${'\n'.repeat(5)}b`), [{ text: 'a\n', hidden: false }, { text: '[5 empty lines]', hidden: true }, { text: '\nb', hidden: false }]);
   assert.deepEqual(v.shown(''), []);
-});
-
-test('screen access says how much it is', () => {
-  const s = v.normalize(base()), ask = (level) => v.requestTitle(s, { kind: 'screen_on', actor: 'desktop', target: 'grok', raw: btoa(JSON.stringify({ limits: { minutes: 5, level } })) });
-  assert.equal(ask('look'), 'Let Grok bot see your screen');
-  assert.equal(ask('control'), 'Let Grok bot see your screen, click and type');
-  assert.equal(ask('odd'), 'Let Grok bot use your screen');
 });
 
 test('whose words a message is', () => {

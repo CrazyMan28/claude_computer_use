@@ -67,6 +67,8 @@ export function hookState(s, app, id) {
   return h.problem ? 'off' : o.outdated ? 'bad' : app === 'codex' && toSeconds(o.last_ran) === null ? 'trust' : 'in';
 }
 
+/** Codex asks its owner once about each hook, and until then nobody can see whether it did. */
+export const TRUST = 'Codex runs it only after you trust it: type /hooks in Codex.';
 const HOOK_WORDS = { in: ['Installed', 'Remove'], no: ['Not installed', 'Install'], bad: ['Needs repair', 'Repair'], off: ['Installed, but switched off', 'Remove'], unknown: ["Can't tell", 'Install'] };
 export function hookView(h, id) {
   const o = h.ours.find((x) => x.id === id), at = hookState({ hooks: [h] }, h.app, id), state = at === 'trust' ? 'in' : at, [words, act] = HOOK_WORDS[state];
@@ -74,6 +76,8 @@ export function hookView(h, id) {
 }
 
 export function hooksWords(h) {
+  if (hooksOff(h)) return 'Switched off';
+  if (h.problem) return "Can't be read";
   const on = h.ours.filter((o) => o.installed), bad = on.filter((o) => o.outdated).length;
   if (bad) return `${bad} need${bad === 1 ? 's' : ''} repair`;
   if (!on.length) return 'None installed';

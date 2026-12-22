@@ -4,13 +4,13 @@
 import { hm, nameOf, own, TIER, timeLeft, toName, toSeconds, whoName, WORD } from './view.js';
 import { callers, connection, pairMode, targets, tierMode, TIERS } from './rules.js';
 
-const ROW = 34, CARD = 74, TOP = 82, SPREAD = 15;
+const ROW = 34, CARD = 90, TOP = 82, SPREAD = 15;
 
 const eyes = (s, now) => (s.screen?.on ? ['allow', `${s.screen.level === 'control' ? 'Uses' : 'Sees'} the screen, ${timeLeft(s.screen.until, now)}`] : ['off', 'Screen closed']);
 
 /** `thin` is the narrow window, where a card needs a second line. */
 export function picture(s, now, thin) {
-  const TO = thin ? 76 : 64, all = targets(s), from = [], lines = [];
+  const TO = thin ? 86 : 74, all = targets(s), from = [], lines = [];
   let y = TOP, wall = TOP;
   callers(s).forEach((a, i) => {
     if (i === 1) { wall = y + 8; y += 46; }
@@ -35,5 +35,5 @@ export function picture(s, now, thin) {
     const into = lines.filter((l) => l.b === t.id), step = Math.min(SPREAD, (TO - 16) / Math.max(1, into.length));
     into.forEach((l, i) => { l.y2 = t.y + TO / 2 + (i - (into.length - 1) / 2) * step; });
   }
-  return { height: end + 18, wall, from, to, lines, gate: s.locked ? 'is stopped' : s.hub?.enabled ? 'checks each one' : 'hub is off' };
+  return { height: end + 18, card: CARD, wall, from, to, lines, gate: s.locked ? 'is stopped' : s.hub && !s.hub.enabled ? 'messages are off' : 'checks each one' };
 }

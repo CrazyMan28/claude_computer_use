@@ -101,7 +101,10 @@ test('turning down goes out while a looser change still waits', async () => {
   const { f, s } = await asked();
   await s.change('hub', { op: 'hub', enabled: false });
   assert.deepEqual(f.calls.filter((c) => c[1] === '/v1/change').map((c) => c[2].enabled), [true, false]);
-  assert.equal(s.pending.get('hub').id, 'r1');
+  // The server ends the looser one by itself then. That is what the owner wanted, so nothing is said about it.
+  f.outcomes.r1 = 'voided'; f.state.requests = [];
+  await s.refresh();
+  assert.deepEqual([s.pending.size, s.notes.size], [0, 0]);
 });
 
 test('a note goes when its setting changes, and not when another one does', async () => {

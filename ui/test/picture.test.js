@@ -24,7 +24,7 @@ test('nothing overlaps, and every line starts inside its own card', () => {
     const p = draw((s) => { s.hub.agents = Object.fromEntries(Array.from({ length: many }, (_, i) => [`codex-${i}`, { kind: 'codex', label: `C${i}`, enabled: true }])); s.hub.pairs = Object.fromEntries(Array.from({ length: many }, (_, i) => [`claude-code>codex-${i}`, 'ask'])); });
     for (const side of [p.from, p.to]) for (let i = 1; i < side.length; i++) assert.ok(side[i].y >= side[i - 1].y + side[i - 1].h + 8, `${many} agents, card ${i}`);
     for (const l of p.lines) { const c = p.from.find((x) => x.id === l.a); assert.ok(l.y > c.y && l.y < c.y + c.h); if (l.b) { const t = p.to.find((x) => x.id === l.b); assert.ok(l.y2 > t.y && l.y2 < t.y + t.h); } }
-    assert.ok(many || p.height > p.wall + 38 + 74, 'the card that says nobody can be messaged fits');
+    assert.ok(many || p.height > p.wall + 38 + p.card, 'the card that says nobody can be messaged fits');
     const last = Math.max(...[...p.from, ...p.to].map((c) => c.y + c.h));
     assert.ok(p.height > last, `${many} agents fit`);
     assert.equal(p.lines.length > 0, many > 0);
@@ -36,7 +36,7 @@ test('a line that can carry nothing right now is faded, and a stopped ccu lets n
   assert.equal(p.lines[0].dead, true, 'Grok is not connected');
   assert.equal(p.lines[2].dead, true, 'Codex (work) is turned off');
   assert.equal(draw((s) => { s.hub.agents['codex-1'].enabled = true; }).lines[2].dead, false);
-  assert.equal(draw((s) => { s.hub.enabled = false; }).gate, 'hub is off');
+  assert.equal(draw((s) => { s.hub.enabled = false; }).gate, 'messages are off');
   const stopped = draw((s) => { s.locked = true; });
   assert.equal(stopped.gate, 'is stopped');
   assert.ok(stopped.lines.every((l) => l.stop && l.dead));
@@ -61,5 +61,5 @@ test('an older core without a hub still gives a picture', () => {
 
 test('with an older ccu, which has no hub, the frame still holds what is in it', () => {
   const p = draw((s) => { s.hub = null; s.clients = {}; s.connect = []; });
-  assert.ok(p.height > p.wall + 38 + 74);
+  assert.ok(p.height > p.wall + 38 + p.card);
 });

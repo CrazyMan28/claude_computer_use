@@ -80,14 +80,14 @@ export function partyTo(s, sender, receiver) {
 
 export const WORD = { off: 'Off', ask: 'Ask me', allow: 'Allow' };
 export const TIER = {
-  read: { name: 'Look', short: 'Look', about: 'Sees the screen, windows and pages. Changes nothing.', verb: 'look at your screen, windows and pages' },
-  control: { name: 'Click and type', short: 'Click', about: 'Moves the mouse, types, switches windows and tabs.', verb: 'click and type' },
-  dangerous: { name: 'Run and change', short: 'Run', about: 'Runs programs, uses the clipboard, writes files.', verb: 'run programs, use the clipboard and write files' },
+  read: { name: 'Look', short: 'Look', about: 'Sees the screen, windows and pages. Changes nothing.' },
+  control: { name: 'Click and type', short: 'Click', about: 'Moves the mouse, types, switches windows and tabs.' },
+  dangerous: { name: 'Run and change', short: 'Run', about: 'Runs programs, uses the clipboard, writes files.' },
 };
 export const OWN_WINDOW = {
-  read: { name: 'Read files', about: 'Opens and searches files.', verb: 'read files' },
-  change: { name: 'Change files', about: 'Edits, adds and deletes files.', verb: 'change files' },
-  run: { name: 'Run commands and everything else', about: "Also skills, agents that the window starts, and ccu's own screen tools that aren't allowed without asking.", verb: 'run commands and do everything else' },
+  read: { name: 'Read files', about: 'Opens and searches files.' },
+  change: { name: 'Change files', about: 'Edits, adds and deletes files.' },
+  run: { name: 'Run commands and everything else', about: "Also skills, agents that the window starts, and ccu's own screen tools that aren't allowed without asking." },
 };
 export const HOOK = { check: 'Permission check', messages: 'Incoming messages' };
 
@@ -112,43 +112,28 @@ export const isOwn = (r) => r.actor === 'desktop' || String(r.actor ?? '').start
 
 export const opsOf = (r) => (Array.isArray(r.changes) ? list(r.changes) : obj(r.op) ? [r.op] : typeof r.op === 'string' ? [r] : []);
 
-const CHANGES = {
-  unlock: 'Unlock ccu', lock: 'Stop everything', client_rules: 'Change what an agent may use',
-  client_remove: 'Remove a connection', client_add: 'Let a new agent connect', hub: 'Turn on messages between agents',
-  agent_set: 'Change an agent', agent_remove: 'Remove an agent', project_set: 'Change a project',
-  project_remove: 'Remove a project', pair_set: 'Change who may message whom', talk_set: 'Change who may message whom', limits: 'Raise the limits',
-  window_rules: 'Change what an app may do in your own windows', reduced_protection: 'Turn on reduced protection',
-};
-const how = (mode, each) => own({ ask: `, after you approve each ${each}`, allow: ' without asking you' }, mode);
-
-/** One change in full. Nothing if it does more than these words would say. */
-function changeWords(s, o) {
-  const { op, name, app, ...rest } = o, keys = Object.keys(rest), one = keys.length === 1 && keys[0];
-  if (op === 'pair_set' && how(o.mode)) return `Let ${whoName(s, o.caller)} message ${toName(s, o.caller, o.target)}${how(o.mode, 'message')}`;
-  if (op === 'talk_set' && how(o.mode)) return `Let ${partyName(s, o.sender)} message ${partyTo(s, o.sender, o.receiver)}${how(o.mode, 'message')}`;
-  if (op === 'window_rules' && own(OWN_WINDOW, one) && how(o[one])) return `Let ${whoName(s, app)} ${OWN_WINDOW[one].verb} in your own windows${how(o[one], 'time')}`;
-  if (op === 'client_add') return `Let ${whoName(s, name)} connect to ccu`;
-  if (op === 'client_rules' && ['tiers', 'tools', 'enabled'].includes(one)) {
-    if (one === 'enabled') return o.enabled === true && `Let ${whoName(s, name)} use ccu again`;
-    const rules = Object.entries(obj(o[one]) || {}), [what, mode] = rules[0] || [];
-    if (rules.length !== 1) return null;
-    if (one === 'tiers') return own(TIER, what) && how(mode) && `Let ${whoName(s, name)} ${TIER[what].verb}${how(mode, 'time')}`;
-    return own(WORD, mode) && `Set “${Cap(toolWords(what) || cap(visible(what)))}” to ${WORD[mode]} for ${whoName(s, name)}`;
-  }
-  if (op === 'limits' && Number.isInteger(o[one])) return own({ runs: `Let ${o.runs} agents work at the same time`, minutes: `Let each agent work for ${hm(o.minutes * 60)}`, messages: `Let each agent send ${o.messages} messages` }, one);
-  if (op === 'agent_set' && o.enabled === true) return `Let agents message ${o.label ? cap(visible(o.label)) : nameOf(s, name)}`;
-  if (op === 'project_set' && one === 'enabled' && o.enabled === true) return `Let agents work in ${cap(visible(name))}`;
-  return null;
+/** What a change does, in the server's own words: they are also what the owner signs. More than one is counted. */
+function changeTitle(r) {
+  const { message } = preview(r) || {}, n = obj(signed(r)?.limits)?.changes ?? opsOf(r).length;
+  if (n > 1) return `Make ${n} changes to your rules`;
+  const words = visible(message).split('\n')[0].split('. ')[0];
+  return words.length > 200 ? `${words.slice(0, 200)}…` : words || 'Change your rules';
 }
 
-const MORE = ['client_add', 'project_set']; // the server adds rules, an end date, a folder or commands to these
 /** Whether the title already is the whole change, so its message would only repeat it. */
-export const saysAll = (s, r) => { const ops = opsOf(r); return r.kind === 'change' && ops.length === 1 && !MORE.includes(ops[0].op) && Boolean(changeWords(s, ops[0])); };
+export const saysAll = (s, r) => r.kind === 'change' && requestTitle(s, r) === preview(r)?.message;
+
+/** An agent can get another name without the phone, so a request brings along the ones it was asked with. */
+function asSigned(s, r) {
+  const labels = Object.entries(obj(obj(signed(r)?.limits)?.labels) || {});
+  return labels.length ? { ...s, hub: { ...s.hub, agents: { ...s.hub?.agents, ...Object.fromEntries(labels.map(([id, label]) => [id, { label }])) } } } : s;
+}
 
 const BY_CCU = ['change', 'hook_on', 'hook_off', 'pair_phone', 'remove_phone', 'remote_on', 'screen_on', 'grok_sign_in'];
 /** Whose words a request's message is. An agent can write as if ccu had said it, so this stands above every message. */
-export function wrote(s, r) {
+export function wrote(state, r) {
   if (BY_CCU.includes(r.kind)) return 'ccu wrote:';
+  const s = asSigned(state, r);
   const who = r.kind === 'agent_message' ? Cap(partyName(s, r.actor)) : r.kind === 'agent_ask' ? nameOf(s, r.actor) : whoName(s, r.actor);
   return `${/^ccu$/i.test(who) ? `Something called ${who}` : who} wrote:`;
 }
@@ -158,8 +143,8 @@ function hookTitle(s, r, verb) {
   return `${verb} ${own(HOOK, id) || 'a hook'} ${verb === 'Remove' ? 'from' : 'in'} ${whoName(s, app)}`;
 }
 
-export function requestTitle(s, r) {
-  const who = whoName(s, r.actor), ops = opsOf(r);
+export function requestTitle(state, r) {
+  const s = asSigned(state, r), who = whoName(state, r.actor);
   switch (r.kind) {
     case 'agent_start': case 'agent_send': return `${who} wants to message ${toName(s, r.actor, r.target)}`;
     case 'agent_message': return `${Cap(partyName(s, r.actor))} wants to message ${partyTo(s, r.actor, r.target)}`;
@@ -171,9 +156,9 @@ export function requestTitle(s, r) {
     case 'pair_phone': return `Add another phone${r.target ? `, ${nameOf(s, r.target)}` : ''}`;
     case 'remove_phone': return `Remove a phone${r.target ? `, ${nameOf(s, r.target)}` : ''}`;
     case 'remote_on': return 'Open ccu to the internet for Grok bot';
-    case 'screen_on': return `Let Grok bot ${own({ look: 'see your screen', control: 'see your screen, click and type' }, obj(signed(r)?.limits)?.level) || 'use your screen'}`;
+    case 'screen_on': return `Let Grok bot ${obj(signed(r)?.limits)?.level === 'look' ? 'see your screen' : 'see your screen, click and type'}`;
     case 'grok_sign_in': return 'Someone on the internet wants to sign in as Grok bot';
-    case 'change': return (ops.length === 1 && changeWords(s, ops[0])) || own(CHANGES, r.target) || (/^\d+ changes$/.test(r.target) ? `Make ${r.target}` : `Change ${nameOf(s, r.target)}`);
+    case 'change': return changeTitle(r);
     default: return `${who} asks for ${nameOf(s, r.kind)}`;
   }
 }
