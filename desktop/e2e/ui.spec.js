@@ -15,10 +15,13 @@ test.beforeEach(({ page }) => {
 test.afterEach(({ page }) => { expect(page.problems).toEqual([]); });
 
 async function open(page, at, query = '') {
-  if (query.includes('platform=phone')) await page.setViewportSize({ width: 390, height: 844 });
+  // A computer page after a phone page gets its own size back: a narrow page hides some words.
+  const size = page.viewportSize();
+  if (query.includes('platform=phone')) { if (size.width !== 390) page.wide = size; await page.setViewportSize({ width: 390, height: 844 }); } else if (page.wide && size.width === 390) await page.setViewportSize(page.wide);
   await page.goto('about:blank'); // the same page with another # would only move, not load
   await page.goto(`/dev.html?${query}#${at}`);
   await expect(page.locator('main h1')).toBeVisible();
+  if (!query.includes('s=loading')) await expect(page.locator('.bones')).toHaveCount(0); // or a test may look before there is anything
 }
 const phone = (page, at, query = '') => open(page, at, `platform=phone&${query}`);
 const sw = (page, name) => page.getByRole('switch', { name, exact: true });

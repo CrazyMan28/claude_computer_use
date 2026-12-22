@@ -56,6 +56,9 @@ test('tools, in plain words where ccu has them', () => {
   assert.deepEqual(line('claude-code', 'odd_tool', 'denied', 'tier rule read=deny'), ['Claude Code asked to use the tool odd_tool', 'Your rules don\'t allow it (tier rule read=deny).']);
   assert.deepEqual(line('grok', 'mouse_click', 'allowed', 'screen: control'), ['Grok bot asked to click', 'Screen access was open.']);
   assert.deepEqual(line('codex', 'window_tool', 'denied', 'Bash'), ['Your Codex window asked to use Bash', 'You denied it.']);
+  const now = { target: 'Bash', request: 'r1', args: { folder: 'C:/work/site' } };
+  assert.deepEqual(line('codex', 'window_tool', 'voided', 'Bash', now), ['Your Codex window asked to use Bash', 'It was cancelled.']);
+  assert.deepEqual(details(now), { folder: 'C:/work/site' });
 });
 
 test('what the owner did reads as you', () => {
