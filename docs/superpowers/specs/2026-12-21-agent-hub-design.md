@@ -116,8 +116,8 @@ own runs. Core's broker decides; broker down means no.
 - Codex: absolute binary, one `app-server` per profile over stdio, own
   `CODEX_HOME` with a generated clean config and its own sign-in. Replies are only
   accept, decline or cancel; unknown requests are declined.
-- Forge comes last, through its device pairing API (
-  `src/main/remote/server.ts`), create, send, status and stop only.
+- Forge comes last, through its device pairing API
+  (`src/main/remote/server.ts`): create, send, status and stop only.
 - Output is redacted, paged by cursor and marked as untrusted text.
 
 ## Screen control for Grok
