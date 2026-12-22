@@ -28,6 +28,9 @@ object palette {
     val raised = Color(0xFF46433F)
     val line = Color(0x17FFF6E6)
     val edge = Color(0x2BFFF6E6)
+
+    /** Around something to type in. Stronger than [edge], because nothing else shows where it is. */
+    val field = Color(0xFF77736A)
     val ink = Color(0xFFEEECE6)
     val soft = Color(0xFFB0ACA2)
     val faint = Color(0xFF969288)

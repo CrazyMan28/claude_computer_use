@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
@@ -22,9 +23,11 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -42,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.drawToBitmap
 import androidx.test.core.app.ApplicationProvider
+import dev.ccu.phone.CcuApp
 import dev.ccu.phone.R
 import dev.ccu.phone.bg.Link
 import dev.ccu.phone.core.ApprovalRequest
@@ -361,5 +365,36 @@ class ScreensTest {
     @Test fun `the app icon`() = show("icon") {
         val icon = compose.activity.getDrawable(R.mipmap.ic_launcher)!!
         androidx.compose.foundation.Image(icon.toBitmap(432, 432).asImageBitmap(), "ccu")
+    }
+
+    @Test fun `finding a computer works without the camera`() {
+        var link = ""
+        show("pair-find") { PairScreen(PairState.Find(Trouble("This isn't a pairing code from ccu.")), { link = it }, {}, {}, { _, _ -> }, {}) }
+        compose.onNodeWithText("Scan the code with the camera").assertIsEnabled()
+        compose.onNodeWithText("Use this link").assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performTextInput("ccu://pair?h=1")
+        compose.onNodeWithText("Use this link").performScrollTo().performClick()
+        assertEquals("ccu://pair?h=1", link)
+    }
+
+    @Test @Config(application = CcuApp::class)
+    fun `phone settings that would keep a request from ringing are named`() {
+        show("pair-done") { PairScreen(PairState.Done("Desk"), {}, {}, {}, { _, _ -> }, {}) }
+        compose.onNodeWithText("Paired with Desk").assertExists()
+        compose.onNodeWithText("Turn on notifications").assertIsEnabled()
+        compose.onNodeWithText("Open battery settings").assertIsEnabled()
+    }
+
+    @Test fun `removing a computer asks first`() {
+        var removed = 0
+        val pc = Computer("a", "Desk", "100.101.2.3", 8834, "ab".repeat(32), "pc_a", "dev_a")
+        show("computers-one") { ComputersScreen(Computers(listOf(pc), "a"), Link.Status(false, "Can't reach your computer."), {}, { removed++ }, {}, {}, {}, {}, {}) }
+        compose.onNodeWithText("Remove").performClick()
+        compose.onNodeWithText("Remove Desk?").assertIsDisplayed()
+        File(System.getProperty("ccu.shots")!!).resolve("computers-remove.png").outputStream().use {
+            compose.onNode(isDialog()).captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 90, it)
+        }
+        compose.onNodeWithText("Keep it").performClick()
+        assertEquals(0, removed)
     }
 }

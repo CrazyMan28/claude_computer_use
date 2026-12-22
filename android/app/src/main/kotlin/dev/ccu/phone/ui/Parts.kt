@@ -30,6 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -150,4 +151,5 @@ fun Field(value: String, onChange: (String) -> Unit, label: String, style: TextS
           maxLines: Int = 1, isError: Boolean = false, keys: KeyboardOptions = KeyboardOptions.Default, onKey: KeyboardActions = KeyboardActions.Default) =
     OutlinedTextField(value, onChange, Modifier.fillMaxWidth().heightIn(min = 58.dp), label = { Text(label) }, singleLine = maxLines == 1, maxLines = maxLines,
         placeholder = placeholder?.let { { Text(it, Modifier.fillMaxWidth(), color = palette.faint, style = style) } },
-        isError = isError, textStyle = style.copy(color = palette.ink), shape = MaterialTheme.shapes.small, keyboardOptions = keys, keyboardActions = onKey)
+        isError = isError, textStyle = style.copy(color = palette.ink), shape = MaterialTheme.shapes.small, keyboardOptions = keys, keyboardActions = onKey,
+        colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = palette.field))
