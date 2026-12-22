@@ -8,7 +8,7 @@ const ENDS = {
   allowed: 'Your rule allows it.', awaiting_approval: 'Waiting for your phone.', done: 'It worked at once.',
 };
 const REFUSED = ['denied', 'rejected', 'refused', 'expired', 'voided'];
-export const isRefused = (e) => REFUSED.includes(e.outcome);
+const isRefused = (e) => REFUSED.includes(e.outcome);
 
 const YOU = (id) => ['desktop', 'cli', 'phone'].includes(id) || String(id ?? '').startsWith('dev_');
 const CHANGED = {

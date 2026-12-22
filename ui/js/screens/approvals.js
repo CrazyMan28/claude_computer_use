@@ -14,8 +14,8 @@ export default function approvals(c) {
 const typed = ['tool', 'window_tool', 'hook_on', 'hook_off']; // what these say is a command or a file, not a sentence
 
 function facts(c, r, p) {
-  const tier = r.kind === 'tool' && own(c.st.tools, r.target), client = own(c.st.clients, r.actor), mode = tier && client && (toolMode(client, r.target) === 'default' ? tierMode(client, tier) : toolMode(client, r.target));
-  return [p?.project && [r.kind === 'window_tool' ? 'Folder' : 'Project', text(p.project)], r.kind === 'tool' && ['Tool', code(r.target)], tier && own(TIER, tier) && ['Group', `${TIER[tier].name}${mode ? `, set to ${WORD[mode]}` : ''}`], p?.minutes && ['Time limit', hm(p.minutes * 60)]].filter(Boolean);
+  const can = r.kind === 'agent_start' && own(c.st.hub?.agents || {}, r.target)?.can, tier = r.kind === 'tool' && own(c.st.tools, r.target), client = own(c.st.clients, r.actor), mode = tier && client && (toolMode(client, r.target) === 'default' ? tierMode(client, tier) : toolMode(client, r.target));
+  return [p?.project && [r.kind === 'window_tool' ? 'Folder' : 'Project', text(p.project)], r.kind === 'tool' && ['Tool', code(r.target)], tier && own(TIER, tier) && ['Group', `${TIER[tier].name}${mode ? `, set to ${WORD[mode]}` : ''}`], Array.isArray(can) && can.length > 0 && ['It can', can.map((x, i) => h('p', { key: i }, text(x)))], p?.minutes && ['Time limit', hm(p.minutes * 60)]].filter(Boolean);
 }
 
 function card(c, r) {

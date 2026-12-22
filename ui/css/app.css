@@ -286,9 +286,9 @@ main { flex: 1 1 0; display: flex; flex-direction: column; }
 .output .did b { font-weight: 400; color: var(--faint); }
 .diff { max-height: 60vh; overflow: auto; padding: 12px 0; border-radius: 14px; background: var(--side); font: 400 13px/1.55 var(--mono); }
 .diff div { padding: 0 16px; white-space: pre-wrap; }
-.diff .add { background: rgba(169, 211, 178, .13); }
-.diff .del { background: rgba(240, 160, 151, .13); }
-.diff .file, .diff .hunk { color: var(--faint); }
+.diff .plus { background: rgba(169, 211, 178, .13); }
+.diff .minus { background: rgba(240, 160, 151, .13); }
+.diff .mark { color: var(--faint); }
 
 /* ---- the phone */
 .ph .head { flex-wrap: wrap; align-items: center; overflow-wrap: break-word; padding: 20px 12px 8px 20px; gap: 6px; }

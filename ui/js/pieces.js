@@ -66,7 +66,7 @@ export const signOut = (c) => confirm(c, { key: 'signout', ask: 'Sign out', labe
 
 // ---- who may message whom, seen from one side
 
-export function pairModes(c, a, b) {
+function pairModes(c, a, b) {
   const key = `pair:${a}>${b}`;
   return modes(c, { key, label: `${whoName(c.st, a)} to ${toName(c.st, a, b)}`, mode: pairMode(c.st, a, b), modes: modesFor(a), pick: (mode) => c.s.change(key, { op: 'pair_set', caller: a, target: b, mode }) });
 }

@@ -26,7 +26,11 @@ const button = (at, name) => at.getByRole('button', { name, exact: true });
 const region = (page, name) => page.getByRole('region', { name, exact: true });
 const choice = (at, group, name) => button(at.getByRole('group', { name: group, exact: true }), name);
 const sent = (page, path = '/v1/change') => dev(page, (p) => ccuDev.calls.filter((c) => c.method === 'POST' && c.path === p).map((c) => c.body), path);
-const settle = (page, outcome) => dev(page, (o) => ccuDev.settle(o), outcome);
+/** Answers what the page just asked for, once it has arrived. */
+async function settle(page, outcome) {
+  await expect.poll(() => dev(page, () => ccuDev.state.requests.at(-1)?.id)).toMatch(/^req_ui/);
+  await dev(page, (o) => ccuDev.settle(o), outcome);
+}
 const pressed = (at) => expect(at).toHaveAttribute('aria-pressed', 'true');
 const waits = (at) => at.getByText('waiting for your phone', { exact: false });
 
@@ -58,6 +62,7 @@ test('phone: only approvals and modes, and saying yes or no happens in its own s
   await expect(page.getByRole('navigation').getByRole('link')).toHaveText([/^Approvals/, 'Modes']);
   await expect(page.getByRole('button', { name: /^(approve|deny)$/i })).toHaveCount(0);
   await expect(page.locator('main')).toContainText('Update the download page');
+  await expect(page.getByRole('definition').filter({ hasText: "Run the project's test commands" })).toContainText('Ask you before any other command'); // what the server says this agent can do
   await page.getByRole('button', { name: /^Claude Code wants to open a program/ }).click();
   await expect(page.getByRole('heading', { name: 'Claude Code wants to open a program' })).toBeFocused();
   await expect(page.locator('main')).not.toContainText('Update the download page');
@@ -431,6 +436,8 @@ test('finished work: see the changes, save them, and how to use the file', async
   await open(page, 'activity/run_done', 's=quiet');
   await button(page, 'See the changes').click();
   await expect(region(page, 'Changes')).toContainText('return bool(rack.on)');
+  const shade = (words) => region(page, 'Changes').getByText(words).locator('..').evaluate((e) => getComputedStyle(e).backgroundColor);
+  expect(await shade('return bool(rack.on)')).not.toBe(await shade('return rack.on'));
   await dev(page, () => { ccuDev.saves = false; });
   await button(page, 'Save the changes').click();
   await expect(page.getByText('git apply')).toHaveCount(0);
