@@ -116,3 +116,49 @@ test('a hook goes from its button to the server, and waits there for the phone',
     expect(await call('GET', '/v1/hooks/forge/check')).toBe(403);
   } finally { await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {}); s.close(); }
 });
+
+test('the window is kept out of pictures of the screen only while the page asks for it', async () => {
+  const s = await fakeServer(), app = await open(s);
+  try {
+    const page = await app.firstWindow();
+    await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
+    // Linux can't do this, so what counts here is what the window is told.
+    await app.evaluate(({ BrowserWindow }) => { globalThis.told = []; BrowserWindow.getAllWindows()[0].setContentProtection = (on) => { globalThis.told.push(on); }; });
+    const told = () => app.evaluate(() => globalThis.told), ask = (body) => page.evaluate((b) => ccu.call('POST', '/host/private', b).then((r) => r.status), body);
+    for (const odd of [undefined, {}, { on: 'yes' }, { on: 1 }]) expect(await ask(odd)).toBe(400);
+    expect(await told()).toEqual([]);
+    expect([await ask({ on: true }), await ask({ on: false }), await ask({ on: true })]).toEqual([200, 200, 200]);
+    expect(await told()).toEqual([true, false, true]);
+    // A page that starts over shows no code, and doesn't know that it asked.
+    await page.reload();
+    await expect.poll(told).toEqual([true, false, true, false]);
+  } finally { await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {}); s.close(); }
+});
+
+test('Ctrl with plus, minus and zero changes the size of everything, and the app remembers it', async () => {
+  const s = await fakeServer();
+  let app = await open(s);
+  const size = () => app.evaluate(({ BrowserWindow }) => Math.round(BrowserWindow.getAllWindows()[0].webContents.getZoomFactor() * 100));
+  try {
+    const page = await app.firstWindow(), press = (keyCode, n = 1) => app.evaluate(({ BrowserWindow }, [k, times]) => { for (let i = 0; i < times; i++) BrowserWindow.getAllWindows()[0].webContents.sendInputEvent({ type: 'keyDown', keyCode: k, modifiers: ['control'] }); }, [keyCode, n]);
+    await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
+    expect(await size()).toBe(100);
+    await press('=');
+    await expect.poll(size).toBe(110);
+    await press('-', 9);
+    await expect.poll(size).toBe(80);
+    await press('0');
+    await expect.poll(size).toBe(100);
+    await press('=', 9);
+    await expect.poll(size).toBe(200);
+    await expect(page.getByRole('button', { name: 'Stop everything' })).toBeInViewport();
+    await press('0');
+    await press('-', 9);
+    await expect.poll(size).toBe(80);
+    await app.evaluate(({ app: a }) => a.quit()).catch(() => {});
+    await app.close().catch(() => {});
+    app = await open(s);
+    await expect((await app.firstWindow()).getByRole('heading', { name: 'Connections' })).toBeVisible();
+    await expect.poll(size).toBe(80);
+  } finally { await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {}); s.close(); }
+});

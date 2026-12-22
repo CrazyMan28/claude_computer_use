@@ -17,6 +17,7 @@ import { uiFile } from './uifile.js';
 const HOME = 'app://ccu/index.html';
 const ui = join(import.meta.dirname, app.isPackaged ? '../ui' : '../../ui');
 const asset = (name) => join(import.meta.dirname, '../assets', name);
+const SIZES = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 
 app.enableSandbox();
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true } }]);
@@ -70,6 +71,12 @@ function run(normalize, requestTitle, waitingNow) {
       login.set(body.on);
       return { status: 200, body: { on: login.get() } };
     },
+    /** While a pairing code or a key is on the page, pictures of the screen, Grok bot's too, leave this window out. */
+    'POST /host/private'(body) {
+      if (typeof body?.on !== 'boolean') return { status: 400, body: { error: 'expected on: true or false' } };
+      win.setContentProtection(body.on);
+      return { status: 200, body: { status: 'done' } };
+    },
     // One line of plain text: a line break could make a terminal run it as soon as it is pasted.
     'POST /host/copy'(body) {
       const t = body?.text;
@@ -108,6 +115,15 @@ function run(normalize, requestTitle, waitingNow) {
     wc.setWindowOpenHandler(() => ({ action: 'deny' }));
   });
 
+  /** How big everything is. The menu that usually has these keys is gone. Chromium remembers it. */
+  function resize(e, q) {
+    const step = { '+': 1, '=': 1, '-': -1, 0: 0 }[q.key], wc = win.webContents;
+    if (q.type !== 'keyDown' || !q.control || q.alt || step === undefined) return;
+    e.preventDefault();
+    const now = SIZES.findIndex((x) => x > wc.getZoomFactor() - 0.01);
+    wc.setZoomFactor(step ? SIZES[Math.min(Math.max(now + step, 0), SIZES.length - 1)] : 1);
+  }
+
   function open(hidden) {
     win = new BrowserWindow({
       width: 1180, height: 820, minWidth: 640, minHeight: 520, show: false, title: 'ccu', icon: asset('icon.png'), backgroundColor: '#1f1e1c', autoHideMenuBar: true,
@@ -115,6 +131,8 @@ function run(normalize, requestTitle, waitingNow) {
     });
     if (!hidden) win.once('ready-to-show', () => win.show());
     win.on('close', (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
+    win.webContents.on('before-input-event', resize);
+    win.webContents.on('did-navigate', () => win.setContentProtection(false)); // a page that starts over shows no code
     win.webContents.on('render-process-gone', () => { if (!quitting) setTimeout(() => win.loadURL(HOME), 1000); });
     win.loadURL(HOME);
   }
