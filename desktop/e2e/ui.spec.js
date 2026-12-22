@@ -1271,6 +1271,57 @@ test('spacing that was missing', async ({ page }) => {
   expect((await name.boundingBox()).x).toBe(x);
 });
 
+test('lists end where the bar above them ends', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const end = async (at) => { const b = await page.locator(at).first().boundingBox(); return Math.round(b.x + b.width); };
+  for (const [at, list] of [['activity', '.cl.one'], ['activity/run_live', '.cl.one'], ['connections', '.grp.one']]) {
+    await open(page, at, 's=quiet');
+    expect(await end(list), at).toBe(await end('.bar'));
+  }
+});
+
+test('a table that goes on past the edge fades there, until its end', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await open(page, 'permissions', 's=long');
+  const at = page.locator('.gdw').first(), fade = () => at.evaluate((e) => parseFloat(getComputedStyle(e).getPropertyValue('--fade')));
+  expect(await at.evaluate((e) => getComputedStyle(e).maskImage)).toContain('gradient');
+  await expect.poll(fade).toBeGreaterThan(20);
+  await at.evaluate((e) => { e.scrollLeft = e.scrollWidth; });
+  await expect.poll(fade).toBe(0);
+  await open(page, 'permissions', 's=quiet');
+  await expect.poll(fade).toBe(0);
+});
+
+test('a picked choice has an edge that can be seen', async ({ page }) => {
+  // How strongly the line around it stands out from what is behind it. 3 to 1 is the least.
+  const edges = () => page.evaluate(() => {
+    const parse = (c) => { const [r, g, b, a = 1] = c.match(/[\d.]+/g).map(Number); return [r, g, b, a]; };
+    const over = ([r, g, b, a], [x, y, z]) => [r * a + x * (1 - a), g * a + y * (1 - a), b * a + z * (1 - a)];
+    const light = (c) => { const [r, g, b] = c.map((v) => { const x = v / 255; return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+    const ratio = (x, y) => { const [a, b] = [light(x), light(y)].sort((m, n) => n - m); return (a + .05) / (b + .05); };
+    return [...document.querySelectorAll('.pg :is(.seg, .mg, .who) [aria-pressed=true]:not(:disabled)')].map((e) => {
+      const s = getComputedStyle(e), back = parse(getComputedStyle(e.parentElement).backgroundColor), line = s.boxShadow === 'none' ? s.borderColor : s.boxShadow.match(/rgba?\([^)]*\)/)[0];
+      return [e.parentElement.className, e.textContent, Math.round(ratio(over(parse(line), back), back) * 10) / 10];
+    });
+  });
+  const seen = [];
+  await open(page, 'permissions', 's=quiet'); seen.push(...await edges());
+  await open(page, 'connections/codex', 's=quiet'); seen.push(...await edges());
+  await phone(page, 'modes', 's=quiet'); seen.push(...await edges());
+  expect(new Set(seen.map((x) => x[0])).size).toBe(3);
+  expect(seen.filter((x) => x[2] < 3)).toEqual([]);
+});
+
+test('after a Deny the focus goes to the next request, not to Hide', async ({ page }) => {
+  await open(page, 'connections', 's=kinds');
+  await button(page, 'Show them').click();
+  const rows = page.locator('.wr[data-id]');
+  await rows.first().getByRole('button', { name: /^Deny/ }).focus();
+  await page.keyboard.press('Enter');
+  await expect(rows.first()).toContainText('Not waiting any more');
+  await expect(rows.nth(1).getByRole('button').first()).toBeFocused();
+});
+
 // ---- keyboard
 
 const focused = (page) => dev(page, () => { const e = document.activeElement; return e === document.body ? 'nothing' : e.getAttribute('aria-label') || e.textContent; });

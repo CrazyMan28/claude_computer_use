@@ -127,14 +127,16 @@ function start(ccu) {
     }
   }
 
-  /** What had the focus may be gone now. Then the nearest control that is still there gets it. */
+  /** What had the focus may be gone now. Then the next row gets it, or else the nearest control that is still there. */
   function keepFocus(path, want) {
     const el = want && document.getElementById(want);
     if (el) return el.focus();
     if (document.activeElement !== document.body) return;
     for (const e of path) {
-      const next = e.isConnected && e.querySelector('button:enabled, a[href], input:enabled, select:enabled, textarea:enabled, [tabindex="0"]');
-      if (next) return next.focus({ preventScroll: true });
+      for (let at = e.isConnected && e; at; at = e.dataset?.id ? at.nextElementSibling : null) {
+        const next = at.querySelector('button:enabled, a[href], input:enabled, select:enabled, textarea:enabled, [tabindex="0"]');
+        if (next) return next.focus({ preventScroll: true });
+      }
     }
   }
 

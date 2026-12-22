@@ -70,11 +70,12 @@ test('agents are added, renamed and removed on the real server, and rights need 
     // Adding one that is off allows nothing new, so it needs no phone. That makes it testable here.
     expect((await call('POST', '/v1/change', { op: 'agent_set', name: 'codex-1', kind: 'codex', label: 'Codex', enabled: false })).body.status).toBe('done');
     await go(page, 'Permissions');
-    const rules = page.getByRole('region', { name: 'Who may message whom' }), rule = 'Claude Code to Codex';
+    const rules = page.getByRole('region', { name: 'Who may message whom' }), rule = 'Your Claude Code to Codex';
     await rules.getByRole('button', { name: `${rule}: Off`, exact: true }).click();
     await rules.getByRole('group', { name: rule, exact: true }).getByRole('button', { name: 'Ask me' }).click();
     await expect(rules.getByText(/Pair your phone first/)).toBeVisible();
     await go(page, 'Setup');
+    await page.getByText('Details, rename or remove').click();
     await page.getByRole('button', { name: 'Rename Codex' }).click();
     await page.getByLabel('Name', { exact: true }).fill('Codex (work)');
     await page.getByRole('button', { name: 'Save name' }).click();
@@ -83,10 +84,9 @@ test('agents are added, renamed and removed on the real server, and rights need 
     const { body } = await call('GET', '/v1/setup');
     const found = body.items.find((i) => i.id === 'codex')?.found === true; // the server lists accounts only where Codex is installed
     expect(body.items.some((i) => i.id === 'codex:codex-1')).toBe(found);
-    const remove = page.getByRole('button', { name: 'Remove Codex (work)', exact: true });
-    await remove.click(); // asks once more, with a button that has the same name
+    await page.getByRole('button', { name: 'Remove Codex (work)', exact: true }).click(); // asks once more
     await expect(page.getByRole('button', { name: 'Keep it' })).toBeFocused();
-    await remove.click();
+    await page.getByRole('button', { name: 'Remove Codex (work) now' }).click();
     await expect(page.getByText('No agents yet')).toBeVisible();
     expect((await call('GET', '/v1/state')).body.hub.agents).toEqual({});
   });
@@ -129,10 +129,10 @@ test('hooks, messages and rules for your own windows, as the pages expect them',
     await into.getByRole('group', { name: rule, exact: true }).getByRole('button', { name: 'Ask me' }).click();
     await expect(into.getByText(/Pair your phone first/)).toBeVisible();
     // Stricter is done at once, and the page shows what the server then says.
-    const own = page.getByRole('region', { name: 'What Claude Code and Codex may do in your own windows' });
-    await own.getByRole('button', { name: /^Codex, Run commands: / }).click();
-    await own.getByRole('group', { name: 'Codex, Run commands', exact: true }).getByRole('button', { name: 'Off' }).click();
-    await expect(own.getByRole('button', { name: 'Codex, Run commands: Off', exact: true })).toBeVisible();
+    const own = page.getByRole('region', { name: 'Files and commands in your own windows' });
+    await own.getByRole('button', { name: /^Codex, Run commands and everything else: / }).click();
+    await own.getByRole('group', { name: 'Codex, Run commands and everything else', exact: true }).getByRole('button', { name: 'Off' }).click();
+    await expect(own.getByRole('button', { name: 'Codex, Run commands and everything else: Off', exact: true })).toBeVisible();
     expect((await call('GET', '/v1/state')).body.hub.windows.codex.run).toBe('deny');
     expect((await call('POST', '/v1/change', { op: 'talk_set', sender: '@grok', receiver: '@codex', mode: 'allow' })).status).toBe(400);
   });

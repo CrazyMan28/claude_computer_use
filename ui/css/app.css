@@ -104,7 +104,7 @@ main { flex: 1 1 0; display: flex; flex-direction: column; }
 .seg { display: inline-flex; flex: none; gap: 2px; max-width: 100%; padding: 3px; border-radius: 10px; background: var(--up); }
 .seg button { min-height: 32px; padding: 0 12px; border-radius: 7px; color: var(--dim); font-size: 14px; text-align: center; }
 .seg button:hover:enabled { color: var(--ink); }
-.seg button[aria-pressed=true] { background: var(--press); color: var(--ink); font-weight: 500; }
+.seg button[aria-pressed=true], .who button[aria-pressed=true] { background: var(--press); color: var(--ink); font-weight: 500; box-shadow: inset 0 0 0 1px var(--faint); }
 .seg button:disabled { opacity: .5; }
 .sw { position: relative; flex: none; width: 42px; height: 26px; border-radius: 13px; background: #4a4742; box-shadow: inset 0 0 0 1px #8a857b; transition: background .16s; }
 .sw::before { content: ''; position: absolute; inset: -10px; }
@@ -125,6 +125,7 @@ main { flex: 1 1 0; display: flex; flex-direction: column; }
 .m.nb.ask { color: #b5d1f4; }
 .m.nb.allow { color: var(--ink); }
 .mg { display: inline-flex; flex: none; gap: 3px; max-width: 100%; padding: 3px; border-radius: 12px; background: var(--side); }
+.mg .m.on.off { border-color: var(--faint); }
 .mg button:hover:enabled:not(.allow.on) { color: var(--ink); }
 .mg button:disabled { opacity: .45; }
 .mg button.on:disabled { opacity: .8; }
@@ -148,7 +149,7 @@ main { flex: 1 1 0; display: flex; flex-direction: column; }
 /* ---- rows and groups */
 .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 34px 56px; align-items: start; }
 .cl { display: flex; flex-direction: column; gap: 34px; }
-.one { width: 100%; max-width: 820px; }
+ol.one, div.one:not(.cl) { max-width: 820px; } /* the rest ends where the bars do */
 .ch { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 24px; }
 .ch .tx { flex: 1 1 380px; display: flex; flex-direction: column; gap: 6px; }
 .ch .stt { font-size: 15px; }
@@ -252,7 +253,10 @@ ul.plain li::marker { color: var(--faint); }
 .lg b { color: var(--ink); font-weight: 500; }
 
 /* ---- grids of rules */
-.gdw { overflow-x: auto; container-type: inline-size; margin: 0 -8px; padding: 0 2px 2px; }
+.gdw { overflow-x: auto; container-type: inline-size; margin: 0 -8px; padding: 0 2px 2px; mask-image: linear-gradient(90deg, #000 calc(100% - var(--fade)), transparent); animation: more linear; animation-timeline: scroll(self inline); }
+/* Fades the side where a table goes on. One that fits has nothing to scroll, so it doesn't fade. */
+@property --fade { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@keyframes more { 0%, 90% { --fade: 48px; } 100% { --fade: 0px; } }
 .gd { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 6px; }
 .gd th { font-weight: 500; text-align: left; line-height: 1.3; }
 .gd .c0 { position: sticky; left: 6px; z-index: 1; width: 164px; font-size: 14.5px; padding-right: 8px; background: linear-gradient(90deg, var(--bg) calc(100% - 8px), transparent); box-shadow: -8px 0 var(--bg); }
@@ -375,7 +379,6 @@ code, pre, .diff, .did, .ev, :is(code, pre, .diff, .did, .ev) bdi { direction: l
 .calm .big { font-size: 27px; }
 .who { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 12px; background: var(--up); }
 .who button { flex: 1 1 auto; min-height: 48px; padding: 0 4px; border-radius: 9px; color: var(--dim); font-size: 14px; font-weight: 500; text-align: center; }
-.who button[aria-pressed=true] { background: var(--press); color: var(--ink); }
 .ph .btn { min-height: 48px; border-radius: 13px; }
 .ph .btn.sm { min-height: 48px; }
 .ph .time .btn:not(.r2) { width: 100%; }
@@ -457,7 +460,7 @@ code, pre, .diff, .did, .ev, :is(code, pre, .diff, .did, .ev) bdi { direction: l
 .big-text .head, .big-text .mg, .big-text .seg, .big-text .who, .big-text .kd, .big-text .hd { flex-wrap: wrap; }
 .big-text .ask0 dl { grid-template-columns: 1fr; gap: 2px; }
 .big-text .mg button, .big-text .seg button { flex: 1 1 40%; }
-@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { *:not(.gdw) { animation: none !important; transition: none !important; } }
 /* The owner's own colours: shadows and backgrounds are gone, so edges and marks have to say it. */
 @media (forced-colors: active) {
   .btn, .seg button, .mg button, .kinds button, .cd, .bar, .sw { border: 1px solid ButtonText; }
