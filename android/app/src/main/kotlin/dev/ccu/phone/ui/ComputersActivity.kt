@@ -84,7 +84,7 @@ fun ComputersScreen(computers: Computers, status: Link.Status, use: (Computer) -
     MainButton("Pair with a computer", pair, Modifier.fillMaxWidth())
     if (computers.list.isNotEmpty()) {
         Heading("Hearing about requests")
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(computers.pings, role = Role.Switch, onValueChange = pings),
+        Row(Modifier.uncoveredOnly().fillMaxWidth().heightIn(min = 52.dp).toggleable(computers.pings, role = Role.Switch, onValueChange = pings),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(Modifier.weight(1f)) {
                 Text("Ring when a request comes in", color = palette.ink, style = MaterialTheme.typography.labelLarge)

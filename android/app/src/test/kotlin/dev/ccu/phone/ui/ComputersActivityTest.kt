@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
@@ -22,6 +23,7 @@ import dev.ccu.phone.data.Computer
 import dev.ccu.phone.data.Computers
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -123,6 +125,18 @@ class ComputersActivityTest {
         touchDialog(0)
         assertEquals(listOf("b"), app.store.computers.value.list.map { it.key })
         assertEquals(0, dialogs())
+    }
+
+    @Test fun `a covered touch doesn't keep requests from ringing`() {
+        app.store.update { it.copy(pings = true) }
+        node(isToggleable()).performScrollTo()
+        for (flags in covered) {
+            touch(isToggleable(), flags)
+            assertTrue("$flags", app.store.computers.value.pings)
+            assertEquals("Another app is drawing over this screen. Close it first.", told())
+        }
+        touch(isToggleable(), 0)
+        assertFalse(app.store.computers.value.pings)
     }
 
     /** Otherwise nobody with a screen dimmer gets from the list to the button below it. */
