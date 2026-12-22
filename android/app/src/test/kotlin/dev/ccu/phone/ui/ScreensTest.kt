@@ -59,9 +59,9 @@ class ScreensTest {
 
     private val long = "Fix the failing login test, then run the whole suite.\n" + (1..60).joinToString("\n") { "$it. Check file number $it and explain what changed." }
 
-    private fun request(kind: String = "agent_start", message: String = "Fix the login test", limits: Map<String, Any?> = mapOf("minutes" to 30), target: String = "claude") =
+    private fun request(kind: String = "agent_start", message: String = "Fix the login test", limits: Map<String, Any?> = mapOf("minutes" to 30), target: String = "claude", actor: String = "grok") =
         ApprovalRequest.parse(Json.write(mapOf("v" to 1, "computer" to "pc_x", "id" to "req_1", "nonce" to "n0nce", "policy_revision" to "ab12",
-            "kind" to kind, "actor" to "grok", "target" to target, "project" to "music-app", "message" to message, "limits" to limits,
+            "kind" to kind, "actor" to actor, "target" to target, "project" to "music-app", "message" to message, "limits" to limits,
             "created" to 1000.0, "expires" to 1600.0)).toByteArray(), "pc_x", "req_1", 1100.0)
 
     private fun show(name: String, dark: Boolean = false, font: Float = 1f, content: @Composable () -> Unit) {
@@ -118,10 +118,11 @@ class ScreensTest {
     }
 
     @Test fun `a Grok sign-in can't be approved before its code is typed in`() {
-        approval("approve-signin", ApprovalState.Ready(request("grok_sign_in"), "Desk", needsCode = true))
+        approval("approve-signin", ApprovalState.Ready(request("grok_sign_in", actor = "internet"), "Desk", needsCode = true))
         repeat(4) { compose.onNodeWithTag("request").performTouchInput { swipeUp() } }
         approve.assertDoesNotExist()
-        compose.onNodeWithText("Enter the code").assertIsEnabled()
+        compose.onNodeWithText("Enter Grok's code").assertIsEnabled()
+        compose.onNodeWithText("Someone on the internet wants to sign in as Grok").assertExists()
     }
 
     @Test fun `hidden characters and dangerous kinds stand out`() {
@@ -129,6 +130,14 @@ class ScreensTest {
         compose.onNodeWithText("This is close to full control").assertExists()
         compose.onNodeWithText("Let Grok click[U+202E] and type[U+200B] for 15 minutes").assertExists()
         compose.onNodeWithText("This message has hidden characters. They are marked in yellow.").assertExists()
+    }
+
+    @Test fun `a change that weakens protection says so in red, once for each reason`() {
+        approval("approve-reduced", ApprovalState.Ready(request("change", "Reduced protection: let agents run under your own account\nLet claude-code start and text codex-1 WITHOUT asking you", emptyMap(), "2 changes", "desktop"), "Desk"))
+        compose.onNodeWithText("This takes a protection away").assertExists()
+        compose.onNodeWithText("This will run without asking you").assertExists()
+        compose.onNodeWithText("Technical details").assertExists()
+        compose.onNodeWithText("Nonce").assertDoesNotExist()
     }
 
     @Test fun `large text still leaves both answers on screen`() {
@@ -167,6 +176,7 @@ class ScreensTest {
         var sent = ""
         show("signin") { SignInScreen(SignInState(problem = "That code is wrong or too old."), { sent = it }, {}) }
         compose.onNodeWithText("Continue").assertIsNotEnabled()
+        compose.onNodeWithText("Enter Grok's code").assertExists()
     }
 
     @Test fun `stop needs a second tap`() {

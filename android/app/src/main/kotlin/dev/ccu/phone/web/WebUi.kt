@@ -167,6 +167,7 @@ private const val HOST_SCRIPT = """
     openApproval: (id) => send({ do: 'openApproval', id: String(id) }),
     openSignIn: () => send({ do: 'openSignIn' }),
     pair: () => send({ do: 'pair' }),
+    copy: (text) => send({ do: 'copy', text: String(text) }),
   }) });
 })();
 """

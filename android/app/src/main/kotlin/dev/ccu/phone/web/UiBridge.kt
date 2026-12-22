@@ -8,10 +8,11 @@ import dev.ccu.phone.net.Reply
 
 /**
  * Answers the web page. It can read, ask, tighten and stop through [call], and it
- * can ask for a native screen. It can't approve, sign, pair or log in, and what it
+ * can ask for a native screen or to copy a line of text. It can't approve, sign, pair or log in, and what it
  * says about a request is never shown: native screens fetch that themselves.
  */
-class UiBridge(private val call: suspend (String, String, String?) -> Reply, private val open: (Screen) -> Unit) {
+class UiBridge(private val call: suspend (String, String, String?) -> Reply, private val open: (Screen) -> Unit,
+               private val copy: (String) -> Unit) {
     sealed interface Screen {
         data class Approval(val id: String) : Screen
         data object SignIn : Screen
@@ -30,6 +31,7 @@ class UiBridge(private val call: suspend (String, String, String?) -> Reply, pri
             "openApproval" -> (m["id"] as? String)?.takeIf(ID::matches)?.let { open(Screen.Approval(it)) }
             "openSignIn" -> open(Screen.SignIn)
             "pair" -> open(Screen.Pair)
+            "copy" -> (m["text"] as? String)?.takeIf(LINE::matches)?.let(copy)
         }
         return null
     }
@@ -57,5 +59,8 @@ class UiBridge(private val call: suspend (String, String, String?) -> Reply, pri
 
     private companion object {
         val ID = Regex("[A-Za-z0-9_-]{1,64}")
+
+        /** One line: a line break could make a terminal run it as soon as it is pasted. */
+        val LINE = Regex("\\P{Cc}{1,2000}")
     }
 }

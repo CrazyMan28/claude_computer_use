@@ -22,6 +22,7 @@ class CcuApiTest {
     private val routes = HashMap<String, (RecordedRequest) -> MockResponse>()
     private var logins = 0
     private lateinit var api: CcuApi
+    private var phoneClock = 5.0
 
     @Before fun start() {
         server.useHttps(HandshakeCertificates.Builder().heldCertificate(cert).build().sslSocketFactory())
@@ -32,7 +33,7 @@ class CcuApiTest {
         server.start()
         routes["POST /v1/login/challenge"] = { MockResponse(body = """{"challenge":"c","computer":"pc_x"}""") }
         routes["POST /v1/login"] = { logins++; MockResponse(body = """{"token":"t$logins","expires":9e9}""") }
-        api = CcuApi(Endpoint("127.0.0.1", server.port, Signing.sha256Hex(cert.certificate.encoded)), "pc_x", "dev_x", SoftKey())
+        api = CcuApi(Endpoint("127.0.0.1", server.port, Signing.sha256Hex(cert.certificate.encoded)), "pc_x", "dev_x", SoftKey()) { phoneClock }
     }
 
     @After fun stop() = server.close()
@@ -91,18 +92,44 @@ class CcuApiTest {
             routes["GET /v1/state"] = { MockResponse(body = """{"requests":[{"id":"r","kind":"tool","actor":"g","target":"t","expires":100,"raw":"$b64"}]}""") }
         }
         serve(good)
-        val ready = api.load("r", "pc_x", 5.0) as Loaded.Ready
+        val ready = api.load("r", "pc_x") as Loaded.Ready
         assertEquals(good, ready.raw.decodeToString())
         assertEquals("m", ready.request.message)
 
         for ((raw, now) in listOf(good.replace("pc_x", "pc_y") to 5.0, good.replace("\"id\":\"r\"", "\"id\":\"q\"") to 5.0, good to 100.0, "junk" to 5.0)) {
             serve(raw)
-            assertEquals(raw, (api.load("r", "pc_x", now) as Loaded.Unreadable).raw.decodeToString())
+            phoneClock = now
+            assertEquals(raw, (api.load("r", "pc_x") as Loaded.Unreadable).raw.decodeToString())
         }
 
         routes["GET /v1/state"] = { MockResponse(body = """{"requests":[]}""") }
-        assertEquals(Loaded.Over(null), api.load("r", "pc_x", 5.0))
+        assertEquals(Loaded.Over(null), api.load("r", "pc_x"))
         routes["GET /v1/requests/r"] = { MockResponse(body = """{"status":"voided"}""") }
-        assertEquals(Loaded.Over("voided"), api.load("r", "pc_x", 5.0))
+        assertEquals(Loaded.Over("voided"), api.load("r", "pc_x"))
+    }
+
+    @Test fun `the computer's clock decides, not this phone's`() = runBlocking {
+        val raw = java.util.Base64.getEncoder().encodeToString(
+            """{"v":1,"computer":"pc_x","id":"r","nonce":"n","policy_revision":"p","kind":"tool","actor":"g","target":"t","project":"","message":"m","limits":{},"created":10000,"expires":10600}""".toByteArray())
+        fun serve(now: String) {
+            routes["GET /v1/state"] = { MockResponse(body = """{$now"requests":[{"id":"r","kind":"tool","actor":"g","target":"t","expires":10600,"raw":"$raw"}]}""") }
+        }
+        // Ten minutes fast, or two hours slow: the request is a hundred seconds old either way.
+        for (phone in listOf(10700.0, 2900.0)) {
+            phoneClock = phone
+            serve("\"now\":10100,")
+            assertEquals("m", (api.load("r", "pc_x") as Loaded.Ready).request.message)
+            assertEquals(10100.0, api.now(), 0.001)
+            assertEquals(phone + 500, api.waiting().single().expires, 0.001) // by this phone's clock, for its notifications
+            phoneClock = phone + 30
+            assertEquals(10130.0, api.now(), 0.001)
+        }
+        // An older ccu says no time, and nonsense counts as none.
+        phoneClock = 10200.0
+        for (now in listOf("", "\"now\":\"soon\",", "\"now\":null,")) {
+            serve(now)
+            assertEquals(10600.0, api.waiting().single().expires, 0.001)
+            assertEquals(10200.0, api.now(), 0.001)
+        }
     }
 }

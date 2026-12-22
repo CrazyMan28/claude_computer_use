@@ -182,7 +182,7 @@ class InteropTest {
     @Test fun `Grok signs in with a typed code while nothing is waiting`() = runBlocking {
         val phone = first()
         pc("do" to "open_remote")
-        val browser = pc("do" to "browser", "code" to "BCDFGHJK")["id"] as String
+        val browser = pc("do" to "browser", "code" to "BCDFGHJK", "peer" to "203.0.113.7")["id"] as String
         assertTrue(phone.api.waiting().isEmpty())
         val wrong = assertThrows(CcuError::class.java) { runBlocking { phone.api.lookUpSignIn("ZZZZ-ZZZZ") } }
         assertEquals("That code is wrong, used or too old. Start again from Grok", wrong.message)
@@ -195,6 +195,7 @@ class InteropTest {
         assertEquals(Kind.GROK_SIGN_IN, r.kind)
         assertEquals("internet", r.actor)
         assertTrue(r.message.contains("https://grok.example/cb"))
+        assertTrue(r.message, r.message.contains("203.0.113.7"))
         assertEquals("waiting", pc("do" to "browser_status", "id" to browser)["status"])
         phone.api.resolve(id, Decision.APPROVE, phone.approval.sign(Signing.approvalInput(Decision.APPROVE, raw)))
         assertEquals("approved", pc("do" to "browser_status", "id" to browser)["status"])

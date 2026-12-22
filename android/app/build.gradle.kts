@@ -22,7 +22,7 @@ android {
         applicationId = "dev.ccu.phone"
         minSdk = 28
         targetSdk = 37
-        versionCode = 1
+        versionCode = 2
         versionName = "0.2.0"
     }
 

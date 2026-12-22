@@ -16,10 +16,10 @@ sealed interface Loaded {
 }
 
 /** Always asks the computer. Nothing here comes from the web page or a notification except the id. */
-suspend fun CcuApi.load(id: String, computer: String, now: Double): Loaded {
+suspend fun CcuApi.load(id: String, computer: String): Loaded {
     val raw = raw(id) ?: return Loaded.Over(outcome(id))
     return try {
-        Loaded.Ready(raw, ApprovalRequest.parse(raw, computer, id, now))
+        Loaded.Ready(raw, ApprovalRequest.parse(raw, computer, id, now()))
     } catch (e: BadRequest) {
         Loaded.Unreadable(raw, e.message.orEmpty())
     }

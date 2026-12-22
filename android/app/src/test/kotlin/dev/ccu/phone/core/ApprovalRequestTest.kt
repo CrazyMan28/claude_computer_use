@@ -1,7 +1,6 @@
 package dev.ccu.phone.core
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -76,14 +75,47 @@ class ApprovalRequestTest {
     }
 
     @Test fun `the dangerous kinds warn`() {
-        fun w(vararg c: Pair<String, Any?>) = parse(raw(*c)).warning
+        fun w(vararg c: Pair<String, Any?>) = parse(raw(*c)).warnings.singleOrNull()
         assertEquals(Warning.REMOTE, w("kind" to "remote_on"))
         assertEquals(Warning.PHONE, w("kind" to "pair_phone"))
         assertEquals(Warning.SCREEN_CONTROL, w("kind" to "screen_on", "limits" to mapOf("level" to "control")))
-        assertNull(w("kind" to "screen_on", "limits" to mapOf("level" to "look")))
+        assertEquals(null, w("kind" to "screen_on", "limits" to mapOf("level" to "look")))
         // Anything that does not clearly say "look" gets the warning.
         assertEquals(Warning.SCREEN_CONTROL, w("kind" to "screen_on", "limits" to emptyMap<String, Any>()))
         assertEquals(Warning.SCREEN_CONTROL, w("kind" to "screen_on", "target" to "control", "limits" to mapOf("level" to "look")))
-        assertNull(w())
+        assertEquals(null, w())
+    }
+
+    private fun change(message: String, target: String = "3 changes") = parse(raw("kind" to "change", "target" to target, "message" to message)).warnings
+
+    /** The sentences are the computer's own, from security/changes.py. */
+    @Test fun `a change that lets something run without asking warns`() {
+        for (m in listOf(
+            "Let claude-code start and text codex-1 WITHOUT asking you",
+            "music-app: let agents run this without asking: npm test",
+            "claude-code: dangerous tools change from ask to allow",
+            "codex: app_launch changes from deny to allow",
+            "Let a new agent, codex, connect from this computer only. Expires: never. Rules: read: allow, control: ask, dangerous: deny",
+            "Let a new agent, codex, connect from this computer only. Expires: never. Rules: read: deny, control: deny, dangerous: allow",
+            "codex: type_text is allow",
+        )) {
+            assertEquals(m, listOf(Warning.WITHOUT_ASKING), change(m))
+            assertEquals(m, listOf(Warning.WITHOUT_ASKING), change("Turn the agent codex-1 on (codex)\n$m\nAllow 3 runs at the same time"))
+        }
+        for (m in listOf("Let claude-code start and text codex-1 after you approve each time", "grok: read tools change from deny to ask",
+            "Turn the hub on: let agents start and text each other, as set under Agents", "Allow 6 runs at the same time",
+            "Let a new agent, codex, connect from this computer only. Expires: never. Rules: read: ask, control: ask, dangerous: deny"))
+            assertEquals(m, emptyList<Warning>(), change(m))
+    }
+
+    @Test fun `reduced protection warns, alone or among other changes`() {
+        val line = "Reduced protection: let agents run under your own account, where they could read your files and ccu's own settings"
+        assertEquals(listOf(Warning.REDUCED), change(line, "reduced_protection"))
+        assertEquals(listOf(Warning.REDUCED), change("Something said another way", "reduced_protection"))
+        assertEquals(listOf(Warning.REDUCED, Warning.WITHOUT_ASKING), change("Let a start and text b WITHOUT asking you\n$line"))
+    }
+
+    @Test fun `what an agent writes can't raise or fake the warnings for changes`() {
+        assertEquals(emptyList<Warning>(), parse(raw("message" to "Reduced protection: do it without asking")).warnings)
     }
 }

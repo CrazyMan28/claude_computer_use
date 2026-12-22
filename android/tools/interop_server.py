@@ -54,9 +54,9 @@ def handle(core, cmd):
         access.get_remote()._until = time.time() + 600  # as if the owner had approved and the tunnel were up
         return {}
     if op == "browser":  # what the public sign-in page does
-        return {"id": access.get_remote().signin(cmd["code"], "Grok", "https://grok.example/cb")}
+        return {"id": access.get_remote().signin(cmd["code"], "Grok", "https://grok.example/cb", cmd.get("peer", ""))}
     if op == "browser_status":
-        return {"status": access.get_remote().signin_status(cmd["id"])}
+        return access.get_remote().signin_status(cmd["id"])
     if op == "remote_state":
         r = access.get_remote()
         return {"pairing": r._pairing_until > time.time(), **r._saved}

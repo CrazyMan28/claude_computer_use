@@ -73,7 +73,7 @@ class SignInActivity : SecureActivity() {
 @Composable
 fun SignInScreen(state: SignInState, lookUp: (String) -> Unit, close: () -> Unit) = Page {
     var code by rememberSaveable { mutableStateOf("") }
-    Title("Sign Grok in")
+    Title("Enter Grok's code")
     Body("Type the code shown in the browser window where you are signing Grok in.")
     OutlinedTextField(code, { code = it.take(64) }, Modifier.fillMaxWidth(), label = { Text("Code from your browser") }, singleLine = true,
         isError = state.problem != null, textStyle = MessageStyle.copy(color = palette.ink),

@@ -20,7 +20,9 @@ class BridgeRulesTest {
             "POST" to "/v1/login", "POST" to "/v1/login/challenge", "POST" to "/v1/signin/lookup", "GET" to "/v1/events",
             "POST" to "/v1/devices/dev_x/remove", "GET" to "/v1/setup", "POST" to "/v1/setup/x",
             "GET" to "/v1/remote/pairing", "POST" to "/v1/remote/pairing/status", "POST" to "/v1/remote/pair",
-            "POST" to "/v1/remote/disconnect/../../pair", "POST" to "/v1/remote/"))
+            "POST" to "/v1/remote/disconnect/../../pair", "POST" to "/v1/remote/",
+            // Only the computer itself connects other agents and hands out changes.
+            "POST" to "/v1/connect", "GET" to "/v1/runs/run_x/patch", "POST" to "/host/patch/save", "POST" to "/host/copy"))
             assertFalse("$m $p", BridgeRules.allows(m, p))
     }
 
