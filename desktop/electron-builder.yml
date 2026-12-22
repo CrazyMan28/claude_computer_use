@@ -11,6 +11,9 @@ files:
   - from: ../ui
     to: ui
     filter: ['**/*', '!dev.html', '!dev-host.js', '!test/**']
+extraResources:
+  - from: server # ccu itself, made by scripts/bundle_server.py
+    to: server
 electronLanguages: [en-US]
 electronFuses:
   runAsNode: false

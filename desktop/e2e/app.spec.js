@@ -1,10 +1,10 @@
 import { test, expect, _electron } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fakeServer } from './fakeserver.js';
 
 test.describe.configure({ mode: 'serial' });
-const open = (s) => _electron.launch({ args: ['.', `--user-data-dir=${s.data}`], env: { ...process.env, CCU_HOME: s.home, PATH: '', USERPROFILE: s.home, HOME: s.home } });
+const open = (s, more) => _electron.launch({ args: ['.', `--user-data-dir=${s.data}`], env: { ...process.env, CCU_HOME: s.home, PATH: '', USERPROFILE: s.home, HOME: s.home, ...more } });
 
 test('the desktop app shows the server, keeps the key, and stays shut in', async () => {
   const s = await fakeServer(), app = await open(s);
@@ -56,6 +56,35 @@ test('with no server it says so, and a missing ccu is explained', async () => {
     await expect(page.getByRole('heading', { name: "ccu isn't running" })).toBeVisible();
     await page.getByRole('button', { name: 'Start ccu' }).click();
     await expect(page.getByText("ccu isn't installed where this app looks for it")).toBeVisible();
+  } finally { await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {}); }
+});
+
+test('the app installs the ccu that travels inside it, and does not quit half way', async () => {
+  const s = await fakeServer(false), win = process.platform === 'win32', dir = join(s.data, 'server'), { version } = JSON.parse(readFileSync('package.json', 'utf8'));
+  mkdirSync(dir, { recursive: true });
+  if (win) mkdirSync(join(s.home, 'AppData', 'Local'), { recursive: true }); // or PowerShell puts its cache in the current folder
+  writeFileSync(join(dir, `claude_computer_use-${version}-py3-none-any.whl`), '');
+  const bin = join(s.home, '.local', 'bin');
+  // Stands in for the real installer, which packaged.mjs runs in CI.
+  writeFileSync(join(dir, win ? 'install.ps1' : 'install.sh'), win
+    ? `New-Item -ItemType Directory -Force '${bin}' | Out-Null; Set-Content '${join(bin, 'ccu.exe')}' "$env:CCU_SOURCE"`
+    : `/bin/mkdir -p '${bin}'; echo "$CCU_SOURCE" > '${join(bin, 'ccu')}'\n`);
+  const app = await open(s, { CCU_SERVER_DIR: dir });
+  try {
+    const page = await app.firstWindow();
+    expect(await page.evaluate(() => ccu.call('GET', '/host/install'))).toEqual({ status: 200, body: { need: 'install', installed: null, offer: version } });
+    await page.getByRole('button', { name: 'Install ccu' }).click();
+    await expect.poll(() => existsSync(join(bin, win ? 'ccu.exe' : 'ccu')), { timeout: 20_000 }).toBe(true);
+    // The stand-in put a text file there, not a program. The app notices, and offers to put that right.
+    await expect(page.getByRole('heading', { name: 'ccu is damaged' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Repair ccu' })).toBeVisible();
+
+    // Quitting now would stop the installer half way.
+    writeFileSync(join(dir, win ? 'install.ps1' : 'install.sh'), win ? 'Start-Sleep 4' : '/bin/sleep 4');
+    await page.getByRole('button', { name: 'Repair ccu' }).click();
+    await expect(page.getByRole('heading', { name: 'Repairing ccu' })).toBeVisible();
+    await app.evaluate(({ app: a }) => a.quit());
+    await expect(page.getByRole('button', { name: 'Repair ccu' })).toBeVisible({ timeout: 15_000 });
   } finally { await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {}); }
 });
 

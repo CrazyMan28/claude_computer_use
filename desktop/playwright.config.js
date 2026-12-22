@@ -3,6 +3,7 @@ import { defineConfig } from '@playwright/test';
 export default defineConfig({
   testDir: 'e2e',
   outputDir: 'test-results',
+  globalSetup: './e2e/setup.js',
   fullyParallel: true,
   workers: 4,
   timeout: 30_000,

@@ -193,7 +193,9 @@
   }
 
   const dev = window.ccuDev = {
-    opened: [], copied: [], saves: true, signIns: 0, paired: 0, calls: [], down: s === 'down' ? 'not_running' : null,
+    opened: [], copied: [], saves: true, signIns: 0, paired: 0, calls: [], down: s === 'down' ? 'not_running' : null, install: q.get('install'), slowInstall: false, installError: null, installed: null,
+    /** Works before the page has asked, too. */
+    finishInstall() { dev.slowInstall = false; dev.installed?.(); },
     get state() { return state; }, get audit() { return audit; },
     /** What an agent writes, and maybe that it is over, in one go. */
     write(text, status) { output.push({ n: output.length + 1, kind: 'text', text }); if (status) { state.runs[0].status = status; changed(); } },
@@ -203,7 +205,16 @@
     back() { dev.down = null; emit({ type: 'connection', connected: true, reason: null }); },
   };
 
+  async function installs(method) {
+    if (method === 'GET') return { status: 200, body: { need: dev.install, installed: dev.install === 'install' ? null : '0.2.0', offer: '0.2.7' } };
+    if (dev.slowInstall) await new Promise((r) => { dev.installed = r; });
+    if (dev.installError) return { status: 500, body: { error: dev.installError } };
+    dev.install = null; dev.down = null;
+    return { status: 200, body: { status: 'done' } };
+  }
+
   function answer(method, path, body = {}) {
+    if (path === '/host/install' && platform === 'desktop') return installs(method);
     if (path === '/host/start') { dev.down = null; return { status: 200, body: { status: 'done' } }; }
     if (path === '/host/login-item') return platform === 'phone' ? { status: 404, body: { error: 'not here' } } : { status: 200, body: { on: Boolean(body?.on) } };
     if (path === '/host/private' && platform === 'desktop') return { status: 200, body: { on: body.on } };
@@ -276,7 +287,7 @@
       dev.calls.push({ method, path, body });
       if (s === 'loading') return new Promise(() => {});
       await new Promise((r) => setTimeout(r, 5));
-      return copy(answer(method, path, body));
+      return copy(await answer(method, path, body));
     },
     onEvent(fn) { listeners.push(fn); },
     ...(platform === 'phone' && { openApproval(id) { dev.opened.push(id); }, openSignIn() { dev.signIns++; }, copy(text) { dev.copied.push(text); }, pair() { dev.paired++; } }),

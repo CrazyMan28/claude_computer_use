@@ -37,7 +37,7 @@ if (!window.ccu) {
 
 function start(ccu) {
   const s = createStore(ccu), pages = PAGES[s.platform], home = Object.keys(pages)[0];
-  const ui = { screen: home, id: null, dialog: null, confirm: null, hot: null, sel: null, at: null, minutes: 60, level: 'look', screenMinutes: 5, who: 'grok', open: null, waits: false, kept: [], read: null, news: '', query: '', show: 'all', allRuns: false, project: null, agent: null, rename: null, pair: null, forge: null, patch: null, said: '', starting: null, login: null };
+  const ui = { screen: home, id: null, dialog: null, confirm: null, hot: null, sel: null, at: null, minutes: 60, level: 'look', screenMinutes: 5, who: 'grok', open: null, waits: false, kept: [], read: null, news: '', query: '', show: 'all', allRuns: false, project: null, agent: null, rename: null, pair: null, forge: null, patch: null, said: '', starting: null, install: null, installing: null, login: null };
   let queued = false, theirs = false, ticks = 0, wish = null, unsay = null, drawn = null, asked = null, known = null, hush = null, held = null;
   document.documentElement.classList.add(s.platform === 'phone' ? 'ph' : 'dk');
 
@@ -197,6 +197,7 @@ function start(ccu) {
   document.addEventListener('visibilitychange', measure); // the owner may come back from the phone's settings
   if (document.readyState === 'complete') measure(); else addEventListener('load', measure);
   route(true);
+  readInstall(c);
   s.refresh().then(() => { document.title = `${title(c)[0]} - ccu`; });
 }
 
@@ -221,16 +222,36 @@ const REASONS = {
   no_answer: ["ccu isn't answering", 'It may be busy. This page will catch up when it answers.'],
 };
 function down(c) {
+  const need = c.phone ? null : c.ui.install?.need, act = (words, main) => h('button', { key: 'install', class: `btn sm${main ? ' w' : ''}`, on: { click: () => installCcu(c) } }, words);
+  if (!c.phone && c.ui.installing === true) return { title: { update: 'Updating ccu', repair: 'Repairing ccu' }[need] || 'Installing ccu', about: 'This can take a few minutes.', acts: null, problem: null };
+  if (need === 'install') return { title: "ccu isn't installed yet", about: 'It comes with this app. It is installed for your account only, and needs the internet for a few minutes.', acts: [act('Install ccu', true)], problem: failed(c) };
+  if (need === 'repair') return { title: 'ccu is damaged', about: 'This app can put it right. Your settings stay as they are.', acts: [act('Repair ccu', true)], problem: failed(c) };
   const known = REASONS[c.s.conn.reason], [title, about, start] = known || (c.phone ? ["Can't reach your computer", "Check that Tailscale is on, here and on your computer. Until then you can't approve or change modes from this phone. Grok bot's access still closes on time."] : ["Can't reach ccu", c.s.conn.reason || 'It may have stopped. This page will catch up when it answers.']);
   return { title, about: start && c.phone ? 'Your agents are not running either. Start ccu on your computer.' : about, acts: [
     start && !c.phone && h('button', { key: 'start', class: 'btn sm w', disabled: c.ui.starting === true, on: { click: () => startServer(c) } }, c.ui.starting === true ? 'Starting ccu' : 'Start ccu'),
+    need === 'update' && act('Update ccu'),
     h('button', { key: 'again', class: 'btn sm', on: { click: () => c.s.refresh() } }, 'Try again')],
-  problem: typeof c.ui.starting === 'string' && h('p', { class: 'note bad', role: 'status' }, text(c.ui.starting)) };
+  problem: failed(c) || typeof c.ui.starting === 'string' && h('p', { class: 'note bad', role: 'status' }, text(c.ui.starting)) };
+}
+const failed = (c) => typeof c.ui.installing === 'string' && h('p', { class: 'note bad', role: 'status' }, text(c.ui.installing));
+/** Whether the app carries a ccu that this computer doesn't have yet. Only the desktop app does. */
+async function readInstall(c) {
+  if (c.phone) return;
+  const r = await c.s.call('GET', '/host/install');
+  if (r.ok) c.set({ install: r.body });
+}
+async function installCcu(c) {
+  c.set({ installing: true });
+  const r = await c.s.call('POST', '/host/install');
+  await readInstall(c);
+  c.set({ installing: r.ok ? null : r.body.error || "ccu couldn't be installed." });
+  await c.s.refresh();
 }
 async function startServer(c) {
   c.set({ starting: true });
   const r = await c.s.call('POST', '/host/start');
-  c.set({ starting: r.ok ? null : r.body.error || "ccu couldn't be started." });
+  if (!r.ok) await readInstall(c); // it may be damaged by now
+  c.set({ starting: r.ok ? null : r.body.error || "ccu couldn't be started.", installing: null });
   await c.s.refresh();
 }
 
@@ -244,6 +265,7 @@ function bars(c) {
   const out = [], s = c.st, v = s.hub, { screen, id } = c.ui, unlocking = Boolean(c.pending('lock')), guided = screen === 'setup' || (screen === 'connections' && !id && v && !targets(s).length); // "First steps" is on the page itself
   if (c.offline) { const d = down(c); out.push(bar('down', 'bad', 'bad', d.title, [text(d.about), ` This is how things were at ${clock(c.s.seen, c.now)}.`, d.problem], d.acts)); }
   if (c.s.error) out.push(bar('error', 'bad', 'bad', 'ccu reported a problem', text(c.s.error), h('button', { class: 'btn sm', on: { click: () => c.s.refresh() } }, 'Try again')));
+  if (!c.phone && !c.offline && c.ui.install?.need === 'update') out.push(bar('update', 'plain', 'setup', `ccu can be updated to ${c.ui.install.offer}`, ['Agents stop while it updates.', failed(c)], h('button', { class: 'btn sm', disabled: c.ui.installing === true, on: { click: () => installCcu(c) } }, c.ui.installing === true ? 'Updating' : 'Update')));
   if (s.locked) out.push(bar('locked', 'bad', 'stopped', 'Everything is stopped', ['Nobody can message or use anything until you unlock ccu with your phone.', !unlocking && status(c, 'lock')], h('button', { class: 'btn y sm', disabled: c.offline || unlocking, on: { click: () => c.s.change('lock', { op: 'unlock' }) } }, unlocking ? 'Waiting for your phone' : 'Ask my phone')));
   if (!s.phones.length && screen !== 'phones' && !guided) out.push(bar('nophone', '', 'phones', 'No phone is paired', 'Only a paired phone can approve, so nothing can be opened up yet.', h('a', { class: 'btn y sm', href: '#phones' }, 'Pair a phone')));
   out.push(access(c));

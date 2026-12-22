@@ -9,6 +9,21 @@ There is a desktop app for Windows and Linux and an Android app. Everything star
 
 > Windows is the main platform. On Linux the server, the hub and the installer are there, but they have not been tried on a real Linux computer yet, and Grok can only look at the screen there, not control it.
 
+## Download the apps
+
+Everything is on the [Releases page](https://github.com/CrazyMan28/claude_computer_use/releases/latest):
+
+| Your device | File | How |
+| --- | --- | --- |
+| Windows | `ccu-setup-….exe` | Run it, open **ccu** and press **Install ccu**. |
+| Ubuntu, Debian | `ccu-…-amd64.deb` | `sudo apt install ./ccu-*-amd64.deb`, open **ccu** and press **Install ccu**. |
+| Other Linux | `ccu-…-x86_64.AppImage` | Make it executable, run it and press **Install ccu**. |
+| Android 9 or newer | `ccu-….apk` | Open it on the phone, then [pair the phone](#the-hub-agents-that-work-together). |
+
+The desktop app carries ccu inside it. On Windows it needs no admin rights, and everywhere it needs the internet only while it installs. A newer app offers to update ccu, and puts the old version back if the new one doesn't work. Windows may warn that it doesn't know the publisher, because the app isn't signed with a paid certificate.
+
+If you install Claude Code after ccu, run `ccu setup` once to connect the two. On Linux, one part of ccu may have to be compiled, which needs `gcc` and your kernel's headers (`sudo apt install build-essential linux-libc-dev`).
+
 ## Install (Windows, one command)
 
 Open **PowerShell** (no admin needed) and run:
@@ -77,7 +92,11 @@ Each run has a time limit and a limit on how many can run at once. **Stop everyt
 
 ### Install the Android app
 
-It needs Android 9 or newer. There is no download yet, so you build it once from this repo. That takes JDK 17 or newer and the Android SDK, and Android Studio brings both.
+It needs Android 9 or newer. Open `ccu-….apk` from the [Releases page](https://github.com/CrazyMan28/claude_computer_use/releases/latest) on your phone. Android asks once whether that app may install others. Later versions install over it, and the phone stays paired.
+
+After the phone restarts, unlock it once. Until then Android keeps the app's files locked, and no request can ring.
+
+**Or build it yourself.** That takes JDK 17 or newer and the Android SDK, and Android Studio brings both.
 
 First make your own signing key, once. `keytool` comes with the JDK and asks for a password. Type the same one into the file:
 
@@ -96,9 +115,7 @@ cd android
 
 Copy `android/app/build/outputs/apk/release/app-release.apk` to your phone and open it there. Android asks once whether that app may install others. With a cable and USB debugging, `adb install -r app/build/outputs/apk/release/app-release.apk` does the same. Don't put the debug build on your phone: with a cable, others could look inside it.
 
-Keep a copy of the `.ccu-android-signing` folder somewhere safe. Android refuses an update signed with another key, and removing the app to get around that also removes its keys, so you would have to pair again.
-
-After the phone restarts, unlock it once. Until then Android keeps the app's files locked, and no request can ring.
+Keep a copy of the `.ccu-android-signing` folder somewhere safe. Android refuses an update signed with another key, and removing the app to get around that also removes its keys, so you would have to pair again. That goes for switching between your own build and a release, too, unless both use the same key.
 
 ### Grok
 
@@ -210,14 +227,28 @@ cd desktop && npm ci
 npm test                 # the apps' logic
 npx playwright test      # the screens, and the desktop app against a real server
 npm start                # the desktop app
-npm run dist:win         # its installer (dist:linux on Linux)
+npm run dist:win         # its installer, with ccu in it (dist:linux on Linux)
+node e2e/packaged.mjs dist/win-unpacked/ccu.exe  # the built app installs ccu, for real
 
 cd android && ./gradlew test assembleDebug
 ```
 
 `ui/` holds the screens that both apps share. `docs/api.md` describes the server's API, and `docs/superpowers/specs/2026-12-21-agent-hub-design.md` the design.
 
-CI (`.github/workflows/ci.yml`) runs the server, app and Android tests, the server on both Windows and Linux. On Windows it also runs the real `install.ps1`, checks the native host, makes live MCP calls (a screenshot and the mouse position), then uninstalls.
+CI (`.github/workflows/ci.yml`) runs the server, app and Android tests, the server on both Windows and Linux. On Windows it also runs the real `install.ps1`, checks the native host, makes live MCP calls (a screenshot and the mouse position), then uninstalls. It installs the built desktop app on both systems too, and lets it install and update ccu.
+
+### Releases
+
+Every pull request merged to `main` becomes a release (`.github/workflows/release.yml`). It repeats all the checks and publishes the Windows, Linux and Android apps, and the source that the one-command installs use. Nothing is released if a check fails.
+
+The version is `0.3.N`, and N goes up by itself. For a bigger step, change the first two numbers: `python scripts/set_version.py 0.4.0`. What CI builds for a pull request always has N = 1, so it never counts as newer than a release.
+
+Android apps need a signing key. It belongs in a GitHub environment named `release` that only `main` may use (Settings, Environments), so that no pull request can read it. Without these two secrets there, a release says that the Android app is missing. Always use the same key, or phones refuse the update:
+
+- `ANDROID_KEYSTORE`: the key file (`ccu.p12`), in base64
+- `ANDROID_KEYSTORE_PASSWORD`: its password
+
+Only the signing job uses them, and it runs nothing but `scripts/sign_apk.sh` and Google's signing tool. On GitHub's free plan, environments only work in a public repository.
 
 ## Credits
 

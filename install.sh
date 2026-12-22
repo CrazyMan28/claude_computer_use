@@ -12,6 +12,7 @@
 #
 # Overrides (optional):  CCU_SOURCE = path or URL to install from
 #                        CCU_SETUP_ARGS = extra args for `ccu setup`
+#                        CCU_APP = 1 when the desktop app runs this
 set -euo pipefail
 
 say() { echo "  $*"; }
@@ -49,10 +50,14 @@ update() {
 }
 
 main() {
-  SOURCE="${CCU_SOURCE:-https://github.com/CrazyMan28/claude_computer_use/archive/refs/heads/main.zip}"
+  SOURCE="${CCU_SOURCE:-https://github.com/CrazyMan28/claude_computer_use/releases/latest/download/ccu.tar.gz}"
   read -r -a SETUP_ARGS <<< "${CCU_SETUP_ARGS:-}"
   echo "Claude Computer Use (ccu) installer"
-  command -v claude >/dev/null || die "Install Claude Code first: curl -fsSL https://claude.ai/install.sh | bash"
+  if ! command -v claude >/dev/null; then
+    # The desktop app can install Claude Code afterwards.
+    if [[ -n "${CCU_APP:-}" ]]; then say "[warn] Claude Code not found, so it is not connected yet"
+    else die "Install Claude Code first: curl -fsSL https://claude.ai/install.sh | bash"; fi
+  fi
   if ! command -v uv >/dev/null; then
     say "...    installing uv"
     curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -67,7 +72,9 @@ main() {
 
   if [[ -x "$BIN/ccu" && -d "$TOOL" ]]; then
     "$BIN/ccu" stop >/dev/null 2>&1 || true
+    trap '"$BIN/ccu" start >/dev/null 2>&1' EXIT  # if there can't be a backup, the version that works goes on
     backup
+    trap - EXIT
     say "[ok]   current version backed up ($BACKUP)"
     if ! update; then
       say "...    putting the previous version back"
