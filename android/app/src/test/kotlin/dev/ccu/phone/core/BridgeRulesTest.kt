@@ -22,7 +22,8 @@ class BridgeRulesTest {
             "GET" to "/v1/remote/pairing", "POST" to "/v1/remote/pairing/status", "POST" to "/v1/remote/pair",
             "POST" to "/v1/remote/disconnect/../../pair", "POST" to "/v1/remote/",
             // Only the computer itself connects other agents and hands out changes.
-            "POST" to "/v1/connect", "GET" to "/v1/runs/run_x/patch", "POST" to "/host/patch/save", "POST" to "/host/copy"))
+            "POST" to "/v1/connect", "GET" to "/v1/runs/run_x/patch", "POST" to "/v1/hooks", "GET" to "/v1/hooks/codex/check",
+            "POST" to "/host/patch/save", "POST" to "/host/copy"))
             assertFalse("$m $p", BridgeRules.allows(m, p))
     }
 

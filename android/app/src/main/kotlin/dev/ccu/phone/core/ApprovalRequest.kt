@@ -3,20 +3,24 @@ package dev.ccu.phone.core
 /** The request can't be shown honestly, so it can't be approved. The message is safe to show. */
 class BadRequest(message: String) : Exception(message)
 
-enum class Warning { SCREEN_CONTROL, REMOTE, PHONE, REDUCED, WITHOUT_ASKING }
+enum class Warning { SCREEN_CONTROL, REMOTE, PHONE, REDUCED, WITHOUT_ASKING, YOUR_WINDOW, SETTINGS_FILE }
 
-/** [does] completes "Grok wants to ...". */
-enum class Kind(val wire: String, val does: String) {
-    TOOL("tool", "use a tool"),
-    CHANGE("change", "change permissions"),
-    AGENT_START("agent_start", "start an agent"),
-    AGENT_SEND("agent_send", "text an agent"),
-    AGENT_ASK("agent_ask", "do something that needs your OK"),
-    PAIR_PHONE("pair_phone", "add another phone"),
-    REMOVE_PHONE("remove_phone", "remove a phone"),
-    REMOTE_ON("remote_on", "turn on remote access"),
-    SCREEN_ON("screen_on", "turn on screen control"),
-    GROK_SIGN_IN("grok_sign_in", "sign in as Grok");
+/** [does] completes "Grok bot wants to ...", and [label] is the small line above it, the same as in ui/js/view.js. */
+enum class Kind(val wire: String, val does: String, val label: String) {
+    TOOL("tool", "use a tool", "Use this computer"),
+    CHANGE("change", "change permissions", "Permission change"),
+    AGENT_START("agent_start", "start an agent", "Message"),
+    AGENT_SEND("agent_send", "text an agent", "Message"),
+    AGENT_ASK("agent_ask", "do something that needs your OK", "Needs your OK"),
+    AGENT_MESSAGE("agent_message", "send a message", "Message"),
+    WINDOW_TOOL("window_tool", "use a tool in a window you opened", "Your own window"),
+    HOOK_ON("hook_on", "add a hook to a settings file", "Hook"),
+    HOOK_OFF("hook_off", "take a hook out of a settings file", "Hook"),
+    PAIR_PHONE("pair_phone", "add another phone", "New phone"),
+    REMOVE_PHONE("remove_phone", "remove a phone", "Remove a phone"),
+    REMOTE_ON("remote_on", "turn on remote access", "Internet access"),
+    SCREEN_ON("screen_on", "turn on screen control", "Screen access"),
+    GROK_SIGN_IN("grok_sign_in", "sign in as Grok bot", "Sign in");
 
     companion object {
         fun of(wire: String): Kind? = entries.find { it.wire == wire }
@@ -41,6 +45,11 @@ data class ApprovalRequest(
             Kind.CHANGE -> listOfNotNull(
                 Warning.REDUCED.takeIf { target == "reduced_protection" || message.lines().any { it.startsWith("Reduced protection", ignoreCase = true) } },
                 Warning.WITHOUT_ASKING.takeIf { message.lines().any(NO_ASKING::containsMatchIn) })
+            // A name with an @ is a window that the owner opened (hub.talk in docs/api.md).
+            Kind.AGENT_MESSAGE -> if (target.startsWith("@")) listOf(Warning.YOUR_WINDOW) else emptyList()
+            Kind.HOOK_ON -> listOf(Warning.SETTINGS_FILE)
+            // Without the permission check, no rule for that app's windows asks any more.
+            Kind.HOOK_OFF -> listOfNotNull(Warning.WITHOUT_ASKING.takeUnless { target.endsWith("/messages") }, Warning.SETTINGS_FILE)
             else -> emptyList()
         }
 

@@ -38,15 +38,15 @@ fun Reachable() {
         if (!granted) settings() // Android stops asking after two refusals
     }
     if (!allowed) Plate {
-        SignalLine(Signal.OFF, "Notifications are off")
-        Body("Without them you won't hear about a request until you open ccu.")
+        WarnLine("Notifications are off")
+        Small("Without them you won't hear about a request until you open ccu.")
         MainButton("Turn on notifications", {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else settings()
         }, Modifier.fillMaxWidth())
     }
     if (!unrestricted) Plate {
-        SignalLine(Signal.ASK, "Android may put ccu to sleep")
-        Body("When the phone lies still for a while, battery saving can cut the connection, and requests would run out unseen. To prevent that, find ccu in the next list and choose Don't optimise. It uses a little more battery.")
+        WarnLine("Android may put ccu to sleep")
+        Small("When the phone lies still for a while, battery saving can cut the connection, and requests would run out unseen. To prevent that, find ccu in the next list and choose Don't optimise. It uses a little more battery.")
         QuietButton("Open battery settings", {
             openSettings(context, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS), Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
         }, Modifier.fillMaxWidth())
@@ -68,8 +68,8 @@ fun LocalNetworkRow() {
         CcuApp.of(context).link.retryNow()
     }
     if (blocked) Plate {
-        SignalLine(Signal.ASK, "Android may be blocking the connection")
-        Body("This Android version can treat Tailscale addresses as nearby devices. If Tailscale is on and the computer still can't be reached, allow it here. ccu only ever talks to computers you paired.")
+        WarnLine("Android may be blocking the connection")
+        Small("This Android version can treat Tailscale addresses as nearby devices. If Tailscale is on and the computer still can't be reached, allow it here. ccu only ever talks to computers you paired.")
         QuietButton("Allow nearby devices", { ask.launch(LOCAL_NETWORK) }, Modifier.fillMaxWidth())
     }
 }

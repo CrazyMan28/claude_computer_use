@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,17 +56,17 @@ class StopActivity : SecureActivity() {
 @Composable
 fun StopScreen(state: StopState, stop: () -> Unit, close: () -> Unit) = Page {
     if (state.done) {
-        SignalMark(Signal.OFF, 72.dp)
+        Emblem(Glyph.NO, palette.soft)
         Title("Everything is stopped")
         state.problem?.let { Problem(it) }
-        Body("Agents stay stopped until you approve letting them work again.")
+        Body("Agents stay stopped until you approve letting them work again.", color = palette.soft)
         MainButton("Close", close, Modifier.fillMaxWidth())
     } else {
         Title("Stop everything?")
-        Body("This ends every run, turns off remote access and screen control, and cancels waiting requests. Agents stay stopped until you let them work again, which needs your fingerprint.")
+        Body("This stops every agent that ccu started, ends Grok bot's internet and screen access, and cancels waiting requests. ccu stays locked until you unlock it, which needs your fingerprint.", color = palette.soft)
         state.problem?.let { Problem(it) }
         MainButton(if (state.busy) "Stopping" else "Stop everything now", stop, Modifier.fillMaxWidth(), enabled = !state.busy,
-            color = palette.stop, textColor = Color.White)
+            tone = Tone.STOP)
         QuietButton("Go back", close, Modifier.fillMaxWidth())
     }
 }

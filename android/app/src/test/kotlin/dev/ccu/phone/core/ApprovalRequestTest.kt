@@ -31,7 +31,7 @@ class ApprovalRequestTest {
 
     @Test fun `every kind in the contract is known`() {
         for (k in listOf("tool", "change", "agent_start", "agent_send", "agent_ask", "pair_phone", "remove_phone",
-            "remote_on", "screen_on", "grok_sign_in")) assertEquals(k, parse(raw("kind" to k)).kind.wire)
+            "remote_on", "screen_on", "grok_sign_in", "agent_message", "window_tool", "hook_on", "hook_off")) assertEquals(k, parse(raw("kind" to k)).kind.wire)
     }
 
     @Test fun `each field must be there`() = good.keys.forEach { refused(raw(drop = it)) }
@@ -98,12 +98,17 @@ class ApprovalRequestTest {
             "Let a new agent, codex, connect from this computer only. Expires: never. Rules: read: allow, control: ask, dangerous: deny",
             "Let a new agent, codex, connect from this computer only. Expires: never. Rules: read: deny, control: deny, dangerous: allow",
             "codex: type_text is allow",
+            "Let claude message codex-1 WITHOUT asking you",
+            "Claude Code windows: run commands changes from ask to allow",
+            "Codex windows: change files changes from deny to allow",
         )) {
             assertEquals(m, listOf(Warning.WITHOUT_ASKING), change(m))
             assertEquals(m, listOf(Warning.WITHOUT_ASKING), change("Turn the agent codex-1 on (codex)\n$m\nAllow 3 runs at the same time"))
         }
         for (m in listOf("Let claude-code start and text codex-1 after you approve each time", "grok: read tools change from deny to ask",
             "Turn the hub on: let agents start and text each other, as set under Agents", "Allow 6 runs at the same time",
+            "Let claude message codex-1 after you approve each time", "Allow 40 messages per run",
+            "Claude Code windows: run commands changes from deny to ask",
             "Let a new agent, codex, connect from this computer only. Expires: never. Rules: read: ask, control: ask, dangerous: deny"))
             assertEquals(m, emptyList<Warning>(), change(m))
     }
@@ -115,7 +120,26 @@ class ApprovalRequestTest {
         assertEquals(listOf(Warning.REDUCED, Warning.WITHOUT_ASKING), change("Let a start and text b WITHOUT asking you\n$line"))
     }
 
+    @Test fun `a message into a window the owner opened warns about what that window may do`() {
+        fun w(actor: String, target: String) = parse(raw("kind" to "agent_message", "actor" to actor, "target" to target)).warnings
+        for (window in listOf("@claude-code", "@codex", "@something-new")) assertEquals(window, listOf(Warning.YOUR_WINDOW), w("@grok", window))
+        assertEquals(listOf(Warning.YOUR_WINDOW), w("claude", "@codex"))
+        // Between two agents that ccu started, and from a window to nowhere special, there is nothing extra to say.
+        assertEquals(emptyList<Warning>(), w("claude", "codex-1"))
+    }
+
+    @Test fun `a hook says that it changes a settings file, and taking the check away that nothing asks any more`() {
+        fun w(kind: String, target: String) = parse(raw("kind" to kind, "actor" to "desktop", "target" to target)).warnings
+        assertEquals(listOf(Warning.SETTINGS_FILE), w("hook_on", "claude-code/check"))
+        assertEquals(listOf(Warning.SETTINGS_FILE), w("hook_on", "codex/messages"))
+        assertEquals(listOf(Warning.WITHOUT_ASKING, Warning.SETTINGS_FILE), w("hook_off", "claude-code/check"))
+        assertEquals(listOf(Warning.SETTINGS_FILE), w("hook_off", "codex/messages"))
+        // Anything that isn't clearly the messages hook gets the stronger warning.
+        assertEquals(listOf(Warning.WITHOUT_ASKING, Warning.SETTINGS_FILE), w("hook_off", "codex/brand-new"))
+    }
+
     @Test fun `what an agent writes can't raise or fake the warnings for changes`() {
         assertEquals(emptyList<Warning>(), parse(raw("message" to "Reduced protection: do it without asking")).warnings)
+        assertEquals(emptyList<Warning>(), parse(raw("kind" to "agent_message", "target" to "codex-1", "message" to "Reduced protection: do it without asking")).warnings)
     }
 }

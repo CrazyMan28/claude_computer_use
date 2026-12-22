@@ -106,6 +106,21 @@ class InteropTest {
         assertTrue(phone.api.waiting().isEmpty())
     }
 
+    /** The computer's own request code, with the names of docs/api.md. What makes these requests is tested over there. */
+    @Test fun `messages between agents, window tools and hooks arrive whole and can be answered`() = runBlocking {
+        val phone = first()
+        val text = "C:\\Users\\you\\.claude\\settings.json\n\"PreToolUse\": [\u202E]"
+        for ((kind, actor, target) in listOf(Triple("agent_message", "@grok", "@claude-code"), Triple("window_tool", "claude-code", "Bash"),
+            Triple("hook_on", "desktop", "claude-code/check"), Triple("hook_off", "desktop", "codex/check"))) {
+            val id = pc("do" to "ask", "kind" to kind, "actor" to actor, "target" to target, "project" to "", "message" to text, "ttl" to 600,
+                "limits" to mapOf("from" to "run_7", "to" to "win_3"))["id"] as String
+            val l = phone.api.load(id, computer) as Loaded.Ready
+            assertEquals(listOf(kind, actor, target, text), listOf(l.request.kind.wire, l.request.actor, l.request.target, l.request.message))
+            assertEquals(mapOf("from" to "run_7", "to" to "win_3"), l.request.limits)
+            assertEquals("approved", phone.api.resolve(id, Decision.APPROVE, phone.approval.sign(Signing.approvalInput(Decision.APPROVE, l.raw))))
+        }
+    }
+
     @Test fun `deny uses the session key, and only for deny`() = runBlocking {
         val phone = first()
         val id = ask("rm -rf")

@@ -29,13 +29,22 @@ class NoticesTest {
     @Test fun `a request rings with who and what, and can only be denied from there`() {
         ring(Waiting("req_1", "agent_start", "grok", soon))
         val n = shown.single()
-        assertEquals("Grok wants to start an agent", n.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Grok bot wants to start an agent", n.extras.getString(Notification.EXTRA_TITLE))
         assertEquals(listOf("Read it", "Deny"), n.actions.map { it.title.toString() })
         assertEquals(Notification.VISIBILITY_PRIVATE, n.visibility)
         assertEquals("A request is waiting", n.publicVersion.extras.getString(Notification.EXTRA_TITLE))
         assertEquals(NotificationManager.IMPORTANCE_HIGH, manager.getNotificationChannel(n.channelId).importance)
         assertTrue(n.timeoutAfter in 1..60_000)
         assertTrue(n.contentIntent.isImmutable && n.actions.all { it.actionIntent.isImmutable })
+    }
+
+    @Test fun `the new kinds ring in plain words`() {
+        ring(Waiting("a", "agent_message", "@codex", soon), Waiting("b", "window_tool", "claude-code", soon), Waiting("c", "hook_on", "desktop", soon),
+            Waiting("d", "hook_off", "desktop", soon), Waiting("e", "agent_message", "grok", soon))
+        assertEquals(setOf("A Codex window you opened wants to send a message", "Claude Code wants to use a tool in a window you opened",
+            "The desktop app wants to add a hook to a settings file", "The desktop app wants to take a hook out of a settings file",
+            // Only @grok is Grok here. This is an agent that ccu started and somebody named grok.
+            "The agent grok wants to send a message"), shown.map { it.extras.getString(Notification.EXTRA_TITLE) }.toSet())
     }
 
     @Test fun `odd names are made safe, and expired requests don't ring`() {

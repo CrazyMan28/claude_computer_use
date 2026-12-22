@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -167,15 +167,14 @@ fun PairScreen(state: PairState, found: (String) -> Unit, back: () -> Unit, clos
         is PairState.Find -> Find(state, found, close)
         is PairState.Check -> Check(state, pair, back, fixFingerprint)
         is PairState.Other -> {
-            SignalMark(Signal.ASK, 72.dp)
+            Emblem(Glyph.PHONE, palette.you)
             Title("Approve it on your other phone")
             Body("A phone you already paired has to let this one in. Its screen shows a key. Only approve if it is exactly this one:")
-            Text(state.mark, color = palette.ink, style = MessageStyle.copy(fontSize = MaterialTheme.typography.headlineLarge.fontSize,
-                lineHeight = MaterialTheme.typography.headlineLarge.lineHeight))
+            Plate { Text(state.mark, color = palette.ink, style = MessageStyle.copy(fontSize = 26.sp, lineHeight = 34.sp)) }
             Body("Waiting. This page moves on by itself.", color = palette.soft)
         }
         is PairState.Done -> {
-            SignalMark(Signal.ALLOW, 72.dp)
+            Emblem(Glyph.OK, palette.ok)
             Title("Paired with ${state.label}")
             Body("Requests from your agents show up here, and only your fingerprint on this phone can approve them.")
             Reachable()
@@ -193,8 +192,8 @@ private fun Find(state: PairState.Find, found: (String) -> Unit, close: () -> Un
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { camera = it; refused = !it }
 
     Title("Pair with a computer")
-    Body("On the computer, open ccu, go to Setup and choose Pair a phone. Or run \"ccu pair-phone\". Tailscale has to be on, here and there.")
-    if (camera) Scanner(found, Modifier.fillMaxWidth().aspectRatio(1f).clip(MaterialTheme.shapes.small))
+    Body("On the computer, open ccu, go to Phones and show the QR code. Or run \"ccu pair-phone\". Tailscale has to be on, here and there.", color = palette.soft)
+    if (camera) Scanner(found, Modifier.fillMaxWidth().aspectRatio(1f).clip(MaterialTheme.shapes.medium))
     else {
         MainButton("Scan the code with the camera", {
             if (!refused) ask.launch(Manifest.permission.CAMERA)
@@ -204,9 +203,8 @@ private fun Find(state: PairState.Find, found: (String) -> Unit, close: () -> Un
     }
     state.problem?.let { Problem(it.text) }
     Heading("Or paste the link")
-    OutlinedTextField(link, { link = it.take(1000) }, Modifier.fillMaxWidth(), label = { Text("Link that starts with ccu://") },
-        maxLines = 4, textStyle = MessageStyle.copy(color = palette.ink),
-        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
+    Field(link, { link = it.take(1000) }, "Link that starts with ccu://", MessageStyle, maxLines = 4,
+        keys = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
     QuietButton("Use this link", { found(link) }, Modifier.fillMaxWidth(), enabled = link.isNotBlank())
     QuietButton("Close", close, Modifier.fillMaxWidth())
 }
@@ -218,18 +216,18 @@ private fun Check(state: PairState.Check, pair: (String, String) -> Unit, back: 
     Title("Pair with this computer?")
     Body("Only continue if you made this code on your own computer just now.")
     Plate {
-        Body("Address", color = palette.soft)
+        Small("Address")
         Text("${state.link.host}, port ${state.link.port}", color = palette.ink, style = MessageStyle)
-        Body("Certificate", color = palette.soft)
+        Small("Certificate")
         Text(state.link.pin.chunked(4).joinToString(" "), color = palette.ink, style = MessageStyle)
     }
-    OutlinedTextField(label, { label = it.take(40) }, Modifier.fillMaxWidth(), label = { Text("Name for this computer") }, singleLine = true)
-    OutlinedTextField(phone, { phone = it.take(60) }, Modifier.fillMaxWidth(), label = { Text("Name for this phone") }, singleLine = true)
+    Field(label, { label = it.take(40) }, "Name for this computer")
+    Field(phone, { phone = it.take(60) }, "Name for this phone")
     state.problem?.let {
         Problem(it.text)
         if (it.fix == Fix.FINGERPRINT) QuietButton(it.fix.label, fixFingerprint, Modifier.fillMaxWidth())
     }
     if (state.offline) LocalNetworkRow()
-    MainButton(if (state.busy) "Pairing" else "Pair", { pair(phone, label) }, Modifier.fillMaxWidth(), enabled = !state.busy)
+    MainButton(if (state.busy) "Pairing" else "Pair", { pair(phone, label) }, Modifier.fillMaxWidth(), enabled = !state.busy, tone = Tone.YES)
     QuietButton("Start over", back, Modifier.fillMaxWidth(), enabled = !state.busy)
 }
