@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -147,6 +147,7 @@ name = "claude-computer-use"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "cryptography" },
     { name = "dbus-fast", marker = "sys_platform == 'linux'" },
     { name = "evdev", marker = "sys_platform == 'linux'" },
     { name = "fastapi" },
@@ -168,6 +169,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", specifier = ">=44" },
     { name = "dbus-fast", marker = "sys_platform == 'linux'", specifier = ">=2.24" },
     { name = "evdev", marker = "sys_platform == 'linux'", specifier = ">=1.7" },
     { name = "fastapi", specifier = ">=0.115" },
