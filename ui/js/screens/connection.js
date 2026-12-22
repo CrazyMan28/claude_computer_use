@@ -27,7 +27,7 @@ export default function connection(c) {
     forgeKey(c, id),
     h('div', { class: 'two', key: 'cols' },
       h('div', { class: 'cl' }, grok ? [remote(c), screen(c), finding(c)] : [may, does, hooks(c, id)]),
-      h('div', { class: 'cl' }, grok ? [may, group('inbox', 'Who may message it', 'Nobody. Grok bot sends messages and never gets any.'), does, hooks(c, id)] : [mine.map((b) => inbox(c, b)), own(KINDS, id === 'claude-code' ? 'claude' : id) && hub && messaged(c, id, mine)])),
+      h('div', { class: 'cl' }, grok ? [may, group('inbox', 'Who may message it', 'Nobody. Grok bot sends messages and never gets any.'), does, hooks(c, id)] : [inbox(c, mine), own(KINDS, id === 'claude-code' ? 'claude' : id) && hub && messaged(c, id, mine)])),
   ];
 }
 

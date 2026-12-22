@@ -286,6 +286,8 @@ ul.plain li::marker { color: var(--faint); }
 .hk .hd { display: flex; align-items: baseline; gap: 12px; }
 .hk h2 { flex: 1 1 0; font-size: 18px; }
 .hk .pt { margin: 2px 0 10px; color: var(--dim); }
+.hk > .note { margin-bottom: 10px; }
+#h-nohooks { margin-bottom: 10px; }
 .hr { display: flex; flex-wrap: wrap; gap: 10px 14px; padding: 15px 0; border-top: 1px solid var(--line); }
 .hr .tx { flex: 1 1 0; display: flex; flex-direction: column; gap: 3px; }
 .hr .t0 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }

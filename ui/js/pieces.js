@@ -80,8 +80,14 @@ export const mayMessage = (c, a, title, about) => group('may', title, about, tar
   ? targets(c.st).map((b) => pairRow(c, a, b, Cap(toName(c.st, a, b)), !c.st.hub.agents[b]?.enabled && 'Turned off, so nobody can message it'))
   : h('p', { class: 'ab' }, 'There is no agent to message yet. ', !c.phone && h('a', { href: '#setup' }, 'Add one in Setup')));
 
-export const inbox = (c, b) => group(`inbox-${b}`, `Who may message ${nameOf(c.st, b)}`, null,
-  callers(c.st).map((a) => pairRow(c, a, b, whoName(c.st, a) === nameOf(c.st, b) ? `Another ${whoName(c.st, a)}` : whoName(c.st, a))));
+const senders = (c, b) => callers(c.st).map((a) => pairRow(c, a, b, whoName(c.st, a) === nameOf(c.st, b) ? `Another ${whoName(c.st, a)}` : whoName(c.st, a)));
+export function inbox(c, all) {
+  if (all.length < 3) return all.map((b) => group(`inbox-${b}`, `Who may message ${nameOf(c.st, b)}`, null, senders(c, b)));
+  return group('inbox', 'Who may message them', null, all.map((b) => {
+    const may = callers(c.st).filter((a) => pairMode(c.st, a, b) !== 'off').length, wait = callers(c.st).filter((a) => c.pending(`pair:${a}>${b}`)).length;
+    return h('details', { class: 'fold', key: b }, h('summary', {}, `${nameOf(c.st, b)}: ${may ? `${may} may` : 'nobody'}${wait ? `, ${wait} waiting for your phone` : ''}`), senders(c, b));
+  }));
+}
 
 // ---- what one connection may do on this computer
 

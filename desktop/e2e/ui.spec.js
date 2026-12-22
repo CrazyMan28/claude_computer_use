@@ -1264,6 +1264,10 @@ test('spacing that was missing', async ({ page }) => {
   await open(page, 'activity/run_done', 's=quiet');
   await button(page, 'See the changes').click();
   for (const c of ['.diff', '.output']) expect(await page.locator(c).evaluate((e) => parseFloat(getComputedStyle(e).marginTop)), c).toBe(12);
+  await open(page, 'hooks', 's=hookoff');
+  const gap = (from, to) => page.evaluate(([x, y]) => { const e = document.querySelector(x); return document.querySelector(y).getBoundingClientRect().top - e.getBoundingClientRect().bottom; }, [from, to]);
+  expect(await gap('.hk > .note', '.hk > .note ~ .hr')).toBeGreaterThanOrEqual(10);
+  expect(await gap('#h-nohooks', '#h-nohooks + *')).toBeGreaterThanOrEqual(10);
   await page.setViewportSize({ width: 900, height: 800 });
   await open(page, 'permissions', 's=long');
   const name = page.locator('.gd tbody th').first(), x = (await name.boundingBox()).x;
@@ -1320,6 +1324,19 @@ test('after a Deny the focus goes to the next request, not to Hide', async ({ pa
   await page.keyboard.press('Enter');
   await expect(rows.first()).toContainText('Not waiting any more');
   await expect(rows.nth(1).getByRole('button').first()).toBeFocused();
+});
+
+test('an app with many agents has one short list of who may message them', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, 'connections/codex', 's=long');
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThan(1900);
+  const s = region(page, 'Who may message them'), all = s.locator('summary');
+  await expect(all).toHaveText(['Codex for the accounting department: 2 may', 'Codex (personal): 2 may', 'Codex number 3: nobody', 'Codex number 4: nobody', 'Codex number 5: nobody', 'Codex number 6: nobody']);
+  await all.nth(2).click();
+  await choice(page, 'Claude Code to Codex number 3', 'Ask me').click();
+  await expect(all.nth(2)).toHaveText('Codex number 3: nobody, 1 waiting for your phone'); // also when it is folded again
+  await open(page, 'connections/codex', 's=quiet');
+  await expect(region(page, 'Who may message Codex (work)')).toBeVisible(); // two are short enough
 });
 
 // ---- keyboard
