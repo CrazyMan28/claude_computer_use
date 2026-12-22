@@ -130,6 +130,27 @@ test('a waiting change still shows after a reload of the page', async ({ page })
   await expect(choice(page, 'Grok bot to Codex (work)', 'Ask me')).toBeDisabled(); // it is asked for already
 });
 
+test('pressing the choice that counts now takes back the looser one that waits', async ({ page }) => {
+  await open(page, 'permissions', 's=quiet');
+  await button(page, 'Grok bot to Codex (work): Off').click();
+  await choice(page, 'Grok bot to Codex (work)', 'Ask me').click();
+  await expect(choice(page, 'Grok bot to Codex (work)', 'Ask me')).toHaveClass(/wt/);
+  await choice(page, 'Grok bot to Codex (work)', 'Off').click();
+  await expect(choice(page, 'Grok bot to Codex (work)', 'Ask me')).not.toHaveClass(/wt/);
+  await expect(page.getByText('Nothing is waiting for you')).toBeVisible();
+  await expect(choice(page, 'Grok bot to Codex (work)', 'Off')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('pressed before the server has answered, it counts too', async ({ page }) => {
+  await phone(page, 'modes', 's=quiet');
+  const [ask, off] = ['Ask me', 'Off'].map((m) => choice(page, 'Grok bot to Codex (work)', m));
+  const both = [await ask.elementHandle(), await off.elementHandle()];
+  await page.evaluate((els) => els.forEach((el) => el.click()), both); // in one go, so nothing can answer in between
+  await expect.poll(() => dev(page, () => ccuDev.calls.filter((c) => JSON.stringify(c).includes('/v1/change')).length)).toBe(2);
+  await expect.poll(() => dev(page, () => ccuDev.state.requests.length)).toBe(0);
+  await expect(ask).not.toHaveClass(/wt/);
+});
+
 // ---- Connections
 
 test('the picture has one line per rule, and each leads to that rule', async ({ page }) => {

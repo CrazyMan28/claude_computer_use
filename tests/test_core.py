@@ -174,6 +174,19 @@ def test_turning_a_rule_down_ends_a_looser_change_to_it_that_waits(core, phone, 
     assert core.waiting() == [] and core.outcome(r["id"]) == "voided"
 
 
+@pytest.mark.parametrize("looser,again", [
+    ({"op": "pair_set", "caller": "codex", "target": "claude", "mode": "ask"}, {"op": "pair_set", "caller": "codex", "target": "claude", "mode": "off"}),
+    ({"op": "talk_set", "sender": "@codex", "receiver": "@claude-code", "mode": "allow"}, {"op": "talk_set", "sender": "@codex", "receiver": "@claude-code", "mode": "off"}),
+    ({"op": "hub", "enabled": True}, {"op": "hub", "enabled": False}),
+])
+def test_asking_again_for_what_is_there_now_takes_a_waiting_change_back(core, phone, looser, again):
+    r, other = core.change("desktop", looser), core.change("desktop", {"op": "limits", "runs": 4})
+    before = policy.load_policy()
+    assert core.change("desktop", again) == {"status": "done"}
+    assert core.outcome(r["id"]) == "voided" and core.outcome(other["id"]) == "awaiting_approval"
+    assert policy.load_policy() == before
+
+
 def test_connecting_something_new_still_waits_after_an_unrelated_change(core, phone):
     r = core.change("cli", {"op": "client_add", "name": "scout", "token_sha256": "1" * 64})
     core.change("desktop", {"op": "limits", "runs": 1})

@@ -8,6 +8,7 @@ them.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import threading
 from typing import Any, Callable, Optional
@@ -67,7 +68,8 @@ class Core:
 
     def request(self, *, kind: str, actor: str, target: str, message: str, ttl: float,
                 on_done: Callable[[str], None], project: str = "", limits: dict | None = None,
-                still: Callable[[], bool] = lambda: False, shown: dict | None = None) -> str:
+                still: Callable[[], bool] = lambda: False, shown: dict | None = None,
+                ops: list | None = None) -> str:
         """Ask the phone. ``on_done`` gets approved, denied, voided or expired, once.
 
         For "approved" it runs before the request counts as resolved, and may
@@ -80,7 +82,7 @@ class Core:
                 limits=limits or {}, policy_revision=policy.revision(), ttl=ttl)
             self._info[req.id] = {"id": req.id, "raw": req.raw, "expires": req.expires,
                                   "kind": kind, "actor": actor, "target": target, "on_done": on_done,
-                                  "still": still, "shown": shown or {}, "project": project}
+                                  "still": still, "shown": shown or {}, "project": project, "ops": ops}
         self.notify()
         return req.id
 
@@ -203,6 +205,17 @@ class Core:
         policy.validate(new)
         return new, changes.loosenings(now, new), changes.touched(now, new)
 
+    def _undone(self, asked: list, ops: list) -> bool:
+        """Whether these edits take back a part of what a waiting change asks for, even if nothing changes today."""
+        try:
+            new, _, places = self._planned(asked)
+            after = copy.deepcopy(new)
+            for op in ops:
+                changes.apply(after, op)
+        except ValueError:
+            return True
+        return any(a[:len(b)] == b[:len(a)] for a in places for b in changes.touched(new, after))
+
     def change(self, actor: str, body: dict, first: Callable[[], None] = lambda: None, note: str = "") -> dict:
         """One operation, or ``{"changes": [...]}``: all or nothing, with one approval.
 
@@ -225,7 +238,10 @@ class Core:
             what = str(ops[0]["op"]) if len(ops) == 1 else f"{len(ops)} changes"
             if not loosens:
                 first()
+                undone = [rid for rid, i in self._info.items() if i["ops"] and self._undone(i["ops"], ops)]
                 policy.save_policy(new)
+                for rid in undone:
+                    self.withdraw(rid)
                 self._permissions_changed()
                 audit.record(actor, "change", "done", what, body)
                 self.notify()
@@ -251,7 +267,7 @@ class Core:
             try:
                 rid = self.request(kind="change", actor=actor, target=what, ttl=CHANGE_TTL,
                                    limits={"changes": len(loosens)},
-                                   message="\n".join([*loosens, *([note] if note else [])]), on_done=done, still=still, shown=shown)
+                                   message="\n".join([*loosens, *([note] if note else [])]), on_done=done, still=still, shown=shown, ops=ops)
             except ApprovalError as exc:
                 raise CoreError(str(exc)) from None
             return {"status": "awaiting_approval", "id": rid}

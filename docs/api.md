@@ -213,3 +213,4 @@ for tools `default`), `client_remove {name}` (and what it could start), `hub {en
 `pair_set {caller, target, mode: off, ask or allow}`, `limits {runs?, minutes?, messages?}`,
 `talk_set {sender, receiver, mode: off, ask or allow}`, `window_rules {app, read?, change?, run?}` (allow, ask or deny),
 `reduced_protection {on}`. The server decides what needs approval; the UI never guesses.
+A change that needs no approval ends every waiting one it contradicts, even if it sets what is set already.

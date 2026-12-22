@@ -77,16 +77,28 @@ Each run has a time limit and a limit on how many can run at once. **Stop everyt
 
 ### Install the Android app
 
-It needs Android 9 or newer. There is no download yet, so you build it once from this repo. That takes JDK 17 or newer and the Android SDK, and Android Studio brings both:
+It needs Android 9 or newer. There is no download yet, so you build it once from this repo. That takes JDK 17 or newer and the Android SDK, and Android Studio brings both.
+
+First make your own signing key, once. `keytool` comes with the JDK and asks for a password. Type the same one into the file:
+
+```powershell
+mkdir "$HOME\.ccu-android-signing"
+keytool -genkeypair -keystore "$HOME\.ccu-android-signing\ccu.p12" -alias ccu -keyalg EC -groupname secp256r1 -validity 10000 -dname CN=ccu
+"storeFile=ccu.p12", "keyAlias=ccu", "storePassword=YOUR PASSWORD", "keyPassword=YOUR PASSWORD" | Set-Content "$HOME\.ccu-android-signing\signing.properties"
+```
+
+Then build the app, now and for every update:
 
 ```powershell
 cd android
-.\gradlew.bat assembleDebug
+.\gradlew.bat assembleRelease
 ```
 
-Copy `android/app/build/outputs/apk/debug/app-debug.apk` to your phone and open it there. Android asks once whether that app may install others. With a cable and USB debugging, `adb install -r app/build/outputs/apk/debug/app-debug.apk` does the same.
+Copy `android/app/build/outputs/apk/release/app-release.apk` to your phone and open it there. Android asks once whether that app may install others. With a cable and USB debugging, `adb install -r app/build/outputs/apk/release/app-release.apk` does the same. Don't put the debug build on your phone: with a cable, others could look inside it.
 
-Build updates on the same computer. Android refuses an update signed with another key, and removing the app to get around that also removes its keys, so you would have to pair again.
+Keep a copy of the `.ccu-android-signing` folder somewhere safe. Android refuses an update signed with another key, and removing the app to get around that also removes its keys, so you would have to pair again.
+
+After the phone restarts, unlock it once. Until then Android keeps the app's files locked, and no request can ring.
 
 ### Grok
 

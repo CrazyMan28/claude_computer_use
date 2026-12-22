@@ -19,6 +19,10 @@ import java.security.UnrecoverableKeyException
 import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 
+/** An emulator has no key hardware, so a debug build may do without it there. A real phone never may. */
+internal fun hardwareOrEmulator(inHardware: Boolean, debug: Boolean, machine: String) =
+    inHardware || debug && machine in setOf("ranchu", "goldfish")
+
 /** The keys can't be used any more, or can't be made. The message is plain words. */
 class KeyProblem(message: String, cause: Throwable? = null) : Exception(message, cause)
 
@@ -124,7 +128,7 @@ class KeyVault {
         } else {
             info.userAuthenticationValidityDurationSeconds <= 0
         }
-        val hardware = info.isUserAuthenticationRequirementEnforcedBySecureHardware || BuildConfig.DEBUG // emulators have none
+        val hardware = hardwareOrEmulator(info.isUserAuthenticationRequirementEnforcedBySecureHardware, BuildConfig.DEBUG, Build.HARDWARE)
         if (!info.isUserAuthenticationRequired || !info.isInvalidatedByBiometricEnrollment || !perUse || !hardware) {
             throw KeyProblem("This phone can't protect an approval key with your fingerprint in hardware, so it can't be used for approving.")
         }

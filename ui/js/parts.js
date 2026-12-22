@@ -63,11 +63,12 @@ export function toggle(c, { key, label, on, flip }) {
   });
 }
 
-/** Off, ask or allow. The pressed one is always what the server says, the dotted one what waits for the phone. */
+/** Off, ask or allow. The pressed one is always what the server says, the dotted one what waits for the phone.
+ * Pressing the pressed one takes back what waits, or is still on its way. */
 export function modes(c, { key, label, mode, pick, modes: list = MODES }) {
   const p = key && c.pending(key);
   return h('div', { class: 'mg', role: 'group', 'aria-label': label, key: `mg-${key || label}` }, list.map((m) => h('button', {
-    class: `m ${m}${m === mode ? ' on' : p?.mode === m ? ' wt' : ''}`, 'aria-pressed': String(m === mode), disabled: c.offline || blocked(m, mode, p), on: { click: () => { if (m !== mode) pick(m); } },
+    class: `m ${m}${m === mode ? ' on' : p?.mode === m ? ' wt' : ''}`, 'aria-pressed': String(m === mode), disabled: c.offline || blocked(m, mode, p), on: { click: () => { if (m !== mode || p || c.s.busy.has(key)) pick(m); } },
   }, glyph(m), WORD[m])));
 }
 
