@@ -423,7 +423,7 @@ test('Forge gets an address and a key to paste, shown once', async ({ page }) =>
   await expect(s).toContainText('http://127.0.0.1:8830/mcp');
   await s.getByRole('button', { name: 'Copy the key' }).click();
   await s.getByRole('button', { name: 'Copy the address' }).click();
-  expect(await dev(page, () => ccuDev.copied)).toEqual(['example-key-not-real', 'http://127.0.0.1:8830/mcp']);
+  await expect.poll(() => dev(page, () => ccuDev.copied)).toEqual(['example-key-not-real', 'http://127.0.0.1:8830/mcp']);
   await s.getByRole('button', { name: 'I have pasted both' }).click();
   await expect(page.locator('main')).not.toContainText('example-key-not-real');
   await open(page, 'setup', 'platform=phone');
@@ -444,7 +444,7 @@ test('Setup starts with what to do next, and goes away when it is done', async (
   await expect(s.getByRole('listitem')).toHaveCount(5);
   await expect(s.getByRole('listitem').nth(1)).toContainText('ccu isolate');
   await s.getByRole('button', { name: 'Copy the command' }).click();
-  expect(await dev(page, () => ccuDev.copied)).toEqual(['ccu isolate']);
+  await expect.poll(() => dev(page, () => ccuDev.copied)).toEqual(['ccu isolate']);
   await expect(s.getByText('Copied')).toBeVisible();
   await s.getByRole('button', { name: 'Pair a phone' }).click();
   await expect(page.getByRole('img', { name: 'Pairing code' })).toBeVisible();
@@ -469,7 +469,7 @@ test('tools: a command in the text can be copied, optional apps are not a proble
   await expect(forge.getByText('Not connected')).toHaveCount(1);
   await expect(page.locator('.tool').filter({ hasText: 'Chrome extension' })).not.toContainText('Not installed');
   await forge.getByRole('button', { name: 'Copy the command' }).click();
-  expect(await dev(page, () => ccuDev.copied)).toEqual(['ccu pair-forge <link>']);
+  await expect.poll(() => dev(page, () => ccuDev.copied)).toEqual(['ccu pair-forge <link>']);
   await expect(page.getByText('Not on this computer: Codex app, Grok.')).toBeVisible();
   await open(page, 'setup', 's=first');
   await page.locator('.tool').filter({ hasText: 'Claude Code' }).getByRole('button', { name: 'Add to ccu' }).click();
@@ -592,7 +592,7 @@ test("Grok's address can be copied, and is not called an MCP server", async ({ p
     const s = region(page, 'Remote access for Grok');
     await expect(s).not.toContainText('MCP');
     await s.getByRole('button', { name: 'Copy the address' }).click();
-    expect(await dev(page, () => ccuDev.copied)).toEqual(['https://desk.tail1234.ts.net/mcp']);
+    await expect.poll(() => dev(page, () => ccuDev.copied)).toEqual(['https://desk.tail1234.ts.net/mcp']);
   }
 });
 
