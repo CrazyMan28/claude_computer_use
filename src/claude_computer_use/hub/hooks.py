@@ -22,7 +22,6 @@ APPS = {"claude-code": "Claude Code", "codex": "Codex"}
 EVENTS = {"check": ("PreToolUse",), "messages": ("SessionStart", "UserPromptSubmit", "Stop")}
 LABELS = {"check": "Permission check", "messages": "Incoming messages"}
 CHECK_SECONDS, SHOW_SECONDS, WAIT_SECONDS = 90, 15, 24 * 3600
-_OURS = re.compile(r"(?:^|[\\/\"'\s])ccu-hook(?:\.exe)?(?:[\"'\s]|$)|claude_computer_use\.hook\b")
 _asked: dict[tuple[str, str], str] = {}
 ran: dict[tuple[str, str], float] = {}  # when each last ran, since ccu started
 
@@ -35,7 +34,8 @@ def file_of(app: str) -> Path:
 
 def command() -> list[str]:
     exe = Path(sys.executable).with_name("ccu-hook.exe" if sys.platform == "win32" else "ccu-hook")
-    return [str(exe)] if exe.is_file() else [sys.executable, "-m", "claude_computer_use.hook"]
+    # -P: or Python would take modules from the folder that is open in the app.
+    return [str(exe)] if exe.is_file() else [sys.executable, "-P", "-m", "claude_computer_use.hook"]
 
 
 def _line(argv: list[str]) -> str:
@@ -80,7 +80,10 @@ def _strict(pairs: list) -> dict:
 def _read(app: str) -> tuple[bytes, dict]:
     path = file_of(app)
     raw = path.read_bytes() if path.exists() else b""
-    data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_strict) if raw.strip() else {}
+    try:
+        data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_strict) if raw.strip() else {}
+    except RecursionError:
+        raise ValueError("it has too many levels") from None
     if not isinstance(data, dict):
         raise ValueError("it is not a set of settings")
     groups = data.get("hooks", {})
@@ -92,8 +95,21 @@ def _read(app: str) -> tuple[bytes, dict]:
     return raw, data
 
 
+def _words(h: dict) -> list[str]:
+    """The program and what it is given, as far as that is text."""
+    command, args = h.get("command"), h.get("args")
+    if not isinstance(command, str):
+        return []
+    if isinstance(args, list):
+        return [command, *(a for a in args if isinstance(a, str))]
+    command = re.sub(r"""^(?:\s*\w+=(?:"[^"]*"|'[^']*'|\S*))+""", "", command)  # KEY=value before it
+    return [a or b for a, b in re.findall(r'"([^"]+)"|(\S+)', command)]
+
+
 def _is_ours(h: dict) -> bool:
-    return bool(_OURS.search(" ".join([str(h.get("command", "")), *map(str, h.get("args") or [])])))
+    words = _words(h)
+    name = re.split(r"[\\/]", words[0])[-1].lower() if words else ""
+    return name in ("ccu-hook", "ccu-hook.exe") or (name.startswith("python") and "claude_computer_use.hook" in words[1:4])
 
 
 def _without(data: dict, hook: Optional[str] = None) -> dict:
@@ -138,23 +154,37 @@ def _write(app: str, hook: str, on: bool) -> None:
             raise ValueError("something else would change")
         text = raw.decode("utf-8-sig")
         indent = re.search(r"\n([ \t]+)\"", text)
-        body = json.dumps(new, indent=indent[1] if indent else 2, ensure_ascii=False) + "\n"
+        body = json.dumps(new, indent=indent[1] if indent else 2, ensure_ascii=False, allow_nan=False) + "\n"
         if "\r\n" in text:
             body = body.replace("\n", "\r\n")
         path.parent.mkdir(parents=True, exist_ok=True)
-        if raw:
-            _save(path.with_name(f"{path.name}.ccu-backup-{time.strftime('%Y%m%d-%H%M%S')}"), raw)
         tmp = path.with_name(f"{path.name}.ccu")
         _save(tmp, body.encode("utf-8"))
+        if (path.read_bytes() if path.exists() else b"") != raw:
+            tmp.unlink()
+            raise ValueError("another program changed it just now. Try again")
+        if raw:
+            _keep(path, raw)
         os.replace(tmp, path)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise CoreError(f"{APPS[app]}'s settings were left alone, because {path} could not be edited safely: {exc}") from None
 
 
-def _save(path: Path, data: bytes) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600)
+def _save(path: Path, data: bytes, how: int = os.O_TRUNC) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | how | getattr(os, "O_BINARY", 0), 0o600)
     with os.fdopen(fd, "wb") as f:
         f.write(data)
+
+
+def _keep(path: Path, raw: bytes) -> None:
+    """A copy of the file as it was, which never takes the place of an earlier one."""
+    name = f"{path.name}.ccu-backup-{time.strftime('%Y%m%d-%H%M%S')}"
+    for n in range(1, 100):
+        try:
+            return _save(path.with_name(name if n == 1 else f"{name}-{n}"), raw, os.O_EXCL)
+        except FileExistsError:
+            pass
+    raise ValueError("no copy of it could be saved")
 
 
 # ------------------------------------------------------------------ for the apps
@@ -165,12 +195,15 @@ def _ours(data: dict, hook: str) -> dict[str, list[dict]]:
 
 def _label(h: dict) -> str:
     """The name of someone else's program. Never its arguments: they may hold a key."""
-    words = [str(h.get("command", "")), *map(str, h.get("args") or [])] if h.get("args") else \
-        [a or b for a, b in re.findall(r'"([^"]+)"|(\S+)', str(h.get("command", "")))]
-    names = [re.split(r"[\\/]", w)[-1] for w in words]
+    names = [re.split(r"[\\/]", w)[-1] for w in _words(h)]
     script = next((n for n in names if re.fullmatch(r"[\w.-]+\.(?:[cm]?[jt]s|py|ps1|sh|rb|exe|cmd|bat)", n)
                    and not re.fullmatch(r"(?:node|python3?|pwsh|powershell|bash|cmd)\.exe", n, re.I)), None)
-    return (script or (names[0] if names else "") or str(h.get("type", "hook")))[:40]
+    program = names[0] if names and re.fullmatch(r"[\w. +-]+", names[0]) else ""
+    return (script or program or _plain(h.get("type", "hook")))[:40]
+
+
+def _plain(text) -> str:
+    return re.sub(r"[^\w. :-]", "", str(text))[:40]
 
 
 def state(core: Core) -> list[dict]:
@@ -181,6 +214,8 @@ def state(core: Core) -> list[dict]:
             data = _read(app)[1]
         except (OSError, ValueError) as exc:
             problem = f"ccu can't read this file: {exc}"
+        if data.get("disableAllHooks"):
+            problem = "This file switches all hooks off (disableAllHooks), so none of these run"
         ours = []
         for hook, events in EVENTS.items():
             have = _ours(data, hook)
@@ -193,8 +228,8 @@ def state(core: Core) -> list[dict]:
         for event, groups in data.get("hooks", {}).items():
             for h in [h for g in groups for h in g["hooks"] if not _is_ours(h)]:
                 events_ = others.setdefault(_label(h), [])
-                if event not in events_:
-                    events_.append(event)
+                if _plain(event) not in events_:
+                    events_.append(_plain(event))
         out.append({"app": app, "label": label, "found": path.parent.is_dir(), "file": str(path), "problem": problem,
                     "ours": ours, "others": [{"name": n, "events": e} for n, e in others.items()]})
     return out
@@ -226,8 +261,11 @@ def change(core: Core, actor: str, app, hook, on) -> dict:
         _read(app)  # find out now, not after the owner approved
     except (OSError, ValueError) as exc:
         raise CoreError(f"{APPS[app]}'s settings were left alone, because {file_of(app)} can't be edited safely: {exc}") from None
-    rules = policy.load_policy()["hub"]["windows"][app]
-    holds = {k: v for k, v in rules.items() if v != "allow"}
+
+    def holding() -> dict:
+        return {k: v for k, v in policy.load_policy()["hub"]["windows"][app].items() if v != "allow"}
+
+    holds = holding()
     if not on and not (hook == "check" and holds and any(_ours(_read(app)[1], hook).values())):
         _write(app, hook, False)
         core.notify()
@@ -244,10 +282,12 @@ def change(core: Core, actor: str, app, hook, on) -> dict:
 
     def done(outcome: str) -> None:
         if outcome == "approved":
+            if on and not policy.policy_file().exists():  # the hook goes by it while ccu isn't running
+                policy.save_policy(policy.load_policy())
             _write(app, hook, on)
 
     rid = _asked[(app, hook)] = core.request(kind="hook_on" if on else "hook_off", actor=actor, target=f"{app}/{hook}",
-                                             message=text, ttl=600, on_done=done, still=lambda: True)
+                                             message=text, ttl=600, on_done=done, still=lambda: on or holding() == holds)
     return {"status": "awaiting_approval", "id": rid}
 
 

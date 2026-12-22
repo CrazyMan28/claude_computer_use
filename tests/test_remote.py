@@ -385,7 +385,8 @@ def test_grok_gets_hub_tools_with_its_own_name_and_never_more(rig, monkeypatch):
     on(rig)
     g = connect(rig)
     assert json.loads(rig.call(g, "agent_list", {})["content"][0]["text"]) == {"ok": 1}
-    assert seen == [("agent_list", {})]
+    assert json.loads(rig.call(g, "message_peers", {})["content"][0]["text"]) == {"ok": 1}
+    assert seen == [("agent_list", {}), ("message_peers", {})]
     for tool in ("desktop_screenshot", "type_text", "browser_eval", "nope"):
         with pytest.raises(coremod.CoreError):
             rig.call(g, tool, {})

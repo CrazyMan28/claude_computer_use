@@ -16,6 +16,7 @@ from claude_computer_use.hub.common import HubError
 from claude_computer_use.hub.talk import WINDOW_ROOM, Message, Talk, Window
 from claude_computer_use.security import audit, policy
 from claude_computer_use.security.changes import WINDOWS
+from claude_computer_use.security.tiers import CONTROL_TOOLS, DANGEROUS_TOOLS, READ_TOOLS
 
 EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
 MAX_WINDOWS = 100
@@ -24,21 +25,41 @@ QUIET, SILENT = 90, 2 * 3600  # seconds after which a window that was heard wait
 # What the apps' own tools do. Whatever isn't here counts as running something.
 _KINDS = {"read": {"Read", "Glob", "Grep", "LS", "NotebookRead", "LSP", "view_image"},
           "change": {"Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"}}
-# These do nothing by themselves: what they lead to is asked about on its own.
+# These do nothing. Skills and agents aren't here: a skill can hold commands that run while it loads, which
+# no check hears about, and an agent's file can name a program that starts with it.
 _NOTHING = {"TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode",
-            "Skill", "ToolSearch", "Agent", "Task", "update_plan", "spawn_agent"}
+            "ToolSearch", "update_plan"}
+CCU = "mcp__ccu__"
+# These have rules of their own, under Agents and Messages.
+HUB_TOOLS = {"agent_profiles", "agent_start", "agent_send", "agent_status", "agent_output", "agent_diff", "agent_stop",
+             "agent_list", "message_peers", "message_send"}
 
 
-def kind_of(tool: str) -> Optional[str]:
-    """read, change or run; None for what needs no rule. ccu's own tools ask ccu anyway."""
-    if tool in _NOTHING or tool.startswith("mcp__ccu__"):
+def _of_ccu(pol: dict, app: str, tool: str) -> Optional[str]:
+    """For a tool on the screen or in Chrome that ccu offers itself. Where ccu asks or refuses, it does so once."""
+    if policy.decide(app, tool, pol)[0] != "allow":
         return None
+    return "read" if tool in READ_TOOLS else "run"
+
+
+def kind_of(pol: dict, app: str, tool: str, source: str = "") -> Optional[str]:
+    """read, change or run; None for what needs no rule here.
+
+    ``source`` is where the app's settings name the tool's server, if the app says so. ccu's is the user's own."""
+    if tool in _NOTHING:
+        return None
+    if tool.startswith(CCU) and source in ("", "user"):  # or a project has its own server with that name
+        name = tool.removeprefix(CCU)
+        if name in HUB_TOOLS:
+            return None
+        if name in READ_TOOLS | CONTROL_TOOLS | DANGEROUS_TOOLS:
+            return _of_ccu(pol, app, name)
     return next((k for k, tools in _KINDS.items() if tool in tools), "run")
 
 
-def decide(pol: dict, app: str, tool: str) -> tuple[str, str]:
+def decide(pol: dict, app: str, tool: str, source: str = "") -> tuple[str, str]:
     """(allow, ask or deny, why)"""
-    kind = kind_of(tool)
+    kind = kind_of(pol, app, tool, source)
     if kind is None:
         return "allow", ""
     if pol.get("kill_switch"):
@@ -90,7 +111,7 @@ class Windows:
 
     def _take(self, w: Window) -> str:
         try:
-            self.talk._check(f"@{w.app}")
+            self.talk._check(f"@{w.app}", writes=False)
         except HubError:
             return ""
         return self.talk.take(w, WINDOW_ROOM)
@@ -125,16 +146,16 @@ class Windows:
         self.core.notify()
         return {"context": text}
 
-    async def check(self, app: str, session: str, cwd: str, tool: str, args) -> dict:
+    async def check(self, app: str, session: str, cwd: str, tool: str, args, source: str = "") -> dict:
         """Whether an app may use one of its own tools. Nothing means: carry on as usual."""
         with self.talk.b._lock:
             self._window(app, session, cwd)
-        rule, why = decide(policy.load_policy(), app, tool)
+        rule, why = decide(policy.load_policy(), app, tool, source)
         if rule == "ask":
             answer = await self.core.ask(
                 app, tool, args, policy.load_policy(), kind="window_tool", project=audit.clean(cwd)[:300],
-                still=lambda: decide(policy.load_policy(), app, tool)[0] == "ask")
-            if answer == "approved" and decide(policy.load_policy(), app, tool)[0] != "deny":
+                still=lambda: decide(policy.load_policy(), app, tool, source)[0] == "ask")
+            if answer == "approved" and decide(policy.load_policy(), app, tool, source)[0] != "deny":
                 audit.record(app, tool, "approved", answer, {"folder": cwd})
                 return {"decision": "allow", "reason": "approved on the phone"}
             why = f"ccu's owner did not approve this: {answer}"

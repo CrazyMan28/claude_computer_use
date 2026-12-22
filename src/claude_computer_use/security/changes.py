@@ -308,6 +308,11 @@ def _who(name: str) -> str:
     return WINDOWS.get(name[1:], "Grok") if name.startswith("@") else name
 
 
+def _talk(key: str, mode: str) -> str:
+    a, b = key.split(">")
+    return f"Let {_who(a)} message {_who(b)} " + ("after you approve each time" if mode == "ask" else "WITHOUT asking you")
+
+
 def _hub(old: dict, new: dict) -> list[str]:
     out = []
     if new.get("enabled") and not old.get("enabled"):
@@ -332,9 +337,7 @@ def _hub(old: dict, new: dict) -> list[str]:
             out.append(_pair(pair, mode))
     for key, mode in new["talk"].items():
         if MODES.index(mode) > MODES.index(old["talk"].get(key, "off")):
-            a, b = key.split(">")
-            out.append(f"Let {_who(a)} message {_who(b)} "
-                       + ("after you approve each time" if mode == "ask" else "WITHOUT asking you"))
+            out.append(_talk(key, mode))
     for app, label in WINDOWS.items():
         for k, what in OWN_TOOLS.items():
             a, b = old["windows"][app].get(k), new["windows"][app].get(k)
@@ -359,6 +362,8 @@ def loosenings(old: dict, new: dict) -> list[str]:
         if before is None:  # pairs that were waiting for it
             out += [_pair(p, m) for p, m in new["hub"]["pairs"].items()
                     if p.startswith(f"{name}>") and old["hub"]["pairs"].get(p) == m]
+            out += [_talk(k, m) for k, m in new["hub"]["talk"].items()
+                    if k.startswith(f"@{name}>") and old["hub"]["talk"].get(k) == m]
     for key, what in (("allowed_networks", "Accept connections from"),
                       ("allowed_hosts", "Accept the host name")):
         out += [f"{what} {v}" for v in (new.get(key) or []) if v not in (old.get(key) or [])]

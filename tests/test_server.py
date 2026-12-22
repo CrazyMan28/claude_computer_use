@@ -173,6 +173,23 @@ def test_a_host_header_is_a_name_and_a_number(client, path, host):
     assert client.get(path, headers={"Host": host}).status_code == 421
 
 
+def test_a_run_cannot_fill_up_the_sessions_of_everyone_else(client, monkeypatch):
+    from claude_computer_use import server
+    from claude_computer_use.hub import service
+
+    monkeypatch.setattr(service.get_broker().talk, "run_of", lambda key: object() if key == "ccur_x" else None)
+    open_ = server.mcp.session_manager._server_instances
+    before, key = len(open_), dict(MCP_HEADERS, Authorization="Bearer ccur_x")
+    hello = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "x", "version": "1"}}
+    for _ in range(5):
+        r = _rpc(client, "initialize", hello, token="ccur_x")
+        assert r.status_code == 200 and "mcp-session-id" not in r.headers
+    r = _rpc(client, "tools/list", token="ccur_x")
+    assert {t["name"] for t in _payload(r)["result"]["tools"]} == {"message_peers", "message_send"}
+    assert len(open_) == before
+    assert client.get("/mcp", headers=key).status_code == 405  # a stream that would stay open
+
+
 @pytest.mark.parametrize("path,role", [("/hub/v1/config", "hub"), ("/runner/v1/poll", "runner"), ("/v1/state", "desktop")])
 def test_a_web_page_is_refused_even_with_the_right_token(client, path, role):
     for origin, status in (({}, 200), ({"Origin": "https://evil.example"}, 403)):

@@ -18,19 +18,20 @@ DOWN_FOR = 300  # seconds the waiting hook keeps trying while ccu is away
 
 
 def _post(path: str, body: dict, timeout: float) -> dict:
-    cfg = config.load_config()
-    status, raw = proof.ask(int(cfg["port"]), config.role_token("hook"), "POST", path, json.dumps(body).encode(), timeout)
+    cfg = config.saved()
+    status, raw = proof.ask(int(cfg["port"]), str(cfg.get("hook_token") or ""), "POST", path, json.dumps(body).encode(), timeout)
     if status != 200:
         raise ConnectionError(f"ccu answered {status}")
     return json.loads(raw)
 
 
-def _without_ccu(app: str, tool: str) -> tuple[str, str]:
+def _without_ccu(app: str, tool: str, source: str) -> tuple[str, str]:
     try:
         from claude_computer_use.hub.windows import decide
         from claude_computer_use.security import policy
 
-        rule, why = decide(policy.load_policy(), app, tool)
+        policy.policy_file().stat()  # no rules is not the same as rules that allow everything
+        rule, why = decide(policy.load_policy(), app, tool, source)
         return rule, why or "ccu isn't running, so your owner's phone can't be asked"
     except Exception:  # noqa: BLE001 - not knowing the rules is a no
         return "deny", "ccu isn't running and its rules can't be read"
@@ -41,12 +42,13 @@ def _own(event: str, **fields) -> str:
 
 
 def _check(app: str, data: dict, who: dict, post: Callable) -> tuple[int, str, str]:
-    tool = str(data.get("tool_name", ""))
+    tool, server = str(data.get("tool_name", "")), data.get("mcp_server")
+    source = str(server.get("source") or "") if isinstance(server, dict) else ""
     try:
-        got = post("/hook/v1/check", {**who, "tool": tool, "input": data.get("tool_input")}, 80)
+        got = post("/hook/v1/check", {**who, "tool": tool, "input": data.get("tool_input"), "source": source}, 80)
         decision, why = got.get("decision", "allow" if got == {} else "deny"), got.get("reason", "ccu said no")
     except Exception:  # noqa: BLE001 - whatever went wrong, ccu didn't say yes
-        got, (decision, why) = {}, _without_ccu(app, tool)
+        got, (decision, why) = {}, _without_ccu(app, tool, source)
     if decision == "allow" and not got:  # nothing to add: the app's own rules go on as usual
         return 0, "", ""
     return 0, _own("PreToolUse", permissionDecision="allow" if decision == "allow" else "deny", permissionDecisionReason=why), ""

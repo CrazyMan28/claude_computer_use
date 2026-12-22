@@ -134,7 +134,8 @@ class Claude(Adapter):
 
     @staticmethod
     def env(home: Path) -> dict[str, str]:
-        return {}
+        # Or "@" and a path in another agent's message would put that file in front of this one, unasked.
+        return {"CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"}
 
     def begin(self, message: str) -> None:
         self.text(message)

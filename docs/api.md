@@ -97,7 +97,7 @@ a sender. The server refuses anything else:
 - Two runs can talk only if the same app started both. An agent that ccu started still can't start others.
 
 `limits.messages` (1 to 100) is how many messages one run may send, and how many one window takes before its owner types
-in it again. A window gets messages only while its `messages` hook is installed. After ccu was stopped or updated, a Claude
+in it again. In an hour a window takes at most three times as many. A window gets messages only while its `messages` hook is installed. After ccu was stopped or updated, a Claude
 Code window that sits idle can be woken again once it has finished its next turn.
 
 ## State
@@ -160,7 +160,7 @@ Request `raw` is UTF-8 JSON: `{v, computer, id, nonce, policy_revision, kind, ac
 message, limits, created, expires}`. Kinds: `tool`, `change`, `agent_start`, `agent_send`,
 `agent_ask`, `agent_message`, `window_tool`, `hook_on`, `hook_off`, `pair_phone`, `remove_phone`, `remote_on`, `screen_on`,
 `grok_sign_in`. In `agent_message` the actor and target are written as in `hub.talk`, `project` is the sender's project or empty, and
-`limits` has `from` and `to` (a `run_` or `win_` id; `from` is empty when there is nobody to answer, as with Grok). In `window_tool` the actor is the app, the target its tool, `project` the
+`limits` has `from` and `to` (a `run_` or `win_` id; `from` is empty when there is nobody to answer, as with Grok) and, for a message from a run, `started_by`: the app that started it. In `window_tool` the actor is the app, the target its tool, `project` the
 window's folder as a full path (at most 300 characters) and the message the tool's input. In `hook_on` and `hook_off` the actor is `desktop`, the target is `<app>/<hook>` and the message says exactly what
 changes in which file. A `grok_sign_in`
 message does not contain the code: the phone asks the owner to type the code shown in the browser, sends it as

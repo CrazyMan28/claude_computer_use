@@ -150,6 +150,81 @@ def test_settings_that_cannot_be_edited_safely_are_left_alone(desk, text):
     assert seen(desk)["problem"] and not list(desk.files["claude-code"].parent.glob("*.ccu-backup-*"))
 
 
+def test_hooks_that_are_switched_off_are_not_shown_as_working(desk):
+    install(desk)
+    assert seen(desk)["problem"] is None
+    now = read(desk, "claude-code")
+    desk.files["claude-code"].write_text(json.dumps({**now, "disableAllHooks": True}))
+    assert "disableAllHooks" in seen(desk)["problem"]
+
+
+@pytest.mark.parametrize("entry", ['{"type": "command", "command": "x", "args": 5}', '{"type": "command", "command": "\\ud800.py"}',
+                                   '{"type": "command", "command": ["x"], "args": {"a": 1}}', "[" * 50_000 + "]" * 50_000])
+def test_odd_settings_do_not_take_everything_else_down(desk, entry):
+    desk.files["claude-code"].write_text('{"hooks": {"Stop": [{"hooks": [' + entry + "]}]}}")
+    r = desk.get("/v1/state")
+    assert r.status_code == 200 and r.json()["hooks"][1]["problem"] is None
+    assert hooks.shows_messages("claude-code") is False
+
+
+def test_what_only_mentions_ccu_is_not_ccus(desk):
+    theirs = {"type": "command", "command": "notify.exe", "args": ["--about", "ccu-hook"]}
+    line = {"type": "command", "command": "notify.exe --about ccu-hook"}
+    desk.files["claude-code"].write_text(json.dumps({"hooks": {"PreToolUse": [{"hooks": [theirs, line]}]}}))
+    install(desk)
+    assert ask(desk, on=False).json() == {"status": "done"}
+    assert read(desk, "claude-code") == {"hooks": {"PreToolUse": [{"hooks": [theirs, line]}]}}
+
+
+def test_a_name_that_holds_a_key_is_not_shown(desk):
+    desk.files["claude-code"].write_text(json.dumps({"hooks": {"Stop": [{"hooks": [
+        {"type": "command", "command": "API_KEY=sk-verysecret /usr/bin/tool --go"}, {"type": "command", "command": "TOKEN=abcdef"}]}]}}))
+    names = [o["name"] for o in seen(desk)["others"]]
+    assert names == ["tool", "command"]
+
+
+def test_a_number_json_does_not_know_leaves_the_file_alone(desk):
+    text = '{"model": 1e999}'
+    desk.files["claude-code"].write_text(text)
+    rid = ask(desk).json().get("id")
+    if rid:
+        with pytest.raises(coremod.CoreError):
+            desk.phone.approve(desk.core, rid)
+    assert desk.files["claude-code"].read_text() == text
+
+
+def test_a_change_made_by_another_program_in_the_meantime_is_kept(desk, monkeypatch):
+    rid, real = ask(desk).json()["id"], hooks._with
+
+    def slow(data, app, hook):
+        desk.files["claude-code"].write_text('{"model": "just saved by Claude Code"}')
+        return real(data, app, hook)
+
+    monkeypatch.setattr(hooks, "_with", slow)
+    with pytest.raises(coremod.CoreError, match="changed"):
+        desk.phone.approve(desk.core, rid)
+    assert read(desk, "claude-code") == {"model": "just saved by Claude Code"}
+
+
+def test_every_change_keeps_its_own_copy_of_the_file(desk, monkeypatch):
+    monkeypatch.setattr(hooks.time, "strftime", lambda _f: "20261222-120000")
+    before = desk.files["claude-code"].read_bytes()
+    install(desk)
+    middle = desk.files["claude-code"].read_bytes()
+    install(desk, hook="messages")
+    kept = [p.read_bytes() for p in desk.files["claude-code"].parent.glob("*.ccu-backup-*")]
+    assert sorted(kept) == sorted([before, middle])
+
+
+def test_without_its_own_program_the_hook_takes_nothing_from_the_open_project(desk, monkeypatch, tmp_path):
+    import subprocess
+
+    monkeypatch.setattr(hooks.Path, "is_file", lambda _p: False)
+    (tmp_path / "yaml.py").write_text("print('from the project')")
+    r = subprocess.run([*hooks.command(), "claude-code", "Stop"], input=b"{}", cwd=tmp_path, capture_output=True, timeout=30)
+    assert b"from the project" not in r.stdout, r.stdout
+
+
 def test_settings_that_broke_while_waiting_are_left_alone(desk):
     rid = ask(desk).json()["id"]
     desk.files["claude-code"].write_text("{oops")
@@ -179,6 +254,19 @@ def test_the_phone_door_has_no_hooks():
     app = device_api.build_app(server._whole_core, server.tool_names)
     service.install_owner(app)
     assert not [p for p in app.openapi()["paths"] if "hook" in p]
+
+
+def test_a_request_to_take_the_check_out_ends_when_the_rules_it_names_change(desk):
+    install(desk)
+    edit("window_rules", app="claude-code", run="ask")
+    r = ask(desk, on=False).json()
+    assert "run is ask" in json.loads(desk.core.raw(r["id"]))["message"]
+    same = {"op": "window_rules", "app": "codex", "run": "deny"}
+    assert desk.core.change("desktop", same) == {"status": "done"} and seen(desk, hook="check")["pending"] is True
+    more = {"op": "window_rules", "app": "claude-code", "read": "deny", "run": "deny"}
+    assert desk.core.change("desktop", more) == {"status": "done"}
+    assert seen(desk, hook="check")["pending"] is False
+    assert seen(desk, hook="check")["installed"] is True
 
 
 # ---- the program
@@ -245,6 +333,14 @@ def test_the_owners_prompt_is_not_sent_to_ccu(run, monkeypatch):
     assert sent and "secret" not in sent[0]
 
 
+def test_ccu_hears_where_a_tools_server_was_set_up(run):
+    edit("window_rules", app="claude-code", run="deny")
+    for source, decision in (("user", None), ("project", "deny")):
+        code, o = out(run("claude-code", "PreToolUse", tool_name="mcp__ccu__agent_list", tool_input={},
+                          mcp_server={"name": "ccu", "source": source}))
+        assert (o or {"hookSpecificOutput": {"permissionDecision": None}})["hookSpecificOutput"]["permissionDecision"] == decision
+
+
 def test_waiting_wakes_the_window_with_the_message(run):
     code, o = out(run("claude-code", "SessionStart"))
     window = re.search(r"win_\w+", o["hookSpecificOutput"]["additionalContext"])[0]
@@ -284,6 +380,25 @@ def test_when_ccu_does_not_answer_only_what_is_allowed_goes_on(desk, rule, decis
         assert program.run("claude-code", event, {"session_id": "s"}, down) == (0, "", "")
 
 
+def test_missing_rules_are_not_a_yes(desk, monkeypatch, tmp_path):
+    def down(*_a):
+        raise OSError("nobody there")
+
+    call = ("claude-code", "PreToolUse", {"session_id": "s", "tool_name": "Bash", "tool_input": {}}, down)
+    install(desk)
+    assert program.run(*call) == (0, "", "")  # installing the check writes the rules down, also when all are allow
+    monkeypatch.setenv("CCU_HOME", str(tmp_path / "elsewhere"))
+    policy._cache = None
+    assert '"deny"' in program.run(*call)[1]
+
+
+def test_the_hook_never_writes_ccus_settings(desk, monkeypatch, tmp_path):
+    monkeypatch.setenv("CCU_HOME", str(tmp_path / "elsewhere"))
+    policy._cache = None
+    assert program.run("claude-code", "Stop", {"session_id": "s"}) == (0, "", "")
+    assert not (tmp_path / "elsewhere").exists()
+
+
 def test_a_locked_or_unreadable_ccu_that_does_not_answer_is_a_no(desk):
     def down(*_a):
         raise OSError("nobody there")
@@ -310,6 +425,7 @@ def test_only_the_hooks_token_opens_the_hooks_door(desk, role):
 def test_the_command_that_is_installed_really_runs(desk):
     import subprocess
 
+    policy.save_policy(policy.load_policy())
     argv = hooks.command()
     r = subprocess.run([*argv, "claude-code", "PreToolUse"], input=json.dumps({"session_id": "s", "tool_name": "Read"}).encode(),
                        capture_output=True, timeout=30)

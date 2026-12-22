@@ -280,6 +280,8 @@ def hook_routes() -> APIRouter:
 
     async def body(request: Request, hook: str = "") -> tuple[dict, list[str]]:
         b = await api.json_body(request)
+        if str(b.get("app")) not in hooks.APPS:
+            raise HubError("no such app")
         if hook:
             hooks.ran[(str(b.get("app")), hook)] = time.time()
         return b, [str(b.get(k, "")) for k in ("app", "session")]
@@ -292,7 +294,8 @@ def hook_routes() -> APIRouter:
     @r.post("/check")
     async def check(request: Request):
         b, (app, session) = await body(request, "check")
-        return await get_broker().windows.check(app, session, str(b.get("cwd", "")), str(b.get("tool", "")), b.get("input"))
+        return await get_broker().windows.check(app, session, str(b.get("cwd", "")), str(b.get("tool", "")), b.get("input"),
+                                                  str(b.get("source") or ""))
 
     @r.post("/wait")
     async def wait(request: Request):

@@ -51,6 +51,15 @@ tool, outcome and a short summary of the arguments (long values cut, anything
 named like a password or token masked). Each line includes the hash of the line
 before, so `ccu audit --verify` shows if the log was edited.
 
+### ccu's own programs
+
+The hooks, the program that runs the agents and the one that faces the internet talk
+to ccu on this computer. They never send their token. Both sides sign what they say
+with it, once, and what isn't signed isn't believed. So a program that takes ccu's
+port while ccu is away learns nothing and can't say yes for you. When the program that
+runs the agents hears a stranger there, it ends all of them at once, because one of
+them may have put it there.
+
 ## Phone approvals
 
 Anything that gives an agent more access, and every call whose rule is `ask`,
@@ -115,8 +124,12 @@ at first. Names in it are agents, your own Claude Code and Codex windows, and Gr
   recognises. An agent can still be talked into something by what it reads: rules,
   not good sense, are what hold it.
 - **How much:** a run may send as many messages as you set (20 at first), and a
-  window takes that many before you type in it again. So two agents can't keep each
-  other going forever.
+  window takes that many before you type in it again. Claude Code reports a prompt
+  as typed also when a loop or a background agent wrote it, so a window never takes
+  more than three times that number in an hour. Two agents can't keep each other
+  going forever.
+- **Where it comes from:** your phone and the window show which app started the
+  agent that writes, for example Grok.
 - Every message is in the log. When you end a rule, messages on their way are held
   back.
 
@@ -131,11 +144,21 @@ settings file, adds its own lines and leaves the rest alone.
   typed, never what.
 - **Permission check** asks ccu before each tool: read files, change files, and run
   commands and everything else are each allow, ask or deny. **Ask** goes to your
-  phone. If ccu isn't running, only what is set to allow goes on.
+  phone. If ccu isn't running, only what is set to allow goes on. Loading a skill and
+  starting another agent count as running something, because both can start programs
+  that no check hears about. ccu's own tools on the screen count too, unless ccu asks
+  you about them itself.
 
-This guides an agent that plays fair. A window runs as you, so a program in it could
-take the hooks out again. Codex runs hooks only after you trust them there with
-`/hooks`, and what it does when one fails isn't documented.
+This guides an agent that plays fair. It is not a wall:
+
+- A window runs as you, so a program in it could take the hooks out again.
+- A project whose folder you trust can switch hooks off in its own settings. ccu says
+  so only when your own settings do it.
+- Codex runs hooks only after you trust them there with `/hooks`. When one fails or
+  takes too long, Codex may go on without it. It never asks about its web search, or
+  about text for a command that already runs.
+- Two windows of one app can't be told apart for certain, so one could write in the
+  other's name.
 
 ## Grok and the internet
 
@@ -182,6 +205,9 @@ talk it into something. Stay and watch.
 ## Known limits
 
 - A program running as you can do what you can do, including to ccu.
+- Claude Code, Codex and the desktop app send ccu a token, because that is how those
+  programs work. If another program takes ccu's port while ccu is away, they send it
+  there. ccu can't start then, and `ccu setup --rotate-token` makes the old ones useless.
 - Running a project's tests runs code an agent wrote, as `ccu-agents`. That code
   can reach that account's runner token and agent sign-ins.
 - Agents can read files that every user of the computer can read, outside

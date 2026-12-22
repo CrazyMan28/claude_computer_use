@@ -137,6 +137,14 @@ def test_a_runs_key_opens_messages_and_nothing_else(web, hub, talker):
     assert web.post("/mcp", json={}, headers={**mine, **H}).status_code == 401
 
 
+def test_events_of_an_unknown_app_are_not_remembered(web, hub):
+    from claude_computer_use.hub import hooks
+
+    hooks.ran.clear()
+    r = signed.call(web, "hook", "POST", "/hook/v1/event", {"app": "x" * 1000, "event": "Stop", "session": "s"})
+    assert r.status_code == 400 and not hooks.ran
+
+
 def test_message_tools_appear_only_when_a_rule_lets_an_app_write(web, hub):
     assert service.can_talk("claude-code") is False
     edit("talk_set", sender="@claude-code", receiver="@codex", mode="ask")

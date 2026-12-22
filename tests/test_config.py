@@ -50,6 +50,30 @@ def test_rotate_and_save(cfgmod):
     assert cfgmod.get_server_config() == ("127.0.0.1", 8840)
 
 
+def test_a_reader_never_sees_half_a_file(cfgmod):
+    """Or it would take the tokens for missing, and make new ones."""
+    import threading
+    import time
+
+    first, stop, seen = cfgmod.load_config()["bearer_token"], threading.Event(), set()
+
+    def read():
+        while not stop.is_set():
+            seen.add(cfgmod.load_config()["bearer_token"])
+            time.sleep(0.001)
+
+    readers = [threading.Thread(target=read) for _ in range(3)]
+    for t in readers:
+        t.start()
+    for i in range(60):
+        cfgmod.save_config({"port": 9000 + i})
+    stop.set()
+    for t in readers:
+        t.join()
+    assert seen == {first} and cfgmod.load_config()["port"] == 9059
+    assert [p.name for p in cfgmod.config_file().parent.iterdir()] == ["config.yaml"]
+
+
 def test_empty_token_is_regenerated(cfgmod):
     cfgmod.config_file().parent.mkdir(parents=True)
     cfgmod.config_file().write_text(yaml.safe_dump({"bearer_token": ""}))

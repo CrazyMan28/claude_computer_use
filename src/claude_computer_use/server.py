@@ -39,6 +39,7 @@ import ipaddress  # noqa: E402
 from fastapi.responses import JSONResponse, Response  # noqa: E402
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 from mcp.server.fastmcp.exceptions import ToolError  # noqa: E402
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager  # noqa: E402
 from mcp.server.transport_security import TransportSecuritySettings  # noqa: E402
 
 from claude_computer_use import __version__, auth, proof, screen, session, tools_browser, tools_desktop, worker  # noqa: E402
@@ -156,12 +157,23 @@ def build_mcp() -> FastMCP:
 
 mcp = build_mcp()
 mcp_app = mcp.streamable_http_app()
+# For the agents ccu started: nothing is kept between requests, so they can't use up everyone's sessions.
+runs_app = StreamableHTTPSessionManager(mcp._mcp_server, stateless=True, security_settings=mcp.settings.transport_security)
+
+
+async def mcp_door(scope, receive, send) -> None:
+    if not scope.get("ccu.run"):
+        await mcp_app(scope, receive, send)
+    elif scope["method"] == "POST":
+        await runs_app.handle_request(scope, receive, send)
+    else:  # a stream that would stay open. Nothing is ever sent on it
+        await Response(status_code=405, headers={"Allow": "POST"})(scope, receive, send)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ping_task = asyncio.create_task(bridge.ping_loop())
-    async with mcp.session_manager.run():
+    async with mcp.session_manager.run(), runs_app.run():
         try:
             yield
         finally:
@@ -248,13 +260,14 @@ async def auth_middleware(request: Request, call_next):
                 and hmac.compare_digest(token.encode(), role_token("desktop").encode())):
             return JSONResponse(status_code=401, content={"error": "Unauthorized"})
         return await call_next(request)
-    if policy.resolve_client(_bearer(request.headers), peer, request.headers) is None and not (
-            path == "/mcp" and policy.is_local(peer, request.headers)
-            and hub.get_broker().talk.run_of(_bearer(request.headers))):
-        return JSONResponse(
-            status_code=401,
-            content={"error": "Unauthorized", "message": "Invalid or missing bearer token"},
-        )
+    if policy.resolve_client(_bearer(request.headers), peer, request.headers) is None:
+        if not (path == "/mcp" and policy.is_local(peer, request.headers)
+                and hub.get_broker().talk.run_of(_bearer(request.headers))):
+            return JSONResponse(
+                status_code=401,
+                content={"error": "Unauthorized", "message": "Invalid or missing bearer token"},
+            )
+        request.scope["ccu.run"] = True
     return await call_next(request)
 
 
@@ -358,7 +371,7 @@ async def setup_start(action: str):
 
 
 # Mounted last so /health and /ws/extension win routing.
-app.mount("/", mcp_app)
+app.mount("/", mcp_door)
 
 _TAILSCALE = [ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48")]
 

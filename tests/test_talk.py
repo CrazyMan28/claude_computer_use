@@ -211,6 +211,12 @@ def test_two_runs_of_one_agent_can_talk(two):
     assert say(b, a, other)["status"] == "delivered"
 
 
+def test_connecting_an_app_shows_the_message_rules_that_wait_for_it(core, phone):  # noqa: F811
+    talk("@codex", "@claude-code", "allow")
+    got = core.change("desktop", {"op": "client_add", "name": "codex", "token_sha256": "0" * 64})
+    assert "Let Codex windows message Claude Code windows WITHOUT asking you" in json.loads(core.raw(got["id"]))["message"]
+
+
 def test_a_run_may_send_only_so_many(two):
     b, a, c = two
     edit("limits", messages=2)

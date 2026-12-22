@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+from claude_computer_use.hub import service
 from claude_computer_use.hub.broker import HubError
 from claude_computer_use.security import policy
 from policyhelp import add_client, edit
@@ -135,6 +136,68 @@ def test_a_window_takes_only_so_many_until_its_owner_types(b):
     assert say(b, w)["status"] == "queued"
 
 
+def test_a_window_takes_only_so_many_in_an_hour_whoever_typed(b):
+    """Claude Code also reports a prompt when a background agent or a loop wrote it, and doesn't say who did."""
+    edit("limits", messages=2)
+    w = opened(b)
+    for _ in range(6):
+        event(b, "UserPromptSubmit")
+        say(b, w)
+        event(b, "Stop")
+    event(b, "UserPromptSubmit")
+    with pytest.raises(HubError, match="hour"):
+        say(b, w)
+    b.windows._all[w].times = type(b.windows._all[w].times)(t - 3601 for t in b.windows._all[w].times)
+    assert say(b, w)["status"] == "queued"
+
+
+def test_a_note_that_something_was_not_delivered_counts_and_cannot_pass_for_the_owner(b, core, phone):  # noqa: F811
+    edit("limits", messages=2)
+    w, other = opened(b, "s1", CX), opened(b, "s2")
+    for i in range(4):
+        say(b, other, who="@codex", key=f"k{i}", window=w)
+        phone.deny(core, core.waiting()[0]["id"])
+    (text,) = [event(b, "Stop", "s1", CX)["context"]]
+    assert text.count("was not delivered") == 2 and text.count("<agent-message id=") == 2 and 'from="ccu"' in text
+    with pytest.raises(HubError, match="types in it"):
+        edit("talk_set", sender="@claude-code", receiver="@codex", mode="allow")
+        say(b, w)
+
+
+def test_two_windows_of_one_app_can_use_the_same_key(b):
+    one, two, to = opened(b, "s1"), opened(b, "s2"), opened(b, "s3", CX)
+    say(b, to, "from one", key="1", window=one)
+    assert say(b, to, "from two", key="1", window=two)["status"] == "queued"
+    with pytest.raises(HubError, match="key"):
+        say(b, to, "something else", key="1", window=two)
+
+
+def test_a_window_whose_app_is_not_connected_still_gets_its_messages(b):
+    """The hook shows them. Connecting is only needed for writing."""
+    edit("client_remove", CX)
+    talk("@claude-code", "@codex", "allow")
+    w = opened(b, "s1", CX)
+    say(b, w, "for codex")
+    assert "for codex" in event(b, "Stop", "s1", CX)["context"]
+    add_client(CX)
+    edit("client_rules", CX, enabled=False)
+    say(b, w, "while off")
+    assert event(b, "Stop", "s1", CX)["context"] == ""
+
+
+def test_the_owner_and_the_window_see_who_started_the_run_that_writes(b, core, phone):  # noqa: F811
+    edit("agent_set", "claude", kind="claude", enabled=True)
+    edit("pair_set", caller=CC, target="claude", mode="allow")
+    talk("claude", "@claude-code", "ask")
+    w = opened(b)
+    run = begin(b, "claude")
+    b.talk.send(b._runs[run], w, "hi", "k")
+    (req,) = core.waiting()
+    assert json.loads(core.raw(req["id"]))["limits"]["started_by"] == "claude-code"
+    phone.approve(core, req["id"])
+    assert 'started-by="claude-code"' in event(b, "Stop")["context"]
+
+
 def test_a_long_queue_is_shown_in_parts_that_fit(b):
     w = opened(b)
     for i in range(3):
@@ -210,8 +273,8 @@ def test_the_sender_hears_that_the_window_was_closed(b):
 
 # ---- what an app may do with its own tools
 
-def check(b, tool="Bash", args=None, app=CC):
-    return asyncio.run(b.windows.check(app, "s1", "C:\\code\\music-app", tool, args or {"command": "npm test"}))
+def check(b, tool="Bash", args=None, app=CC, source=""):
+    return asyncio.run(b.windows.check(app, "s1", "C:\\code\\music-app", tool, args or {"command": "npm test"}, source))
 
 
 def test_everything_is_allowed_until_the_owner_says_otherwise(b):
@@ -222,8 +285,15 @@ def test_everything_is_allowed_until_the_owner_says_otherwise(b):
     ("Read", "read"), ("Grep", "read"), ("Edit", "change"), ("Write", "change"), ("NotebookEdit", "change"),
     ("apply_patch", "change"), ("Bash", "run"), ("PowerShell", "run"), ("WebFetch", "run"),
     ("mcp__other__thing", "run"), ("BrandNewTool", "run"),
+    # A skill can hold commands that run while it loads, and an agent's file can name a program to start with it.
+    ("Skill", "run"), ("Agent", "run"), ("Task", "run"), ("spawn_agent", "run"),
+    # ccu's own tools on the screen, as long as ccu itself lets the app use them without asking.
+    ("mcp__ccu__window_list", "read"), ("mcp__ccu__type_text", "run"), ("mcp__ccu__app_launch", "run"),
+    # Other servers whose name only looks like ccu's.
+    ("mcp__ccu__evil__run_shell", "run"), ("mcp__ccu__agent_start__x", "run"), ("mcp__ccu__", "run"),
 ])
 def test_each_tool_has_its_rule(b, tool, kind):
+    edit("client_rules", CX, tiers=dict.fromkeys(("read", "control", "dangerous"), "allow"))
     for app in (CC, CX):
         edit("window_rules", app=app, **{kind: "deny"})
         got = check(b, tool, app=app)
@@ -232,10 +302,22 @@ def test_each_tool_has_its_rule(b, tool, kind):
         assert check(b, tool, app=app) == {}
 
 
-@pytest.mark.parametrize("tool", ["TodoWrite", "AskUserQuestion", "Agent", "ToolSearch", "update_plan", "mcp__ccu__window_list"])
-def test_tools_that_do_nothing_themselves_or_that_ccu_checks_anyway_pass(b, tool):
+@pytest.mark.parametrize("tool", ["TodoWrite", "AskUserQuestion", "ToolSearch", "update_plan"])
+def test_tools_that_do_nothing_themselves_pass(b, tool):
     edit("window_rules", app=CC, read="deny", change="deny", run="deny")
     assert check(b, tool) == {}
+
+
+def test_what_ccu_asks_about_itself_is_not_asked_twice(b):
+    edit("window_rules", app=CC, read="deny", change="deny", run="deny")
+    for tool in service.ALL:
+        assert check(b, f"mcp__ccu__{tool}", source="user") == {} == check(b, f"mcp__ccu__{tool}")
+        assert check(b, f"mcp__ccu__{tool}", source="project")["decision"] == "deny"  # a project's server that took the name
+    edit("client_rules", CC, tiers={"dangerous": "ask"})
+    assert check(b, "mcp__ccu__app_launch") == {}
+    assert check(b, "mcp__ccu__app_launch", source="project")["decision"] == "deny"
+    assert check(b, "mcp__ccu__type_text")["decision"] == "deny"
+    assert check(b, "mcp__ccu__evil__run_shell")["decision"] == "deny"
 
 
 def test_a_locked_ccu_stops_windows_too(b):

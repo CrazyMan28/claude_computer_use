@@ -417,6 +417,6 @@ class Remote:
             raise CoreError("remote access is off")
         if not self.signed_in(grant):
             raise CoreError("not signed in")
-        if tool not in service.TOOLS:
+        if tool not in service.ALL:
             raise CoreError("no such tool")
         return {"content": [{"type": "text", "text": json.dumps(service.call_remote(tool, args), ensure_ascii=False)}]}

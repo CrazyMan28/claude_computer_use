@@ -339,7 +339,8 @@ def test_claude_command_line_is_locked_down(rig):
         assert argv[argv.index(flag) + 1] == value
     assert json.loads(argv[argv.index("--settings") + 1])["disableAllHooks"] is True
     assert "--strict-mcp-config" in argv and not any("dangerously" in a for a in argv)
-    assert not [k for k in env if k.startswith(("CCU", "CLAUDE", "ANTHROPIC"))]
+    # A message from another agent that names a file must not put that file in front of this one.
+    assert [k for k in env if k.startswith(("CCU", "CLAUDE", "ANTHROPIC"))] == ["CLAUDE_CODE_DISABLE_FILE_MENTIONS"]
 
 
 def with_talk(link, steps, kind="claude"):
