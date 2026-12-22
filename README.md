@@ -241,7 +241,7 @@ CI (`.github/workflows/ci.yml`) runs the server, app and Android tests, the serv
 
 Every pull request merged to `main` becomes a release (`.github/workflows/release.yml`). It repeats all the checks and publishes the Windows, Linux and Android apps, and the source that the one-command installs use. Nothing is released if a check fails.
 
-The version is `0.2.N`, and N goes up by itself. For a bigger step, change the first two numbers: `python scripts/set_version.py 0.3.0`.
+The version is `0.3.N`, and N goes up by itself. For a bigger step, change the first two numbers: `python scripts/set_version.py 0.4.0`. What CI builds for a pull request always has N = 1, so it never counts as newer than a release.
 
 Android apps need a signing key. It belongs in a GitHub environment named `release` that only `main` may use (Settings, Environments), so that no pull request can read it. Without these two secrets there, a release says that the Android app is missing. Always use the same key, or phones refuse the update:
 

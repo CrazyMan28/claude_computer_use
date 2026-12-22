@@ -55,7 +55,7 @@ jobs:
         run: uv build --wheel --out-dir "${{ runner.temp }}/old"
         working-directory: .
       - name: The version this build gets
-        run: uv run --no-project python scripts/set_version.py --release ${{ github.run_number }}
+        run: uv run --no-project python scripts/set_version.py --release ${{ github.event_name == 'push' && github.run_number || 1 }}
         working-directory: .
       - run: npm ci
       - run: npm test
@@ -135,7 +135,7 @@ jobs:
           cache: gradle
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
       - name: The version this build gets
-        run: uv run --no-project python scripts/set_version.py --release ${{ github.run_number }}
+        run: uv run --no-project python scripts/set_version.py --release ${{ github.event_name == 'push' && github.run_number || 1 }}
         working-directory: .
       - run: uv sync --python 3.12  # one test talks to the real server code
         working-directory: .

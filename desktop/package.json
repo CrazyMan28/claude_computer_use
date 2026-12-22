@@ -1,7 +1,7 @@
 {
   "name": "ccu-desktop",
   "productName": "ccu",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Control panel for the AI agents on your computer",
   "author": "CrazyMan28",
   "license": "MIT",

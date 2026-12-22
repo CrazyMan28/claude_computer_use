@@ -22,8 +22,8 @@ android {
         applicationId = "dev.ccu.phone"
         minSdk = 28
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 30000
+        versionName = "0.3.0"
     }
 
     buildFeatures {

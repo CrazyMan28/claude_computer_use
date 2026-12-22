@@ -68,6 +68,15 @@ def test_android_takes_each_release_as_newer_than_the_one_before():
     assert code("0.2.1") > 2  # what the first builds by hand had
 
 
+def test_a_build_of_a_pull_request_never_looks_newer_than_a_release():
+    # The two count separately. Whoever tried build 17 got no update until release 18.
+    text = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    numbers = re.findall(r"set_version\.py --release (.+)", text)
+    assert numbers == ["${{ github.event_name == 'push' && github.run_number || 1 }}"] * 2
+    code = script("set_version").android_code
+    assert code(versions(REPO)["pyproject"]) > code("0.2.17"), "somebody has that build"
+
+
 @pytest.mark.parametrize("bad", ["", "1.2", "v0.2.1", "0.2.1-beta", "0.2.10000", "0.100.1", "0.2.1\n", "0.2.1; rm x"])
 def test_anything_but_a_plain_version_is_refused(copy, bad):
     before = versions(copy)
