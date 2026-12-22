@@ -17,7 +17,7 @@ from typing import Callable, Optional
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from claude_computer_use import __version__
+from claude_computer_use import __version__, proof
 from claude_computer_use.security import audit, devices, policy
 from claude_computer_use.security.core import Core, CoreError
 from claude_computer_use.security.sockets import Uploads
@@ -58,6 +58,9 @@ class BodyLimit:
         if isinstance(body, int):
             return await JSONResponse({"error": {413: "too big", 408: "too slow"}.get(body, "slow down")}, body,
                                       headers={"Connection": "close"})(scope, receive, send)
+        signed = next((v for k, v in scope["headers"] if k == proof.BODY.encode()), None)
+        if signed is not None and signed != proof.digest(body).encode():
+            return await JSONResponse({"error": "Unauthorized"}, 401)(scope, receive, send)
         sent = False
 
         async def replay():

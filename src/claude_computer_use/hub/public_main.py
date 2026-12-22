@@ -10,10 +10,9 @@ import json
 import os
 import sys
 import threading
-import urllib.error
-import urllib.request
 from pathlib import Path
 
+from claude_computer_use import proof
 from claude_computer_use.hub.public import Refused, build_app
 from claude_computer_use.security import sockets
 
@@ -24,29 +23,19 @@ class HttpLink:
     """Core's /hub/v1 on loopback. This is all the public process can ask for."""
 
     def __init__(self, port: int, token: str) -> None:
-        self._base, self._token = f"http://127.0.0.1:{port}/hub/v1", token
-        # No proxy settings from the environment: this must stay on this computer.
-        self._open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+        self._port, self._token = port, token
 
     def _call(self, path: str, body: dict | None = None, timeout: float = 10) -> dict:
-        req = urllib.request.Request(
-            self._base + path, method="GET" if body is None else "POST",
-            data=None if body is None else json.dumps(body).encode(),
-            headers={"Authorization": f"Bearer {self._token}", "Content-Type": "application/json"})
+        status, raw = proof.ask(self._port, self._token, "GET" if body is None else "POST", f"/hub/v1{path}",
+                                b"" if body is None else json.dumps(body).encode(), timeout)
         try:
-            with self._open(req, timeout=timeout) as r:
-                got = json.loads(r.read())
-        except urllib.error.HTTPError as exc:
-            if exc.code == 400:
-                try:
-                    raise Refused(str(json.loads(exc.read())["error"])) from None
-                except (ValueError, KeyError, TypeError):
-                    pass
-            raise ConnectionError(f"core answered {exc.code}") from None
-        except (OSError, ValueError) as exc:
-            raise ConnectionError(type(exc).__name__) from None
-        if not isinstance(got, dict):
-            raise ConnectionError("unexpected answer")
+            got = json.loads(raw)
+            if status == 400:
+                raise Refused(str(got["error"]))
+        except (ValueError, KeyError, TypeError):
+            got = None
+        if status != 200 or not isinstance(got, dict):
+            raise ConnectionError(f"core answered {status}")
         return got
 
     def config(self) -> dict:

@@ -10,22 +10,19 @@ from __future__ import annotations
 import json
 import sys
 import time
-import urllib.request
 from typing import Callable
 
-from claude_computer_use import config
+from claude_computer_use import config, proof
 
 DOWN_FOR = 300  # seconds the waiting hook keeps trying while ccu is away
 
 
 def _post(path: str, body: dict, timeout: float) -> dict:
     cfg = config.load_config()
-    req = urllib.request.Request(
-        f"http://127.0.0.1:{int(cfg['port'])}{path}", data=json.dumps(body).encode(),
-        headers={"Authorization": f"Bearer {config.role_token('hook')}", "Content-Type": "application/json"})
-    # No proxy from the environment: this must stay on this computer.
-    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout) as r:
-        return json.loads(r.read())
+    status, raw = proof.ask(int(cfg["port"]), config.role_token("hook"), "POST", path, json.dumps(body).encode(), timeout)
+    if status != 200:
+        raise ConnectionError(f"ccu answered {status}")
+    return json.loads(raw)
 
 
 def _without_ccu(app: str, tool: str) -> tuple[str, str]:

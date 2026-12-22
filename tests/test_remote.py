@@ -6,6 +6,8 @@ import json
 import pytest
 from starlette.testclient import TestClient
 
+import signed
+
 from claude_computer_use import config as cfg
 from claude_computer_use.hub import access
 from claude_computer_use.hub import remote as rm
@@ -685,9 +687,9 @@ def test_hub_routes_take_only_the_hub_token_and_phone_routes_exist(tmp_path, mon
 
     c = TestClient(server.app, base_url="http://127.0.0.1:8830")
     h = {r: {"Authorization": f"Bearer {cfg.role_token(r)}"} for r in ("hub", "runner", "desktop", "claude")}
-    assert c.get("/hub/v1/config", headers=h["hub"]).status_code == 200
+    assert signed.call(c, "hub", "GET", "/hub/v1/config").status_code == 200
     for r in ("runner", "desktop", "claude"):
-        assert c.get("/hub/v1/config", headers=h[r]).status_code == 401
+        assert signed.call(c, r, "GET", "/hub/v1/config").status_code == 401
     assert c.get("/v1/state", headers=h["hub"]).status_code == 401
     st = c.get("/v1/state", headers=h["desktop"]).json()
     assert st["remote"]["on"] is False and st["remote"]["blocked"] and st["screen"]["on"] is False

@@ -7,6 +7,8 @@ import time
 import pytest
 from starlette.testclient import TestClient
 
+import signed
+
 from claude_computer_use import config as cfg
 from claude_computer_use.hub import service
 from claude_computer_use.security import core as coremod
@@ -88,9 +90,9 @@ def test_hub_tools_are_registered_and_small(web):
 
 def test_start_send_status_output_stop_round_trip(web, hub):
     run = begin()
-    (cmd,) = web.post("/runner/v1/poll", json={"alive": []}, headers=auth("runner")).json()["commands"]
+    (cmd,) = signed.call(web, "runner", "POST", "/runner/v1/poll", {"alive": []}).json()["commands"]
     assert cmd["run"] == run
-    r = web.post("/runner/v1/events", headers=auth("runner"), json={"events": [
+    r = signed.call(web, "runner", "POST", "/runner/v1/events", {"events": [
         {"run": run, "type": "started"}, {"run": run, "type": "output", "kind": "text", "text": "working on it"},
         {"run": run, "type": "turn_done"}]})
     assert r.status_code == 200
@@ -173,14 +175,14 @@ def test_locked_or_disabled_callers_can_do_nothing_but_stop(hub):
 
 @pytest.mark.parametrize("role", ["claude", "desktop", "extension", "hub"])
 def test_runner_api_takes_only_the_runner_token(web, role):
-    assert web.post("/runner/v1/poll", json={"alive": []}, headers=auth(role)).status_code == 401
+    assert signed.call(web, role, "POST", "/runner/v1/poll", {"alive": []}).status_code == 401
 
 
 def test_runner_token_opens_nothing_else(web):
     assert web.get("/v1/state", headers=auth("runner")).status_code == 401
     assert web.post("/mcp", json={}, headers={**auth("runner"), **H}).status_code == 401
-    assert web.post("/runner/v1/poll", json={"alive": []},
-                    headers={**auth("runner"), "x-forwarded-for": "1.1.1.1"}).status_code == 401
+    assert signed.call(web, "runner", "POST", "/runner/v1/poll", {"alive": []},
+                       headers={"x-forwarded-for": "1.1.1.1"}).status_code == 401
 
 
 def test_owner_sees_and_stops_every_run_without_a_signature(web, hub):
@@ -274,7 +276,7 @@ def test_a_text_whose_delivery_failed_reaches_the_runner_after_all(web, hub, mon
     link, lose = runner.HttpLink(1, "t"), []
 
     def call(path, body, _timeout):
-        r = web.post("/runner/v1" + path, json=body, headers=auth("runner"))
+        r = signed.call(web, "runner", "POST", "/runner/v1" + path, body)
         if lose:
             raise ConnectionError(lose.pop())
         return r.content
@@ -293,8 +295,8 @@ def test_a_text_whose_delivery_failed_reaches_the_runner_after_all(web, hub, mon
 
 @pytest.mark.parametrize("role,path,limit", [("hub", "/hub/v1/warn", 300_000), ("runner", "/runner/v1/events", 40_000_000)])
 def test_a_huge_body_is_refused_before_it_is_read(web, hub, role, path, limit):
-    assert web.post(path, headers=auth(role), content=b"x" * limit).status_code == 413
-    assert web.post(path, headers=auth("desktop"), content=b"x" * limit).status_code == 401
+    assert signed.call(web, role, "POST", path, "x" * limit).status_code == 413
+    assert signed.call(web, "desktop", "POST", path, "x" * limit).status_code == 401
 
 
 def test_a_large_patch_still_fits(web, hub):
@@ -303,5 +305,5 @@ def test_a_large_patch_still_fits(web, hub):
     r = begin()
     hub.events([{"run": r, "type": "started"}])
     body = {"events": [{"run": r, "type": "diff", "b64": "QUFB" * (workspace.MAX_PATCH // 3)}]}
-    assert web.post("/runner/v1/events", headers=auth("runner"), json=body).status_code == 200
+    assert signed.call(web, "runner", "POST", "/runner/v1/events", body).status_code == 200
     assert len(hub.patch(r)) >= workspace.MAX_PATCH - 3

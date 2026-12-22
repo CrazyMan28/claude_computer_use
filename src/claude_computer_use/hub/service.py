@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hmac
 import inspect
 import json
 import subprocess
@@ -302,14 +301,6 @@ def hook_routes() -> APIRouter:
         return await get_broker().windows.wait(app, session, n if type(n) is int else None)
 
     return r
-
-
-def hook_token_ok(token: str) -> bool:
-    return hmac.compare_digest(token.encode(), cfgmod.role_token("hook").encode())
-
-
-def runner_token_ok(token: str) -> bool:
-    return hmac.compare_digest(token.encode(), cfgmod.role_token("runner").encode())
 
 
 def install(app) -> None:

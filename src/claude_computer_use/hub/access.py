@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hmac
 import subprocess
 import sys
 import threading
@@ -335,7 +334,3 @@ def phone_routes() -> APIRouter:
         return get_remote().lookup(str((await api.json_body(request)).get("code", "")))
 
     return r
-
-
-def hub_token_ok(token: str) -> bool:
-    return hmac.compare_digest(token.encode(), cfgmod.role_token("hub").encode())

@@ -14,11 +14,10 @@ import secrets
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Callable
 
+from claude_computer_use import proof
 from claude_computer_use.hub import agents
 from claude_computer_use.hub.contain import Contained, clean_env
 from claude_computer_use.hub.workspace import Workspace, WorkspaceError
@@ -197,8 +196,9 @@ class Runner:
                 for cmd in self.link.poll(list(self._sessions)):
                     self.handle(cmd)
                 heard = time.monotonic()
-            except ConnectionError:
-                if time.monotonic() - heard > self._lost_after:
+            except ConnectionError as exc:
+                # A stranger on ccu's port may be a program one of these agents left there.
+                if isinstance(exc, proof.Stranger) or time.monotonic() - heard > self._lost_after:
                     self.kill_all()
                 self._closed.wait(min(self._lost_after / 5, 1.0))
             self._closed.wait(self._wait)
@@ -227,28 +227,20 @@ class HttpLink:
     """Core's runner API on loopback."""
 
     def __init__(self, port: int, token: str) -> None:
-        self._base, self._token, self._got = f"http://127.0.0.1:{port}/runner/v1", token, 0
+        self._port, self._token, self._got = port, token, 0
         self.mcp = f"http://127.0.0.1:{port}/mcp"  # where a run that may message sends its messages
-        # No proxy settings from the environment: this must stay on this computer.
-        self._open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
 
     def _call(self, path: str, body: dict | None, timeout: float) -> bytes:
-        req = urllib.request.Request(self._base + path, method="GET" if body is None else "POST",
-                                     data=None if body is None else json.dumps(body).encode(),
-                                     headers={"Authorization": f"Bearer {self._token}",
-                                              "Content-Type": "application/json"})
-        try:
-            with self._open(req, timeout=timeout) as r:
-                return r.read()
-        except urllib.error.HTTPError as exc:
-            if path.startswith("/bundle/"):
-                try:
-                    raise WorkspaceError(json.loads(exc.read())["error"]) from None
-                except (ValueError, KeyError):
-                    pass
-            raise ConnectionError(f"core answered {exc.code}") from None
-        except (urllib.error.URLError, OSError) as exc:
-            raise ConnectionError(str(exc)) from None
+        status, raw = proof.ask(self._port, self._token, "GET" if body is None else "POST", f"/runner/v1{path}",
+                                b"" if body is None else json.dumps(body).encode(), timeout)
+        if status == 200:
+            return raw
+        if path.startswith("/bundle/"):
+            try:
+                raise WorkspaceError(json.loads(raw)["error"])
+            except (ValueError, KeyError, TypeError):
+                pass
+        raise ConnectionError(f"core answered {status}")
 
     def poll(self, alive: list[str]) -> list[dict]:
         r = json.loads(self._call("/poll", {"alive": alive, "got": self._got}, 10))

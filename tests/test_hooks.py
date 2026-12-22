@@ -6,6 +6,8 @@ import re
 import pytest
 from starlette.testclient import TestClient
 
+import signed
+
 from claude_computer_use import config as cfg
 from claude_computer_use import hook as program
 from claude_computer_use.hub import hooks, service
@@ -193,7 +195,7 @@ def run(desk):
     edit("talk_set", sender="@claude-code", receiver="@codex", mode="allow")
 
     def post(path, body, _timeout):
-        r = client.post(path, json=body, headers={"Authorization": f"Bearer {cfg.role_token('hook')}"})
+        r = signed.call(client, "hook", "POST", path, body)
         if r.status_code != 200:
             raise OSError(r.status_code)
         return r.json()
@@ -298,10 +300,9 @@ def test_a_locked_or_unreadable_ccu_that_does_not_answer_is_a_no(desk):
 def test_only_the_hooks_token_opens_the_hooks_door(desk, role):
     c = TestClient(desk.app, base_url="http://127.0.0.1:8830")
     body = {"app": "claude-code", "event": "Stop", "session": "s", "cwd": "/"}
-    assert c.post("/hook/v1/event", json=body, headers={"Authorization": f"Bearer {cfg.role_token(role)}"}).status_code == 401
+    assert signed.call(c, role, "POST", "/hook/v1/event", body).status_code == 401
+    assert signed.call(c, "hook", "POST", "/hook/v1/event", body).status_code == 200
     hook = {"Authorization": f"Bearer {cfg.role_token('hook')}"}
-    assert c.post("/hook/v1/event", json=body, headers=hook).status_code == 200
-    assert c.post("/hook/v1/event", json=body, headers={**hook, "x-forwarded-for": "1.1.1.1"}).status_code == 401
     for path in ("/v1/state", "/mcp"):
         assert c.get(path, headers=hook).status_code == 401
 

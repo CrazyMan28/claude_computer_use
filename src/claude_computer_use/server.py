@@ -29,18 +29,19 @@ if sys.platform == "win32":
 
 import asyncio  # noqa: E402
 import hmac  # noqa: E402
+import logging  # noqa: E402
 import time  # noqa: E402
 from contextlib import asynccontextmanager  # noqa: E402
 
 from fastapi import FastAPI, Request, WebSocket  # noqa: E402
 import ipaddress  # noqa: E402
 
-from fastapi.responses import JSONResponse  # noqa: E402
+from fastapi.responses import JSONResponse, Response  # noqa: E402
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 from mcp.server.fastmcp.exceptions import ToolError  # noqa: E402
 from mcp.server.transport_security import TransportSecuritySettings  # noqa: E402
 
-from claude_computer_use import __version__, auth, screen, session, tools_browser, tools_desktop, worker  # noqa: E402
+from claude_computer_use import __version__, auth, proof, screen, session, tools_browser, tools_desktop, worker  # noqa: E402
 from claude_computer_use.browser_bridge import bridge  # noqa: E402
 from claude_computer_use.config import load_config, role_token  # noqa: E402
 from claude_computer_use.hub import access, connect, service as hub  # noqa: E402
@@ -208,6 +209,26 @@ app.add_middleware(api.BodyLimit, seconds=60, each=64,
                           "/hook/": 4 * 1024 * 1024})
 
 
+INNER = ("runner", "hub", "hook")  # the doors for ccu's own programs. Each has the token with its name
+
+
+async def _between_us(request: Request, call_next, path: str, token: str):
+    """Both sides prove that they have the token, and neither sends it. See proof.py."""
+    nonce = proof.accept(token, request.method, path, request.headers) if policy.is_local(
+        request.client.host if request.client else None, request.headers) else None
+    if nonce is None:  # BodyLimit compares the body, once it knows that it isn't too big
+        return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    status, raw, kind = 200, b"", "application/json"
+    if path.count("/") != 2 or not path.endswith("/hello"):
+        try:
+            r = await call_next(request)
+            status, raw, kind = r.status_code, b"".join([c async for c in r.body_iterator]), r.headers.get("content-type", kind)
+        except Exception:  # noqa: BLE001 - signed too, or it would look like a stranger's answer
+            logging.getLogger("uvicorn.error").exception("ccu: %s failed", path)
+            status, raw = 500, b'{"error": "ccu had a problem"}'
+    return Response(raw, status, headers={"content-type": kind, proof.PROOF: proof.answer(token, nonce, status, raw)})
+
+
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
     peer = request.client.host if request.client else None
@@ -219,18 +240,8 @@ async def auth_middleware(request: Request, call_next):
         return JSONResponse(status_code=403, content={"error": "Forbidden"})
     if path == "/health":
         return await call_next(request)
-    if path.startswith("/runner/"):
-        if policy.is_local(peer, request.headers) and hub.runner_token_ok(_bearer(request.headers) or ""):
-            return await call_next(request)
-        return JSONResponse(status_code=401, content={"error": "Unauthorized"})
-    if path.startswith("/hub/"):
-        if policy.is_local(peer, request.headers) and access.hub_token_ok(_bearer(request.headers) or ""):
-            return await call_next(request)
-        return JSONResponse(status_code=401, content={"error": "Unauthorized"})
-    if path.startswith("/hook/"):  # Claude Code and Codex in the owner's own windows
-        if policy.is_local(peer, request.headers) and hub.hook_token_ok(_bearer(request.headers) or ""):
-            return await call_next(request)
-        return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    if (role := path.split("/")[1]) in INNER:
+        return await _between_us(request, call_next, path, role_token(role))
     if path.startswith("/v1/"):  # the desktop app
         token = _bearer(request.headers) or ""
         if not (policy.is_local(peer, request.headers)

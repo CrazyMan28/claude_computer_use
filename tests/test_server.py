@@ -9,6 +9,8 @@ import sys
 import pytest
 from starlette.testclient import TestClient
 
+import signed
+
 from claude_computer_use import config
 from policyhelp import add_client, edit
 
@@ -173,11 +175,12 @@ def test_a_host_header_is_a_name_and_a_number(client, path, host):
 
 @pytest.mark.parametrize("path,role", [("/hub/v1/config", "hub"), ("/runner/v1/poll", "runner"), ("/v1/state", "desktop")])
 def test_a_web_page_is_refused_even_with_the_right_token(client, path, role):
-    h = {"Authorization": f"Bearer {config.role_token(role)}"}
-    ask = client.post if "poll" in path else client.get
-    kw = {"json": {}} if "poll" in path else {}
-    assert ask(path, headers=h, **kw).status_code == 200
-    assert ask(path, headers={**h, "Origin": "https://evil.example"}, **kw).status_code == 403
+    for origin, status in (({}, 200), ({"Origin": "https://evil.example"}, 403)):
+        if role == "desktop":
+            r = client.get(path, headers={"Authorization": f"Bearer {config.role_token(role)}", **origin})
+        else:
+            r = signed.call(client, role, *(("POST", path, {}) if "poll" in path else ("GET", path)), headers=origin)
+        assert r.status_code == status
 
 
 def test_only_the_ccu_extension_may_open_its_websocket(client):
