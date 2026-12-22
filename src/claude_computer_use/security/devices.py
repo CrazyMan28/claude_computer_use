@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import os
 import secrets
@@ -31,6 +32,11 @@ def load_public_key(b64_der: str) -> ec.EllipticCurvePublicKey:
     if not isinstance(key, ec.EllipticCurvePublicKey) or key.curve.name != "secp256r1":
         raise ValueError("device keys must be P-256")
     return key
+
+
+def mark(approval_key: str) -> str:
+    """A short name for a phone's key, because two phones can have the same name."""
+    return hashlib.sha256(approval_key.encode()).hexdigest()[:8]
 
 
 class DeviceRegistry:

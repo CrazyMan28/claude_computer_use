@@ -158,6 +158,7 @@ dependencies = [
     { name = "pywin32", marker = "sys_platform == 'win32'" },
     { name = "pyyaml" },
     { name = "segno" },
+    { name = "starlette" },
     { name = "uiautomation", marker = "sys_platform == 'win32'" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -181,6 +182,7 @@ requires-dist = [
     { name = "pywin32", marker = "sys_platform == 'win32'", specifier = ">=306" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "segno", specifier = ">=1.6" },
+    { name = "starlette", specifier = ">=1.10" },
     { name = "uiautomation", marker = "sys_platform == 'win32'", specifier = ">=2.0.20" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
 ]

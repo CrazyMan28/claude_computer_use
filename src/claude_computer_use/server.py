@@ -29,6 +29,7 @@ if sys.platform == "win32":
 
 import asyncio  # noqa: E402
 import hmac  # noqa: E402
+import time  # noqa: E402
 from contextlib import asynccontextmanager  # noqa: E402
 
 from fastapi import FastAPI, Request, WebSocket  # noqa: E402
@@ -39,11 +40,11 @@ from mcp.server.fastmcp import FastMCP  # noqa: E402
 from mcp.server.fastmcp.exceptions import ToolError  # noqa: E402
 from mcp.server.transport_security import TransportSecuritySettings  # noqa: E402
 
-from claude_computer_use import __version__, auth, session, tools_browser, tools_desktop  # noqa: E402
+from claude_computer_use import __version__, auth, session, tools_browser, tools_desktop, worker  # noqa: E402
 from claude_computer_use.browser_bridge import bridge  # noqa: E402
 from claude_computer_use.config import load_config, role_token  # noqa: E402
 from claude_computer_use.hub import access, service as hub  # noqa: E402
-from claude_computer_use.security import api, device_api, listeners, policy  # noqa: E402
+from claude_computer_use.security import api, device_api, devices, listeners, policy  # noqa: E402
 from claude_computer_use.setup_tools import Setup  # noqa: E402
 from claude_computer_use.security.core import CoreError, ToolDenied, get_core  # noqa: E402
 
@@ -121,6 +122,7 @@ def build_mcp() -> FastMCP:
         # ccu does not run; on a real Linux session it would close the user's own
         # windows, so it is not exposed.
         mcp._tool_manager._tools.pop("desktop_reset", None)
+    worker.offload(mcp, skip=hub.TOOLS)
     return mcp
 
 
@@ -161,13 +163,11 @@ class HostGuard:
     @staticmethod
     def _ok(scope) -> bool:
         host = next((v.decode("latin-1") for k, v in scope["headers"] if k == b"host"), "")
-        return any(host == h or (h.endswith(":*") and host.rsplit(":", 1)[0] == h[:-2]
-                                 and host != h[:-2]) or host == h.removesuffix(":*")
-                   for h in _allowed_hosts())
+        name, port = api.split_host(host)
+        return any(host == h or h.endswith(":*") and name == h[:-2] and port is not None for h in _allowed_hosts())
 
 
 app = FastAPI(title="Claude Computer Use", lifespan=lifespan)
-app.add_middleware(HostGuard)
 api.install_errors(app)
 
 
@@ -178,22 +178,23 @@ def tool_names() -> list[str]:
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
     peer = request.client.host if request.client else None
+    path = request.scope["path"]  # request.url is put together from the Host header, which the caller picks
     if not policy.peer_allowed(peer):
         return JSONResponse(status_code=403, content={"error": "Forbidden"})
-    if request.url.path == "/health":
+    # A web page always sends Origin on these; our own programs never do. /mcp checks its own list.
+    if "origin" in request.headers and not path.startswith("/mcp"):
+        return JSONResponse(status_code=403, content={"error": "Forbidden"})
+    if path == "/health":
         return await call_next(request)
-    if request.url.path.startswith("/runner/"):
+    if path.startswith("/runner/"):
         if policy.is_local(peer, request.headers) and hub.runner_token_ok(_bearer(request.headers) or ""):
             return await call_next(request)
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
-    if request.url.path.startswith("/hub/"):
+    if path.startswith("/hub/"):
         if policy.is_local(peer, request.headers) and access.hub_token_ok(_bearer(request.headers) or ""):
             return await call_next(request)
         return JSONResponse(status_code=401, content={"error": "Unauthorized"})
-    if request.url.path.startswith("/v1/"):
-        # The desktop app. A web page always sends Origin on these; the app never does.
-        if "origin" in request.headers:
-            return JSONResponse(status_code=403, content={"error": "Forbidden"})
+    if path.startswith("/v1/"):  # the desktop app
         token = _bearer(request.headers) or ""
         if not (policy.is_local(peer, request.headers)
                 and hmac.compare_digest(token.encode(), role_token("desktop").encode())):
@@ -224,6 +225,9 @@ async def health():
     }
 
 
+app.add_middleware(HostGuard)  # added last, so it looks at a request first
+
+
 @app.websocket("/ws/extension")
 async def ws_extension(websocket: WebSocket):
     await bridge.handle(websocket)
@@ -233,6 +237,7 @@ def _whole_core():
     """Core with the hub, remote access and screen attached. Made on first use, never on import."""
     hub.get_broker()
     access.get_remote()
+    device_api.pairing(get_core()).check = access.check_pairing
     return get_core()
 
 
@@ -252,7 +257,7 @@ async def deny_request(rid: str):
 async def pair_start():
     access.check_pairing()
     ip = await asyncio.to_thread(listeners.tailscale_ip)
-    return {**device_api.pairing(get_core()).start(), "host": ip, "port": listeners.DEVICE_PORT,
+    return {**device_api.pairing(_whole_core()).start(), "host": ip, "port": listeners.DEVICE_PORT,
             "fingerprint": listeners.certificate().fingerprint}
 
 
@@ -265,9 +270,17 @@ async def remove_phone(device_id: str):
         raise CoreError("no such phone")
     if len(phones) == 1:
         raise CoreError("This is your only phone. Pair another first, or run `ccu reset-phones` as administrator")
-    rid = core.request(kind="remove_phone", actor="desktop", target=device["name"], ttl=600,
-                       message=f"Remove the phone {device['name']}. It can't approve anything after this.",
-                       on_done=lambda o: o == "approved" and core.registry.remove(device_id))
+
+    def done(outcome: str) -> None:
+        if outcome == "approved":
+            if len(core.registry.list()) == 1:
+                raise CoreError("This is your only phone now, so it was kept")
+            core.registry.remove(device_id)
+
+    added = time.strftime("%Y-%m-%d %H:%M", time.localtime(device["added"]))
+    rid = core.request(kind="remove_phone", actor="desktop", target=device["name"], ttl=600, on_done=done,
+                       message=f"Remove the phone {device['name']} (key {devices.mark(device['approval_key'])}, "
+                               f"added {added}). It can't approve anything after this.")
     return {"status": "awaiting_approval", "id": rid}
 
 

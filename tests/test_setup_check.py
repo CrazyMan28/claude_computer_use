@@ -54,6 +54,7 @@ def test_a_real_server_answers_a_real_tool_call(home, monkeypatch):
 
     port = free_port()
     cfg.save_config({"port": port})
+    monkeypatch.setattr(server.mcp.session_manager, "_has_started", False)  # another test may have run it
     s = uvicorn.Server(uvicorn.Config(server.app, host="127.0.0.1", port=port, log_level="warning"))
     t = threading.Thread(target=s.run, daemon=True)
     t.start()

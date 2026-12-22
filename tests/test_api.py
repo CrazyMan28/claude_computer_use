@@ -143,7 +143,63 @@ def test_the_only_phone_cannot_be_removed_from_the_desktop(core, desk, phone):
     assert r.status_code == 400 and "only phone" in r.json()["error"]
 
 
+def test_phones_with_the_same_name_can_be_told_apart_and_one_always_stays(core, desk, dev, phone):
+    second = Phone()
+    phone.approve(core, pair(desk, dev, second).json()["request"])
+    a, b = desk.get("/v1/state").json()["phones"]
+    assert a["name"] == b["name"] and a["mark"] != b["mark"]
+    asks = [desk.post(f"/v1/devices/{d['id']}/remove").json()["id"] for d in (a, b)]
+    for d, rid in zip((a, b), asks):
+        assert d["mark"] in json.loads(core.raw(rid))["message"]
+    phone.approve(core, asks[1])
+    with pytest.raises(coremod.CoreError, match="only phone"):
+        phone.approve(core, asks[0])
+    assert [d["id"] for d in core.registry.list()] == [a["id"]]
+
+
+def test_a_code_made_earlier_does_not_pair_while_grok_can_reach_us(core, desk, dev, phone, monkeypatch):
+    from claude_computer_use.hub import access
+
+    code = start_pairing(desk)["code"]
+    monkeypatch.setattr(access.get_remote(), "_until", 9e12)
+    r = pair(desk, dev, Phone(), code)
+    assert r.status_code == 400 and "remote access" in r.json()["error"]
+    monkeypatch.setattr(access.get_remote(), "_until", 0.0)
+    rid = pair(desk, dev, Phone(), code).json()["request"]  # the code was not used up
+    monkeypatch.setattr(access.get_remote(), "_until", 9e12)
+    with pytest.raises(coremod.CoreError, match="remote access"):
+        phone.approve(core, rid)
+    assert len(core.registry.list()) == 1
+
+
+def test_a_phone_name_cannot_break_the_state(core, desk, dev):
+    p = Phone()
+    r = dev.post("/v1/pair", content=json.dumps({
+        "code": start_pairing(desk)["code"], "name": "\ud800\nPixel", "approval_key": p.public(p.approval),
+        "session_key": p.public(p.session)}))
+    assert r.status_code == 200
+    assert desk.get("/v1/state").json()["phones"][0]["name"] == "Pixel"
+
+
+def test_the_phone_door_answers_only_to_an_address_not_a_name(core, phone):
+    app = device_api.build_app(core)
+    for host in ("evil.example:8834", "100.64.0.9.evil.example", "", "100.64.0.9:x"):
+        assert TestClient(app, headers={"host": host}).post("/v1/login/challenge", json={}).status_code == 421, host
+    for host in ("100.64.0.9:8834", "[fd7a:115c:a1e0::1]:8834"):
+        assert TestClient(app, headers={"host": host}).post("/v1/login/challenge", json={}).status_code == 200, host
+
+
 # ---- using it
+
+def test_state_has_the_time_and_changes_can_come_in_one_go(core, desk, phone):
+    import time
+
+    assert abs(desk.get("/v1/state").json()["now"] - time.time()) < 5
+    r = desk.post("/v1/change", json={"changes": [{"op": "hub", "enabled": True}, {"op": "limits", "runs": 3}]})
+    assert r.json()["status"] == "awaiting_approval"
+    (w,) = desk.get("/v1/state").json()["requests"]
+    assert [c["op"] for c in w["changes"]] == ["hub", "limits"]
+
 
 def test_phone_reads_exact_bytes_and_approves(core, desk, dev, phone):
     desk.post("/v1/change", json={"op": "lock"})
@@ -250,7 +306,7 @@ def test_real_tls_socket_serves_the_pinned_certificate_then_stops(core, monkeypa
         ctx = ssl._create_unverified_context()
         with socket.create_connection(("127.0.0.1", port), 3) as raw, ctx.wrap_socket(raw) as tls:
             seen = hashlib.sha256(tls.getpeercert(True)).hexdigest()
-            tls.sendall(b"GET /v1/state HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            tls.sendall(b"GET /v1/state HTTP/1.1\r\nHost: 100.64.0.9\r\nConnection: close\r\n\r\n")
             return seen, tls.recv(200)
 
     async def go():

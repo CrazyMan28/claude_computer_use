@@ -35,6 +35,14 @@ CAN = {
 _broker: Broker | None = None
 
 
+def release_input() -> None:
+    """Let go of any mouse button or key an agent is still holding."""
+    if sys.platform == "win32":
+        from claude_computer_use.win import backend_windows
+
+        backend_windows.release_all()
+
+
 def isolated() -> bool:
     from claude_computer_use.hub import isolation
 
@@ -47,6 +55,7 @@ def get_broker() -> Broker:
     if _broker is None or _broker.core is not core:
         _broker = Broker(core, make_bundle, isolated)
         _broker.bridges["forge"] = forge.Bridge(_broker)
+        core.on_stop(lambda: release_input())
         core.state_parts["hub"] = lambda: hub_state(core)
         core.state_parts["runs"] = lambda: get_broker().list(None)["runs"]
     return _broker
