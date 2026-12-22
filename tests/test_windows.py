@@ -227,7 +227,7 @@ def test_each_tool_has_its_rule(b, tool, kind):
     for app in (CC, CX):
         edit("window_rules", app=app, **{kind: "deny"})
         got = check(b, tool, app=app)
-        assert got["decision"] == "deny" and "ccu" in got["reason"]
+        assert got == {"decision": "deny", "reason": f"ccu's owner turned this off for {'Codex' if app == 'codex' else 'Claude Code'} windows"}
         edit("window_rules", app=app, **{"read": "deny", "change": "deny", "run": "deny", kind: "allow"})
         assert check(b, tool, app=app) == {}
 

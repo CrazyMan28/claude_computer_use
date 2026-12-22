@@ -137,11 +137,11 @@ class Windows:
             if answer == "approved" and decide(policy.load_policy(), app, tool)[0] != "deny":
                 audit.record(app, tool, "approved", answer, {"folder": cwd})
                 return {"decision": "allow", "reason": "approved on the phone"}
-            why = f"not approved: {answer}"
+            why = f"ccu's owner did not approve this: {answer}"
         elif rule == "allow":
             return {}
         audit.record(app, tool, "denied", why, {"folder": cwd})
-        return {"decision": "deny", "reason": f"ccu: {why}"}
+        return {"decision": "deny", "reason": why}
 
     # ---- windows that went away
 
