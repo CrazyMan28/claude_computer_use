@@ -152,13 +152,15 @@ class Windows:
             self._window(app, session, cwd)
         rule, why = decide(policy.load_policy(), app, tool, source)
         if rule == "ask":
+            asked: list[str] = []
             answer = await self.core.ask(
-                app, tool, args, policy.load_policy(), kind="window_tool", project=audit.clean(cwd)[:300],
+                app, tool, args, policy.load_policy(), kind="window_tool", project=audit.clean(cwd)[:300], asked=asked,
                 still=lambda: decide(policy.load_policy(), app, tool, source)[0] == "ask")
             if answer == "approved" and decide(policy.load_policy(), app, tool, source)[0] != "deny":
-                audit.record(app, tool, "approved", answer, {"folder": cwd})
                 return {"decision": "allow", "reason": "approved on the phone"}
             why = f"ccu's owner did not approve this: {answer}"
+            if asked and answer != "approved":  # that is in the log already
+                return {"decision": "deny", "reason": why}
         elif rule == "allow":
             return {}
         audit.record(app, tool, "denied", why, {"folder": cwd})

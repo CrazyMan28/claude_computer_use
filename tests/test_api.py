@@ -11,6 +11,7 @@ from starlette.testclient import TestClient
 from claude_computer_use import config as cfg
 from claude_computer_use.security import core as coremod
 from claude_computer_use.security import device_api, listeners, policy
+import signed
 from fakephone import Phone
 
 LOCAL = {"host": "127.0.0.1:8830"}
@@ -29,7 +30,9 @@ def core(tmp_path, monkeypatch):
 def desk(core):
     from claude_computer_use import server
 
-    return TestClient(server.app, headers={**LOCAL, "Authorization": f"Bearer {cfg.role_token('desktop')}"})
+    c = TestClient(server.app, headers=LOCAL)
+    c.auth = signed.As("desktop")
+    return c
 
 
 @pytest.fixture
@@ -70,8 +73,10 @@ def phone(desk, dev):
 
 def test_desktop_api_takes_only_the_desktop_token_from_this_computer(desk):
     assert desk.get("/v1/state").status_code == 200
-    for role in ("claude", "extension"):
-        assert desk.get("/v1/state", headers={"Authorization": f"Bearer {cfg.role_token(role)}"}).status_code == 401
+    for role in ("claude", "extension", "hook", "runner", "hub"):
+        assert desk.get("/v1/state", auth=signed.As(role)).status_code == 401
+    stranger = TestClient(desk.app, headers=LOCAL)  # a token that someone sends could have been overheard
+    assert stranger.get("/v1/state", headers={"Authorization": f"Bearer {cfg.role_token('desktop')}"}).status_code == 401
     assert desk.get("/v1/state", headers={"x-forwarded-for": "1.2.3.4"}).status_code == 401
     assert desk.get("/v1/state", headers={"host": "evil.example"}).status_code == 421
 
@@ -83,6 +88,7 @@ def test_browser_pages_cannot_call_the_desktop_api(desk):
 
 def test_desktop_token_cannot_call_tools(desk):
     assert desk.post("/mcp", json={}).status_code == 401
+    assert desk.post("/mcp", json={}, headers={"Authorization": f"Bearer {cfg.role_token('desktop')}"}).status_code == 401
 
 
 def test_phone_api_needs_a_login(dev, phone):
@@ -150,7 +156,7 @@ def test_phones_with_the_same_name_can_be_told_apart_and_one_always_stays(core, 
     assert a["name"] == b["name"] and a["mark"] != b["mark"]
     asks = [desk.post(f"/v1/devices/{d['id']}/remove").json()["id"] for d in (a, b)]
     for d, rid in zip((a, b), asks):
-        assert d["mark"] in json.loads(core.raw(rid))["message"]
+        assert f"check code {d['mark']}" in json.loads(core.raw(rid))["message"]
     phone.approve(core, asks[1])
     with pytest.raises(coremod.CoreError, match="only phone"):
         phone.approve(core, asks[0])
@@ -163,11 +169,11 @@ def test_a_code_made_earlier_does_not_pair_while_grok_can_reach_us(core, desk, d
     code = start_pairing(desk)["code"]
     monkeypatch.setattr(access.get_remote(), "_until", 9e12)
     r = pair(desk, dev, Phone(), code)
-    assert r.status_code == 400 and "remote access" in r.json()["error"]
+    assert r.status_code == 400 and "Internet access is open" in r.json()["error"]
     monkeypatch.setattr(access.get_remote(), "_until", 0.0)
     rid = pair(desk, dev, Phone(), code).json()["request"]  # the code was not used up
     monkeypatch.setattr(access.get_remote(), "_until", 9e12)
-    with pytest.raises(coremod.CoreError, match="remote access"):
+    with pytest.raises(coremod.CoreError, match="Internet access is open"):
         phone.approve(core, rid)
     assert len(core.registry.list()) == 1
 

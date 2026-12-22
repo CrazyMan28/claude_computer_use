@@ -18,6 +18,7 @@ from claude_computer_use.hub.common import HubError, Unreadable, redact
 from claude_computer_use.hub.talk import WHY, Talk
 from claude_computer_use.hub.windows import Windows
 from claude_computer_use.security import audit, files, policy
+from claude_computer_use.security.changes import labels
 from claude_computer_use.security.core import Core
 from claude_computer_use.security.signing import MAX_MESSAGE, ApprovalError
 
@@ -465,7 +466,8 @@ class Broker:
 
         rid = ""
         try:
-            rid = self.core.request(project=run.project, limits={**limits, "run": run.id}, ttl=ASK_TTL,
+            names = labels(policy.load_policy()["hub"], run.target)
+            rid = self.core.request(project=run.project, limits={**limits, "run": run.id, "labels": names}, ttl=ASK_TTL,
                                     on_done=answered, **what)
             run.asks.add(rid)
             if run.status not in ACTIVE:  # it ended while asking

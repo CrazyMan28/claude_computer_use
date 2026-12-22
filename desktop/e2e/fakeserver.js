@@ -3,6 +3,8 @@ import http from 'node:http';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { NONCE, PROOF, answer } from '../src/proof.js';
+import { say, signed } from '../test/ccu.js';
 
 const hook = (id, installed) => ({ id, events: id === 'check' ? ['PreToolUse'] : ['SessionStart', 'UserPromptSubmit', 'Stop'], installed, outdated: false, pending: false, last_ran: null });
 
@@ -30,12 +32,12 @@ export async function fakeServer(listen = true) {
   };
   const srv = http.createServer(async (q, r) => {
     let body = ''; for await (const part of q) body += part;
+    if (!signed(token, q, body) || q.headers.origin) { r.writeHead(401); return r.end('{}'); }
+    if (q.url === '/v1/hello') return say(token, r);
     seen.push({ method: q.method, url: q.url, headers: q.headers, body });
-    if (q.headers.authorization !== `Bearer ${token}` || q.headers.origin) { r.writeHead(401); return r.end('{}'); }
-    if (q.url === '/v1/events') { r.writeHead(200, { 'content-type': 'text/event-stream' }); r.write('event: ready\ndata: {}\n\n'); streams.add(r); return; }
-    if (q.url === '/v1/runs/run_1/patch') { r.writeHead(200, { 'content-type': 'text/plain' }); return r.end(patch); }
-    r.writeHead(200, { 'content-type': 'application/json' });
-    r.end(JSON.stringify(answers[`${q.method} ${q.url}`]?.() || { status: 'done' }));
+    if (q.url === '/v1/events') { r.writeHead(200, { 'content-type': 'text/event-stream', [PROOF]: answer(token, q.headers[NONCE], 200, '') }); r.write('event: ready\ndata: {}\n\n'); streams.add(r); return; }
+    if (q.url === '/v1/runs/run_1/patch') return say(token, r, patch, 200, { 'content-type': 'text/plain' });
+    say(token, r, JSON.stringify(answers[`${q.method} ${q.url}`]?.() || { status: 'done' }), 200, { 'content-type': 'application/json' });
   });
   await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
   const { port } = srv.address(), home = mkdtempSync(join(tmpdir(), 'ccu-app-')), data = mkdtempSync(join(tmpdir(), 'ccu-data-'));

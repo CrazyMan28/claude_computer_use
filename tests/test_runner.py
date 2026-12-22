@@ -283,7 +283,9 @@ class Link:
     def poll(self, alive):
         if self.down:
             raise ConnectionError
-        out, self.queue = self.queue, []
+        out = []
+        while self.queue:  # always the same list: whoever is adding to it may already have it in hand
+            out.append(self.queue.pop(0))
         return out
 
     def events(self, events):
@@ -341,6 +343,7 @@ def test_claude_command_line_is_locked_down(rig):
     assert "--strict-mcp-config" in argv and not any("dangerously" in a for a in argv)
     # A message from another agent that names a file must not put that file in front of this one.
     assert [k for k in env if k.startswith(("CCU", "CLAUDE", "ANTHROPIC"))] == ["CLAUDE_CODE_DISABLE_FILE_MENTIONS"]
+    assert "PYTHONDONTWRITEBYTECODE" in env  # or running a project's tests adds compiled files to its changes
 
 
 def with_talk(link, steps, kind="claude"):
