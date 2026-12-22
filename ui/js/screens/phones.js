@@ -33,7 +33,7 @@ function pairing(c) {
     if (r?.ok) c.set({ pair: { ...r.body, had } });
   };
   const button = (words) => h('button', { class: 'btn w', disabled: c.offline || c.s.busy.has('pair'), on: { click: begin } }, words);
-  const about = now ? null : some ? 'The phone you already paired has to approve the new one.' : 'Only a paired phone can approve, with your fingerprint. The first one pairs straight away.';
+  const about = now ? null : some ? 'The phone you already paired has to approve the new one.' : 'The first phone pairs straight away. Every one after that needs its approval.';
   if (c.st.remote?.on && !shows) {
     return group('pair', title, null, now && paired(c, now), h('p', { key: 'shut' }, 'Internet access is open. Close it before you pair a phone.'),
       h('div', { class: 'acts' }, h('button', { class: 'btn w', disabled: c.offline || c.s.busy.has('remote'), on: { click: () => c.s.ask('remote', 'POST', '/v1/remote', { on: false }) } }, 'Close it now')), status(c, 'remote'));

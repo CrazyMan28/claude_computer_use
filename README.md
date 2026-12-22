@@ -65,7 +65,7 @@ Works in Chrome, Edge and Brave (load it the same way in their extensions pages)
 
 Open the **ccu** app. The checklist at the top of **Setup** walks through it:
 
-1. **Pair your phone.** Scan the QR code in the ccu Android app. Both need [Tailscale](https://tailscale.com). From then on, anything that gives an agent more access needs your fingerprint. Turning things off never does.
+1. **Pair your phone.** [Install the ccu Android app](#install-the-android-app), then scan the QR code with it. Both need [Tailscale](https://tailscale.com). From then on, anything that gives an agent more access needs your fingerprint. Turning things off never does.
 2. **Give agents their own account.** In a PowerShell opened as administrator, run `ccu isolate`. Agents and Grok's server then can't read your files or ccu's keys. Without it you can turn on **Reduced protection** instead, but Grok stays off.
 3. **Add agents.** ccu finds Claude Code, the Claude app, Codex, the Codex app and Forge, and can install what's missing. Every Codex account you add signs in separately. With separate accounts, sign in with `ccu isolate --sign-in <agent>`.
 4. **Add projects.** Agents work on a copy and never change your folder. You look at the changes and save them as a patch.
@@ -74,6 +74,19 @@ Open the **ccu** app. The checklist at the top of **Setup** walks through it:
 7. **Add hooks for your own windows, if you like.** Under **Hooks**, ccu can show messages in the Claude Code and Codex windows you have open, and check what they may do. It shows the exact text first, and adds it only after your fingerprint.
 
 Each run has a time limit and a limit on how many can run at once. **Stop everything** stops all agents, locks ccu and signs Grok out.
+
+### Install the Android app
+
+It needs Android 9 or newer. There is no download yet, so you build it once from this repo. That takes JDK 21 and the Android SDK, and Android Studio brings both:
+
+```powershell
+cd android
+.\gradlew.bat assembleDebug
+```
+
+Copy `android/app/build/outputs/apk/debug/app-debug.apk` to your phone and open it there. Android asks once whether that app may install others. With a cable and USB debugging, `adb install -r app/build/outputs/apk/debug/app-debug.apk` does the same.
+
+Build updates on the same computer. Android refuses an update signed with another key, and removing the app to get around that also removes its keys, so you would have to pair again.
 
 ### Grok
 
