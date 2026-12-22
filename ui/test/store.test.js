@@ -131,3 +131,30 @@ test('run output is read by cursor and never doubled', async () => {
   assert.deepEqual(s.output.get('run_x').items.map((i) => i.n), [1, 2]);
   assert.equal(s.output.get('run_x').done, true);
 });
+
+test('a list of changes goes out as one request', async () => {
+  const f = fake(); const s = createStore(f); await s.refresh();
+  await s.change('agent-new', [{ op: 'hub', enabled: true }, { op: 'agent_set', name: 'claude' }]);
+  await s.change('one', [{ op: 'lock' }]);
+  assert.deepEqual(f.calls.filter((c) => c[1] === '/v1/change').map((c) => c[2]), [{ changes: [{ op: 'hub', enabled: true }, { op: 'agent_set', name: 'claude' }] }, { op: 'lock' }]);
+});
+
+test('time follows the computer, not a phone clock that is off', async () => {
+  const f = fake(); const s = createStore(f);
+  f.state.now = Date.now() / 1000 - 300;
+  await s.refresh();
+  assert.ok(Math.abs(s.now() - (Date.now() / 1000 - 300)) < 2);
+  delete f.state.now; await s.refresh();
+  assert.ok(Math.abs(s.now() - Date.now() / 1000) < 2);
+});
+
+test('on the phone, a change made there opens its approval straight away', async () => {
+  for (const [platform, opened] of [['phone', ['r1']], ['desktop', []]]) {
+    const got = [], f = fake(); f.platform = platform; f.openApproval = (id) => got.push(id);
+    const s = createStore(f); await s.refresh();
+    f.next = { status: 200, body: { status: 'awaiting_approval', id: 'r1' } };
+    f.state.requests = [{ id: 'r1', kind: 'change' }];
+    await s.change('hub', { op: 'hub', enabled: true });
+    assert.deepEqual(got, opened);
+  }
+});

@@ -1,6 +1,6 @@
 import { h } from '../dom.js';
-import { clock, minutes, nameOf, tierMode, TIERS, timeLeft, toolMode, toolsByTier, toRule, visible } from '../view.js';
-import { choice, confirm, lever, section, status, text, toggle, WORD } from '../parts.js';
+import { clock, minutes, tierMode, TIERS, timeLeft, toolMode, toolsByTier, toRule, visible, whoName } from '../view.js';
+import { choice, confirm, copyable, lever, section, status, text, toggle, WORD } from '../parts.js';
 
 const TIER = {
   read: ['Look', 'Sees the screen, windows and pages. Changes nothing.'],
@@ -38,7 +38,7 @@ function connect(c, v) {
   const open = v.pairing_until > c.now;
   return h('div', { class: 'connect', key: 'connect' },
     h('h3', {}, v.connected ? 'Grok is signed in' : 'Grok is not signed in'),
-    v.url && h('p', {}, 'In Grok, add this address as an MCP server:'), v.url && h('p', { class: 'code' }, text(v.url)),
+    v.url && [h('p', {}, 'In Grok, add a connector with this address:'), copyable(c, v.url, 'address')],
     open ? [h('p', {}, c.phone ? 'Grok opens a page with a code. Type that code here.' : 'Grok opens a page with a code. To finish, type it in the ccu app on your phone.'),
       c.phone && h('button', { class: 'main', key: 'code', on: { click: () => c.ccu.openSignIn() } }, "Enter Grok's code")]
       : h('button', { key: 'pairing', disabled: c.offline || c.s.busy.has('pairing'), on: { click: () => c.s.ask('pairing', 'POST', '/v1/remote/pairing', {}) } }, 'Allow connecting for 10 minutes'),
@@ -72,24 +72,24 @@ function projects(c) {
         h('p', { class: 'code' }, text(p.path)),
         h('p', {}, p.tests?.length ? ['Tests it may run: ', p.tests.map((t, i) => [i > 0 && ', ', h('code', {}, text(t))])] : 'No test commands'),
         status(c, key),
-        h('div', { class: 'row' }, h('button', { class: 'quiet', disabled: c.offline, 'aria-label': `Edit ${visible(name)}`, on: { click: () => c.set({ project: { old: name, name, path: p.path || '', tests: (p.tests || []).join('\n') } }) } }, 'Edit'),
+        h('div', { class: 'row' }, h('button', { class: 'quiet', disabled: c.offline, id: `edit-${name}`, 'aria-label': `Edit ${visible(name)}`, on: { click: () => c.set({ project: { old: name, name, path: p.path || '', tests: (p.tests || []).join('\n') } }) } }, 'Edit'),
           confirm(c, { key: `rm-${key}`, ask: 'Remove', yes: `Remove ${visible(name)}`, run: () => c.s.change(key, { op: 'project_remove', name }) })));
     }),
-    c.ui.project && !c.ui.project.old ? form(c) : !c.ui.project && h('button', { key: 'add', disabled: c.offline, on: { click: () => c.set({ project: { name: '', path: '', tests: '' } }) } }, 'Add a project'),
+    c.ui.project && !c.ui.project.old ? form(c) : !c.ui.project && h('button', { key: 'add', id: 'add-project', disabled: c.offline, on: { click: () => c.set({ project: { name: '', path: '', tests: '' } }) } }, 'Add a project'),
     status(c, 'project-new'));
 }
 
 function form(c) {
-  const f = c.ui.project, key = f.old ? `project:${f.old}` : 'project-new';
-  const field = (id, label, hint, tag = 'input') => h('label', { key: id }, h('span', {}, label), h(tag, { name: id, value: f[id], 'aria-label': label, 'aria-describedby': `hint-${id}`, rows: tag === 'textarea' ? 3 : null, disabled: id === 'name' && Boolean(f.old), autocomplete: 'off', spellcheck: 'false', on: { input: (e) => { f[id] = e.target.value; } } }), h('small', { id: `hint-${id}` }, hint));
+  const f = c.ui.project, key = f.old ? `project:${f.old}` : 'project-new', back = f.old ? `edit-${f.old}` : 'add-project';
+  const field = (id, label, hint, tag = 'input') => h('label', { key: id }, h('span', {}, label), h(tag, { name: id, value: f[id], 'aria-label': label, 'aria-describedby': `hint-${id}`, rows: tag === 'textarea' ? 3 : null, disabled: id === 'name' && Boolean(f.old), mount: id === (f.old ? 'path' : 'name') ? (el) => el.focus() : null, autocomplete: 'off', spellcheck: 'false', on: { input: (e) => { f[id] = e.target.value; } } }), h('small', { id: `hint-${id}` }, hint));
   return h('form', { key: `form-${f.old || 'new'}`, on: { submit: async (e) => {
     e.preventDefault();
     const r = await c.s.change(key, { op: 'project_set', name: f.name.trim(), path: f.path.trim(), tests: f.tests.split('\n').map((t) => t.trim()).filter(Boolean), ...(f.old ? {} : { enabled: true }) });
-    if (r?.ok) c.set({ project: null });
+    if (r?.ok) c.set({ project: null }, back);
   } } },
   field('name', 'Name', 'Lowercase letters, digits, - and _'), field('path', 'Folder', 'The full path on your computer'), field('tests', 'Test commands', 'One per line. Agents may run these without asking.', 'textarea'),
   f.old && status(c, key),
-  h('div', { class: 'row' }, h('button', { class: 'main', type: 'submit', disabled: c.offline || c.s.busy.has(key) }, f.old ? 'Save project' : 'Add project'), h('button', { class: 'quiet', type: 'button', on: { click: () => c.set({ project: null }) } }, 'Cancel')));
+  h('div', { class: 'row' }, h('button', { class: 'main', type: 'submit', disabled: c.offline || c.s.busy.has(key) }, f.old ? 'Save project' : 'Add project'), h('button', { class: 'quiet', type: 'button', on: { click: () => c.set({ project: null }, back) } }, 'Cancel')));
 }
 
 function limits(c) {
@@ -110,9 +110,9 @@ function tools(c) {
   const names = Object.keys(c.st.clients), who = names.includes(c.ui.client) ? c.ui.client : names.includes('grok') ? 'grok' : names[0];
   const about = "What each agent may do with this computer's screen, mouse, keyboard and files through ccu.";
   if (!who) return section('tools', 'Tool rules', about, h('p', {}, 'No agent is connected to these tools yet.'));
-  const client = c.st.clients[who], name = nameOf(c.st, who), groups = toolsByTier(c.st), set = (key, more) => c.s.change(key, { op: 'client_rules', name: who, ...more });
+  const client = c.st.clients[who], name = whoName(c.st, who), groups = toolsByTier(c.st), set = (key, more) => c.s.change(key, { op: 'client_rules', name: who, ...more });
   return section('tools', 'Tool rules', about,
-    names.length > 1 && choice({ label: 'Agent', value: who, options: names.map((n) => [n, nameOf(c.st, n)]), pick: (n) => c.set({ client: n }) }),
+    names.length > 1 && choice({ label: 'Agent', value: who, options: names.map((n) => [n, whoName(c.st, n)]), pick: (n) => c.set({ client: n }) }),
     h('div', { class: 'line', key: `on-${who}` }, h('span', {}, `${name} may connect`, client.expires_at && h('small', {}, `Until ${clock(client.expires_at, c.now)}`), client.loopback_only && h('small', {}, 'From this computer only')),
       toggle(c, { key: `client:${who}`, label: `${name} may connect`, on: client.enabled, flip: (on) => set(`client:${who}`, { enabled: on }) })), status(c, `client:${who}`),
     TIERS.map((t) => {
@@ -137,5 +137,5 @@ function reduced(c) {
   if (!v) return null;
   return section('reduced', 'Reduced protection', v.isolated ? 'Agents run in a separate account, so they can\'t reach your own files. Leave this off.' : 'Lets agents run in your own Windows or Linux account. An agent that goes wrong could then read or change anything you can, including ccu itself.',
     h('div', { class: 'line' }, h('span', {}, 'Run agents in my account'), toggle(c, { key: 'reduced', label: 'Reduced protection', on: v.reduced_protection, flip: (on) => c.s.change('reduced', { op: 'reduced_protection', on }) })), status(c, 'reduced'),
-    !v.isolated && !v.reduced_protection && h('p', { class: 'why' }, 'Agents can\'t run until they have a separate account (run "ccu isolate") or you turn this on.'));
+    !v.isolated && !v.reduced_protection && h('p', { class: 'why' }, 'Agents can\'t run until they have their own account, or you turn this on. ', h('a', { class: 'button', href: '#setup' }, 'Set up the account')));
 }

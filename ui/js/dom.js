@@ -10,7 +10,10 @@ export function h(tag, props, ...kids) {
   return { tag, props: props || {}, key: props?.key, kids: clean(kids) };
 }
 
-function handle(e) { e.currentTarget.ccuOn?.[e.type]?.(e); }
+function handle(e) {
+  if (e.type === 'click' && e.currentTarget.getAttribute('aria-disabled') === 'true') return e.preventDefault();
+  e.currentTarget.ccuOn?.[e.type]?.(e);
+}
 
 function setProps(el, next, prev) {
   for (const name of new Set([...Object.keys(prev), ...Object.keys(next)])) {
@@ -25,6 +28,8 @@ function setProps(el, next, prev) {
     if (/^on|^style$|^srcdoc$|html$/i.test(name)) throw new Error(`refused attribute ${name}`);
     if (name === 'href' && !String(b ?? '#').startsWith('#')) throw new Error('refused link');
     if (name === 'value') el.value = b ?? '';
+    // A button that turns off while it has the focus stays focusable, or the keyboard would lose its place.
+    else if (name === 'disabled' && el.tagName === 'BUTTON') { const held = Boolean(b) && el === document.activeElement; el.toggleAttribute('disabled', Boolean(b) && !held); if (held) el.setAttribute('aria-disabled', 'true'); else el.removeAttribute('aria-disabled'); }
     else if (b === null || b === undefined || b === false) el.removeAttribute(name);
     else el.setAttribute(name, b === true ? '' : String(b));
   }
@@ -34,6 +39,7 @@ function create(v) {
   if (typeof v !== 'object') return document.createTextNode(String(v));
   const el = SVG.has(v.tag) ? document.createElementNS('http://www.w3.org/2000/svg', v.tag) : document.createElement(v.tag);
   const { value, ...rest } = v.props;
+  if (v.tag === 'button') el.type = 'button'; // or any button inside a form would send it
   setProps(el, rest, {});
   patch(el, v.kids);
   if (value !== undefined) el.value = value; // a select needs its options first
@@ -51,7 +57,8 @@ export function patch(parent, list) {
     const was = at < 0 ? null : free.splice(at, 1)[0];
     next.push({ v, was, el: was?.el });
   }
-  free.forEach((o) => o.el.remove());
+  // Closing a dialog first gives the focus back to the button that opened it.
+  free.forEach((o) => { if (o.el.tagName === 'DIALOG') o.el.close(); o.el.remove(); });
   let spot = parent.firstChild;
   for (const n of next) {
     if (n.was) {
