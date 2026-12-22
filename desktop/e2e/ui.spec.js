@@ -125,9 +125,9 @@ test('who may start whom: board and levers agree with the server', async ({ page
   await lever.getByRole('button', { name: 'Off' }).click();
   await expect(lever.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: 'Grok to Claude Code: off' })).toBeVisible();
-  await lever.getByRole('button', { name: 'Allow' }).click();
+  await lever.getByRole('button', { name: 'Ask' }).click();
   await expect(lever.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(lever.getByRole('button', { name: 'Allow' })).toHaveAttribute('aria-pressed', 'false');
+  await expect(lever.getByRole('button', { name: 'Ask' })).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('tool rules send deny for off', async ({ page }) => {
@@ -270,3 +270,42 @@ for (const colorScheme of ['light', 'dark']) {
     }
   });
 }
+
+// ---- rules the real server has
+
+test('Grok can never be set to go ahead without asking', async ({ page }) => {
+  await open(page, 'agents');
+  await expect(page.getByRole('group', { name: 'Grok to Claude Code' }).getByRole('button')).toHaveText(['Off', 'Ask']);
+  await expect(page.getByRole('group', { name: 'Codex (work) to Claude Code' }).getByRole('button')).toHaveText(['Off', 'Ask', 'Allow']);
+});
+
+test('connecting Grok: the phone has the code button, the computer explains', async ({ page }) => {
+  await open(page, 'access', 'platform=phone&s=connect');
+  const s = page.getByRole('region', { name: 'Remote access for Grok' });
+  await s.getByRole('button', { name: "Enter Grok's code" }).click();
+  expect(await dev(page, () => ccuDev.signIns)).toBe(1);
+  await open(page, 'access', 's=connect');
+  await expect(s).toContainText('type it in the ccu app on your phone');
+  await expect(s.getByRole('button', { name: "Enter Grok's code" })).toHaveCount(0);
+});
+
+test('Grok can be signed out, after asking once more', async ({ page }) => {
+  await open(page, 'access', 's=on');
+  const s = page.getByRole('region', { name: 'Remote access for Grok' });
+  await s.getByRole('button', { name: 'Sign Grok out' }).click();
+  await s.getByRole('button', { name: 'Sign Grok out for good' }).click();
+  await expect(s).toContainText('Grok is not signed in');
+  await s.getByRole('button', { name: 'Allow connecting for 10 minutes' }).click();
+  await expect(s).toContainText('type it in the ccu app on your phone');
+});
+
+test('why remote access closed is shown', async ({ page }) => {
+  await open(page, 'access', 's=problem');
+  await expect(page.getByRole('region', { name: 'Remote access for Grok' })).toContainText('Closed for safety');
+});
+
+test('limits match what the server accepts', async ({ page }) => {
+  await open(page, 'access');
+  await expect(page.getByLabel('Runs at the same time')).toHaveAttribute('max', '6');
+  await expect(page.getByLabel('Minutes per run')).toHaveAttribute('max', '120');
+});

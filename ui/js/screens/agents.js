@@ -1,5 +1,5 @@
 import { h } from '../dom.js';
-import { callers, nameOf, pairMode, targets, tierMode } from '../view.js';
+import { callers, modesFor, nameOf, pairMode, targets, tierMode } from '../view.js';
 import { lever, signal, status, text, toggle, WORD } from '../parts.js';
 
 const slot = (a, b) => `lever-${a}-${b}`;
@@ -40,15 +40,16 @@ function agent(c, id, from) {
     h('div', { class: 'may' }, h('h3', {}, 'Who may start and text it'), from.map((f) => {
       const k = `pair:${f}>${id}`;
       return h('div', { class: 'line', key: f }, h('span', {}, nameOf(c.st, f)),
-        lever(c, { key: k, id: slot(f, id), label: `${nameOf(c.st, f)} to ${name}`, mode: pairMode(c.st, f, id), pick: (mode) => c.s.change(k, { op: 'pair_set', caller: f, target: id, mode }) }), status(c, k));
+        lever(c, { key: k, id: slot(f, id), label: `${nameOf(c.st, f)} to ${name}`, mode: pairMode(c.st, f, id), modes: modesFor(f), pick: (mode) => c.s.change(k, { op: 'pair_set', caller: f, target: id, mode }) }), status(c, k));
     })));
 }
 
 function grok(c, to) {
-  const g = c.st.clients.grok, r = c.st.remote;
+  const g = c.st.clients.grok, r = c.st.remote, eyes = c.st.screen;
   const say = (mode, words) => mode !== 'off' && `${words}${mode === 'ask' ? ', if you approve each time' : ', without asking'}`;
   const can = [
     ...to.map((t) => say(pairMode(c.st, 'grok', t), `Start and text ${nameOf(c.st, t)}`)),
+    eyes?.on && (eyes.level === 'control' ? 'See your screen, click and type, for a few minutes' : 'See your screen, for a few minutes'),
     ...(g?.enabled ? [say(tierMode(g, 'read'), 'Look at your screen and pages'), say(tierMode(g, 'control'), 'Click and type'), say(tierMode(g, 'dangerous'), 'Run programs and change files')] : []),
   ].filter(Boolean);
   return h('section', { class: 'agent', key: 'grok', 'aria-labelledby': 'h-grok' },

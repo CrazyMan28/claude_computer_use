@@ -47,10 +47,10 @@ export function toggle(c, { key, label, on, blocked, flip }) {
 }
 
 /** Off, ask or allow. The pressed one is always what the server says. */
-export function lever(c, { key, label, mode, pick, id }) {
+export function lever(c, { key, label, mode, pick, id, modes = Object.keys(WORD) }) {
   const p = c.pending(key), wanted = c.wanted.get(key);
   return h('div', { class: 'lever', role: 'group', 'aria-label': label, id, key: `lv-${key}` },
-    Object.keys(WORD).map((m) => h('button', {
+    modes.map((m) => h('button', {
       class: `${m}${p && m === wanted && m !== mode ? ' asked' : ''}`, 'aria-pressed': String(m === mode), disabled: c.offline || Boolean(p),
       on: { click: () => { if (m !== mode) { c.wanted.set(key, m); pick(m); } } },
     }, signal(m, 22), WORD[m])));

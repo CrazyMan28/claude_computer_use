@@ -7,7 +7,7 @@ const ROUTES = [
   ['GET', /^\/v1\/audit(\?limit=\d{1,3})?$/],
   ['GET', new RegExp(`^/v1/requests/${ID}$`)],
   ['GET', new RegExp(`^/v1/runs/${ID}/output(\\?after=[A-Za-z0-9_.~%-]{1,200})?$`)],
-  ['POST', /^\/v1\/(change|stop|remote|screen|pair\/start)$/],
+  ['POST', /^\/v1\/(change|stop|remote|remote\/pairing|remote\/disconnect|screen|pair\/start)$/],
   ['POST', new RegExp(`^/v1/(requests/${ID}/deny|runs/${ID}/stop|devices/${ID}/remove|setup/${ID})$`)],
 ];
 const OPS = new Set(['lock', 'unlock', 'client_rules', 'client_remove', 'hub', 'agent_set', 'agent_remove',

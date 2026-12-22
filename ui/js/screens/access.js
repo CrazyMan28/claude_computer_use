@@ -26,12 +26,24 @@ function remote(c) {
   const send = (body) => c.s.ask('remote', 'POST', '/v1/remote', body);
   return section('remote', 'Remote access for Grok', 'Opens a public address so Grok can reach the hub from the internet. It closes by itself.', !v ? absent('remote access') : v.on ? [
     h('p', { class: 'on' }, `On until ${clock(v.until, c.now)}`, h('small', {}, timeLeft(v.until, c.now))),
-    h('p', { class: 'facts' }, h('span', {}, v.connected ? 'Grok is connected' : 'Grok is not connected')),
-    v.url && h('p', { class: 'code' }, text(v.url)),
-    h('button', { class: 'danger', disabled: c.offline || c.s.busy.has('remote'), on: { click: () => send({ on: false }) } }, 'Turn off now'), status(c, 'remote')]
-    : [v.blocked && h('p', { class: 'why' }, text(v.blocked)),
+    h('button', { class: 'danger', disabled: c.offline || c.s.busy.has('remote'), on: { click: () => send({ on: false }) } }, 'Turn off now'), status(c, 'remote'),
+    connect(c, v)]
+    : [v.blocked && h('p', { class: 'why' }, text(v.blocked)), v.problem && h('p', { class: 'why' }, text(v.problem)),
       choice({ label: 'How long', value: m, options: [30, 60, 240, 480].map((x) => [x, minutes(x)]), disabled: c.offline || wait || Boolean(v.blocked), pick: (x) => c.set({ minutes: x }) }),
       h('button', { class: 'main', disabled: c.offline || wait || Boolean(v.blocked) || c.s.busy.has('remote'), on: { click: () => send({ on: true, minutes: m }) } }, `Turn on for ${minutes(m)}`), status(c, 'remote')]);
+}
+
+/** Signing Grok in or out. The code itself is typed in a native screen on the phone. */
+function connect(c, v) {
+  const open = v.pairing_until > c.now;
+  return h('div', { class: 'connect', key: 'connect' },
+    h('h3', {}, v.connected ? 'Grok is signed in' : 'Grok is not signed in'),
+    v.url && h('p', {}, 'In Grok, add this address as an MCP server:'), v.url && h('p', { class: 'code' }, text(v.url)),
+    open ? [h('p', {}, c.phone ? 'Grok opens a page with a code. Type that code here.' : 'Grok opens a page with a code. To finish, type it in the ccu app on your phone.'),
+      c.phone && h('button', { class: 'main', key: 'code', on: { click: () => c.ccu.openSignIn() } }, "Enter Grok's code")]
+      : h('button', { key: 'pairing', disabled: c.offline || c.s.busy.has('pairing'), on: { click: () => c.s.ask('pairing', 'POST', '/v1/remote/pairing', {}) } }, 'Allow connecting for 10 minutes'),
+    status(c, 'pairing'),
+    v.connected && confirm(c, { key: 'signout', ask: 'Sign Grok out', yes: 'Sign Grok out for good', run: () => c.s.ask('signout', 'POST', '/v1/remote/disconnect', {}) }), status(c, 'signout'));
 }
 
 function screen(c) {
@@ -40,7 +52,7 @@ function screen(c) {
   return section('screen', 'Screen control for Grok', 'Lets Grok see this computer, and use the mouse and keyboard if you choose.', !v ? absent('screen control') : v.on ? [
     h('p', { class: 'on' }, `${v.level === 'control' ? 'Grok can look, click and type' : 'Grok can look'} until ${clock(v.until, c.now)}`, h('small', {}, timeLeft(v.until, c.now))),
     h('button', { class: 'danger', disabled: c.offline || c.s.busy.has('screen'), on: { click: () => send({ on: false }) } }, 'Turn off now'), status(c, 'screen')]
-    : [v.blocked && h('p', { class: 'why' }, text(v.blocked)),
+    : [v.blocked && h('p', { class: 'why' }, text(v.blocked)), v.problem && h('p', { class: 'why' }, text(v.problem)),
       choice({ label: 'What Grok may do', value: level, options: [['look', 'Look only', 'Sees the screen'], ['control', 'Look, click and type', 'Uses the mouse and keyboard']], disabled: off, pick: (x) => c.set({ level: x }) }),
       level === 'control' && h('p', { class: 'why' }, 'This is close to full control of your computer. ccu blocks terminals, password managers and its own windows, but that lowers the risk rather than removing it.'),
       choice({ label: 'How long', value: m, options: [5, 10, 15].map((x) => [x, minutes(x)]), disabled: off, pick: (x) => c.set({ screenMinutes: x }) }),
@@ -90,7 +102,7 @@ function limits(c) {
       e.preventDefault();
       const r = await c.s.change('limits', { op: 'limits', runs: Number(f.runs), minutes: Number(f.minutes) });
       if (r?.ok) c.set({ limits: null });
-    } } }, field('runs', 'Runs at the same time', 20), field('minutes', 'Minutes per run', 480),
+    } } }, field('runs', 'Runs at the same time', 6), field('minutes', 'Minutes per run', 120),
     h('button', { class: 'main', type: 'submit', disabled: c.offline || !dirty || Boolean(c.pending('limits')) }, 'Save limits')), status(c, 'limits'));
 }
 

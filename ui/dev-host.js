@@ -69,6 +69,8 @@
   if (s === 'locked') Object.assign(state, { locked: true, requests: [], runs: state.runs.map((r) => ({ ...r, status: ['working', 'waiting'].includes(r.status) ? 'stopped' : r.status })) });
   if (s === 'signin') state.requests = [request('req_sign', 'grok_sign_in', 'grok', 'hub')];
   if (s === 'blocked') { state.remote.blocked = 'Needs the separate account. Run ccu isolate'; state.screen.blocked = 'Grok has not signed in yet'; state.hub.isolated = false; }
+  if (s === 'connect') state.remote = { on: true, until: now + 3500, url: 'https://desk.tail1234.ts.net/mcp', connected: false, pairing_until: now + 500, blocked: null, problem: null };
+  if (s === 'problem') state.remote.problem = 'Closed for safety: An old Grok sign-in token was used again';
   if (s === 'on') { state.remote = { on: true, until: now + 7000, url: 'https://desk.tail1234.ts.net/mcp', connected: true, blocked: null }; state.screen = { on: true, level: 'control', until: now + 400, blocked: null }; state.hub.isolated = false; state.hub.reduced_protection = true; }
   if (s === 'hostile') {
     const evil = '<img src=x onerror="window.pwned=1"><script>window.pwned=1</script>\u202Eexe.gnp\u202C\u200B \u2066' + 'W'.repeat(300);
@@ -141,6 +143,8 @@
     }
     if (p === '/v1/change') { const [loosens, how] = plan(body) || []; if (!how) return { status: 400, body: { error: 'unknown operation' } }; if (loosens) return ask('change', body.op, how); how(); return done(); }
     if (p === '/v1/stop') { state.locked = true; state.requests = []; state.remote.on = state.screen.on = false; state.runs.forEach((r) => { if (['starting', 'working', 'waiting'].includes(r.status)) r.status = 'stopped'; }); return done(); }
+    if (p === '/v1/remote/pairing') { state.remote.pairing_until = Date.now() / 1000 + 600; return done(); }
+    if (p === '/v1/remote/disconnect') { state.remote.connected = false; return done(); }
     if (p === '/v1/remote' || p === '/v1/screen') {
       const key = p.slice(4), set = () => { state[key] = { ...state[key], on: body.on, level: body.level, until: body.on ? Date.now() / 1000 + body.minutes * 60 : null, url: body.on && key === 'remote' ? 'https://desk.tail1234.ts.net/mcp' : null }; };
       if (body.on) return ask(`${key}_on`, key, set);

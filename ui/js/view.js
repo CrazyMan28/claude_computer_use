@@ -107,6 +107,9 @@ export function clock(v, now = Date.now() / 1000) {
 
 // ---- who may start whom
 
+/** Grok comes in from the internet, so the server never lets it go ahead without asking. */
+export const modesFor = (caller) => (caller === 'grok' ? ['off', 'ask'] : ['off', 'ask', 'allow']);
+
 export const targets = (s) => Object.keys(s.hub?.agents || {});
 
 export function callers(s) {

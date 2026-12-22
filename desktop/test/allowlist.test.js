@@ -9,6 +9,7 @@ const yes = [
   ['POST', '/v1/pair/start'], ['POST', '/v1/devices/dev_x/remove'], ['POST', '/v1/setup/install-codex'],
   ['POST', '/v1/change', { op: 'lock' }], ['POST', '/v1/remote', { on: true, minutes: 60 }],
   ['POST', '/v1/screen', { on: true, level: 'look', minutes: 5 }],
+  ['POST', '/v1/remote/pairing', {}], ['POST', '/v1/remote/disconnect', {}],
 ];
 const no = [
   ['POST', '/v1/requests/req_x/resolve', {}], ['POST', '/v1/pair', {}], ['POST', '/v1/login', {}], ['POST', '/v1/login/challenge', {}],
@@ -17,7 +18,7 @@ const no = [
   ['GET', 'http://evil.test/v1/state'], ['GET', '/v1/requests/../state'], ['GET', '/v1/requests/%2e%2e'], ['GET', '/v1/requests/a%2Fb'],
   ['GET', '/v1/requests/..'], ['GET', '/v1/state\r\nX: y'], ['GET', '/v1/state#x'], ['get', '/v1/state'], ['GET', null], [null, '/v1/state'],
   ['POST', '/v1/change', { op: 'client_add', name: 'x' }], ['POST', '/v1/change', {}], ['POST', '/v1/change'], ['POST', '/v1/change', []],
-  ['POST', '/v1/change', { op: 'constructor' }], ['POST', '/v1/remote', 'on'], ['GET', '/v1/requests/' + 'a'.repeat(200)],
+  ['POST', '/v1/change', { op: 'constructor' }], ['POST', '/v1/remote', 'on'], ['POST', '/v1/remote/other', {}], ['GET', '/v1/requests/' + 'a'.repeat(200)],
   ['POST', '/v1/change', { op: 'limits', pad: 'x'.repeat(70000) }],
 ];
 for (const c of yes) test(`allows ${c[0]} ${c[1]}`, () => assert.equal(allowed(...c), true));
