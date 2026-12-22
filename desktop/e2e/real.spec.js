@@ -49,7 +49,12 @@ test('every page works against the real server', async () => {
       await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
       await expect(page.getByText(/couldn't|went wrong/i)).toHaveCount(0);
     }
-    await expect(page.getByRole('region', { name: 'On this computer' })).toContainText('Claude Code', { timeout: 20_000 });
+    // What is installed differs from one computer to the next, so the server is asked what it found on this one.
+    const { items } = (await call('GET', '/v1/setup')).body, here = page.getByRole('region', { name: 'On this computer' });
+    const listed = page.getByRole('region', { name: /^(On this computer|Needs attention)$/ });
+    expect(items.map((i) => i.name)).toContain('Claude Code');
+    await expect.poll(async () => { const said = (await listed.allTextContents()).join(' '); return items.filter((i) => !said.includes(i.name)); }, { timeout: 20_000 }).toEqual([]);
+    for (const i of items.filter((x) => !x.found)) await expect(here.getByText(i.name, { exact: true })).toHaveCount(0);
 
     // Refusals come from the real server, in its own words.
     expect((await call('POST', '/v1/remote', { on: true, minutes: 30 })).status).toBe(400);

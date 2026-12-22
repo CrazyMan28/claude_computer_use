@@ -77,7 +77,7 @@ Each run has a time limit and a limit on how many can run at once. **Stop everyt
 
 ### Install the Android app
 
-It needs Android 9 or newer. There is no download yet, so you build it once from this repo. That takes JDK 21 and the Android SDK, and Android Studio brings both:
+It needs Android 9 or newer. There is no download yet, so you build it once from this repo. That takes JDK 17 or newer and the Android SDK, and Android Studio brings both:
 
 ```powershell
 cd android
