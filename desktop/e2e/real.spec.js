@@ -78,7 +78,8 @@ test('agents are added, renamed and removed on the real server, and rights need 
     await expect(page.getByRole('heading', { name: 'Codex (work)' })).toBeVisible();
     // The id Setup gives this account's sign-in has a colon in it. Only look: pressing it opens a real sign-in.
     const { body } = await call('GET', '/v1/setup');
-    expect(body.items.some((i) => i.id === 'codex:codex-1')).toBe(true);
+    const found = body.items.find((i) => i.id === 'codex')?.found === true; // the server lists accounts only where Codex is installed
+    expect(body.items.some((i) => i.id === 'codex:codex-1')).toBe(found);
     const work = page.getByRole('region', { name: 'Codex (work)' });
     await work.getByRole('button', { name: 'Remove', exact: true }).click();
     await work.getByRole('button', { name: 'Remove Codex (work)' }).click();
