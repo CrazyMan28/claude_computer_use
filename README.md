@@ -98,7 +98,7 @@ Works in Chrome, Edge and Brave (load it the same way in their extensions pages)
 Say **"set up ccu"** to Claude Code, or open the **ccu** app. On a new computer it asks one thing at a time:
 
 1. **Pair your phone.** [Install the ccu Android app](#install-the-android-app), then scan the QR code with it. Both need [Tailscale](https://tailscale.com). From then on, anything that gives an agent more access needs your fingerprint. Turning things off never does.
-2. **Say who Claude Code may message**, Codex or another Claude Code, and in which folder. You approve all of it once. They work on a copy and never change your folder, which has to be a Git project with at least one commit. You look at the changes and save them as a patch.
+2. **Say who Claude Code may message**, Codex or another Claude Code, and in which folder. You approve all of it once. They work on a copy and never change your folder, which has to be a Git project with at least one commit. You look at the changes and save them as a file, which one Git command puts into your folder.
 3. **Give them an account of their own.** Windows asks you once, and in the window that opens you sign in to each agent. Agents and Grok's server then can't read your files or ccu's keys. `ccu isolate` does the same. Without it you can turn on **Reduced protection** instead, but Grok stays off.
 
 After that, everything has its place:
