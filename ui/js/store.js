@@ -23,6 +23,8 @@ export function createStore(ccu) {
     state: null, loading: true, error: null, seen: null,
     conn: { connected: true, reason: null },
     pending: new Map(), notes: new Map(), busy: new Map(), output: new Map(),
+    /** When a request was made here. `sent` is told about each that the phone has to answer. */
+    asked: new Map(), sent: null,
     setup: null, audit: null,
     /** Seconds, by the computer's clock. A phone's own can be minutes off. */
     now: () => Date.now() / 1000 + skew,
@@ -75,7 +77,8 @@ export function createStore(ccu) {
       s.busy.set(key, job); s.notes.delete(key); s.changed();
       const r = await s.call(method, path, body), waits = r.ok && r.body.status === 'awaiting_approval' && r.body.id;
       if (waits) {
-        s.pending.set(key, { id: waits });
+        s.pending.set(key, { id: waits }); s.asked.set(waits, Date.now());
+        if (!job.next) s.sent?.();
         if (s.platform === 'phone' && !job.next) ccu.openApproval?.(waits); // whoever asked is holding the phone that approves
       } else if (r.ok) s.pending.delete(key); // done at once, and a looser one that waited ends with it
       else note(key, r.body.error || (r.status ? `ccu refused (${r.status})` : "Can't reach ccu. Nothing changed."));
@@ -162,7 +165,7 @@ export function createStore(ccu) {
       if (!r.status || r.body.status === 'awaiting_approval') return; // ask again next time
       s.pending.delete(key);
       if (r.body.status === 'approved') again = true; // the state above may be older than the approval
-      else note(key, SETTLED[r.body.status] || GONE);
+      else note(key, (SETTLED[r.body.status] || GONE).replace(' Nothing changed.', p.partly ? ' What got stricter stays that way.' : ' Nothing changed.'));
     }));
   }
 

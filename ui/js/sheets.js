@@ -7,7 +7,9 @@ import { btn, choices, code, copyable, field, group, note, row, said, seg, sheet
 import { diffSheet, savedSheet } from './screens/run.js';
 import { commandSheet, installSheet } from './screens/settings.js';
 
-const go = (c, extra) => c.set({ sheet: { ...c.ui.sheet, ...extra } });
+const go = (c, extra) => c.mine().set(extra);
+/** The change is on its way: its sheet closes once ccu took it, unless the owner went on to something else by then. */
+const then = async (c, asked, focus) => { const at = c.mine(), r = await asked(); if (r?.ok) at.close(focus); return r; };
 
 // ---- one rule
 
@@ -20,7 +22,7 @@ function rule(c, { who, key, view }) {
   if (view === 'tools') return tools(c, who, name, tier);
   const single = tier && toolsByTier(c.st)[tier].length > 0, set = single && apart(c.st, who, tier).length;
   return sheet(c, { id: 'rule', title: `${name}: ${x.title.charAt(0).toLowerCase()}${x.title.slice(1)}` }, h('p', {}, `${x.about}.`.replace('..', '.')),
-    choices(c, { key, label: x.title, mode: x.mode, modes: x.modes, means: x.says, pick: async (mode) => { const r = await c.s.change(key, x.op(mode)); if (r?.ok) c.close(key); } }),
+    choices(c, { key, label: x.title, mode: x.mode, modes: x.modes, means: x.says, pick: (mode) => then(c, () => c.s.change(key, x.op(mode)), `r-${key}`) }),
     said(c, key), x.why && h('p', { class: 'note', key: 'why' }, x.why),
     !x.modes.includes('allow') && h('p', { class: 'note', key: 'never' }, who === 'grok' ? "Allow isn't offered, because it comes in from the internet." : "Allow isn't offered, because ccu started it and the window is yours."),
     single && !c.phone && h('div', { class: 'rows' }, row({ key: 'tools', title: 'Set tools one by one', sub: set ? `${set} set separately` : 'All follow the choice above', on: () => go(c, { view: 'tools' }) })));
@@ -49,7 +51,7 @@ function open(c, { what }) {
     v?.blocked ? note('blocked', '', text(v.blocked)) : [
       !net && can && seg({ label: 'What Grok bot may do', value: level, options: [['look', 'Look only'], ['control', 'Look, click and type']], disabled: off, pick: (x) => c.set({ level: x }) }),
       seg({ label: 'How long', value: minutes, options: (net ? [30, 60, 240, 480] : [5, 10, 15]).map((x) => [x, hm(x * 60)]), disabled: off, pick: (x) => c.set(net ? { minutes: x } : { screenMinutes: x }) }),
-      btn(p ? 'Waiting. Press to take it back' : c.phone ? 'Open it with your fingerprint' : 'Ask my phone', async () => { if (p) return c.waits(key, p); const r = await c.s.ask(key, 'POST', `/v1/${what}`, body); if (r?.ok) c.close(key); }, { cls: 'y wide', disabled: off })],
+      btn(p ? 'Waiting. Press to take it back' : c.phone ? 'Open it with your fingerprint' : 'Ask my phone', () => (p ? c.waits(key, p) : then(c, () => c.s.ask(key, 'POST', `/v1/${what}`, body), `sw-${key}`)), { cls: 'y wide', disabled: off })],
     said(c, key));
 }
 
@@ -89,8 +91,8 @@ function waits(c) {
 /** The exact lines first. They come from the server, which is also what will write them. */
 export async function showHook(c, app, v, name) {
   c.open({ kind: 'hook', app, v, name });
-  const r = await c.s.call('GET', `/v1/hooks/${enc(app)}/${enc(v.id)}`);
-  if (c.ui.sheet?.v === v) go(c, r.ok ? { file: r.body.file, entry: r.body.entry } : { problem: r.body.error || "Can't reach ccu." });
+  const at = c.mine(), r = await c.s.call('GET', `/v1/hooks/${enc(app)}/${enc(v.id)}`);
+  at.set(r.ok ? { file: r.body.file, entry: r.body.entry } : { problem: r.body.error || "Can't reach ccu." });
 }
 function hook(c, { app, v, name, file, entry, problem }) {
   const key = `hook:${app}/${v.id}`, repair = v.state === 'bad';
@@ -99,7 +101,7 @@ function hook(c, { app, v, name, file, entry, problem }) {
       h('p', {}, repair ? "ccu's lines in this file are not what they should be now. ccu puts these in their place:" : `ccu adds this to ${name}'s own file:`),
       h('code', {}, text(file)), h('pre', { tabindex: '0', 'aria-label': 'What is added' }, text(entry)),
       h('p', {}, `The rest of the file stays as it is.${app === 'codex' ? ' After you approve, type /hooks in Codex and trust it, or Codex won\'t run it.' : ''}`),
-      btn('Ask my phone', async () => { const r = await c.s.ask(key, 'POST', '/v1/hooks', { app, hook: v.id, on: true }); if (r?.ok) c.close(`sw-${key}`); }, { cls: 'w wide', disabled: c.offline || c.s.busy.has(key) })], said(c, key));
+      btn('Ask my phone', () => then(c, () => c.s.ask(key, 'POST', '/v1/hooks', { app, hook: v.id, on: true }), `sw-${key}`), { cls: 'w wide', disabled: c.offline || c.s.busy.has(key) })], said(c, key));
 }
 
 // ---- the agents ccu starts
@@ -114,7 +116,7 @@ function agent(c, { id, label }) {
     said(c, key), a.blocked && note('blocked', 'bad', text(a.blocked)),
     group('from', 'Who may message it', null, callers(c.st).map((w) => { const k = `pair:${w}>${id}`; return row({ key: w, title: whoName(c.st, w) === name ? `Another ${name}` : whoName(c.st, w), on: () => c.open({ kind: 'rule', who: w, key: k, from: { kind: 'agent', id } }) }, val(pairMode(c.st, w, id), c.pending(k))); })),
     can.length > 0 && h('div', { class: 'grp', key: 'can' }, h('h3', {}, 'What it can do'), h('ul', { class: 'plain' }, can.map((x, i) => h('li', { key: i }, text(x))))),
-    h('form', { class: 'line', key: 'name', on: { submit: async (e) => { e.preventDefault(); if (typedName.trim()) { const r = await c.s.change(`name:${id}`, { op: 'agent_set', name: id, label: typedName.trim() }); if (r?.ok) { go(c, { label: undefined }); c.say('Saved'); } } } } },
+    h('form', { class: 'line', key: 'name', on: { submit: async (e) => { e.preventDefault(); if (typedName.trim()) { const at = c.mine(), r = await c.s.change(`name:${id}`, { op: 'agent_set', name: id, label: typedName.trim() }); if (r?.ok) { at.set({ label: undefined }); c.say('Saved'); } } } } },
       field({ id: 'rename', label: 'Name', value: typedName, maxlength: 40, required: true, on: { input: (e) => go(c, { label: e.target.value }) } }), btn('Save', null, { type: 'submit', on: {}, disabled: c.offline || typedName.trim() === a.label || !typedName.trim() })), said(c, `name:${id}`),
     sure(c, { words: `Remove ${name}`, label: `Remove ${name}`, lost: `${name} is removed, and so are the rules for who may message it.`, cls: 'r wide', run: () => c.s.change(`rm:${id}`, { op: 'agent_remove', name: id }) }));
 }
@@ -122,13 +124,9 @@ function agent(c, { id, label }) {
 /** One form, one approval: messages between agents, the agent and who may message it. */
 export const startAgent = (c, kind) => c.open({ kind: 'add', form: draftAgent(c.st, kind) });
 function add(c, { form: f }) {
-  const key = 'agent-new', set = (more) => go(c, { form: { ...c.ui.sheet.form, ...more } }), name = f.label.trim() || newAgent(c.st, f.kind).label, others = kindsToAdd(c.st), p = c.pending(key);
+  const key = `agent-new:${f.kind}`, set = (more) => go(c, { form: { ...c.ui.sheet.form, ...more } }), name = f.label.trim() || newAgent(c.st, f.kind).label, others = kindsToAdd(c.st), p = c.pending(key);
   return sheet(c, { id: 'add', title: `Add ${/^[AEIOU]/.test(KINDS[f.kind]) ? 'an' : 'a'} ${KINDS[f.kind]} that can be messaged`, wide: true }, h('p', {}, `ccu starts it when another agent messages it. ${CAN[f.kind]}`),
-    h('form', { class: 'form', key: 'form', on: { submit: async (e) => {
-      e.preventDefault();
-      const r = await c.s.change(key, addAgent(c.st, f));
-      if (r?.ok) c.close('add-agent');
-    } } },
+    h('form', { class: 'form', key: 'form', on: { submit: (e) => { e.preventDefault(); then(c, () => c.s.change(key, addAgent(c.st, f)), 'add-agent'); } } },
     others.length > 1 && seg({ label: 'Kind of agent', value: f.kind, options: others.map((k) => [k, KINDS[k]]), pick: (k) => set({ ...draftAgent(c.st, k), modes: f.modes }) }),
     field({ id: 'label', label: 'Name', hint: 'What you see here and on your phone', value: f.label, maxlength: 40, on: { input: (e) => set({ label: e.target.value }) } }),
     h('div', { class: 'grp' }, h('h3', {}, 'Who may message it'), h('div', { class: 'rows' }, callers(c.st).map((a) => row({ key: a, title: whoName(c.st, a), cls: 'wrap' }, seg({ label: whoName(c.st, a), value: f.modes[a] || 'off', options: modesFor(a).map((m) => [m, WORD[m]]), pick: (m) => set({ modes: { ...f.modes, [a]: m } }) }))))),
@@ -144,24 +142,26 @@ export async function pickFolder(c) {
   if (!r.ok) return c.say(r.body.error || "The folder window didn't open.");
   return r.body.path ? r.body : null;
 }
+/** A name that is free, because one that is taken would put this folder in the place of the other. */
+const unused = (c, name) => { let x = name; for (let n = 2; own(c.st.hub.projects, x); n++) x = `${name}-${n}`; return x; };
 export async function addFolder(c) {
   const f = await pickFolder(c);
-  if (f) c.open({ kind: 'folder', form: { name: f.name, path: f.path, problem: f.problem, tests: '' } });
+  if (f) c.open({ kind: 'folder', form: { name: unused(c, f.name), path: f.path, problem: f.problem, tests: '' } });
 }
 export const editFolder = (c, name) => { const p = c.st.hub.projects[name]; c.open({ kind: 'folder', form: { old: name, name, path: p.path || '', tests: (p.tests || []).join('\n') } }); };
 function folder(c, { form: f }) {
-  const key = f.old ? `project:${f.old}` : 'project-new', set = (more) => go(c, { form: { ...c.ui.sheet.form, ...more } });
+  const key = f.old ? `folder:${f.old}` : 'project-new', set = (more) => go(c, { form: { ...c.ui.sheet.form, ...more } }), taken = !f.old && Boolean(own(c.st.hub.projects, f.name.trim())), p = c.pending(key);
   return sheet(c, { id: 'folder', title: f.old ? visible(f.old) : 'Add this folder?', wide: true },
-    h('form', { class: 'form', key: 'form', on: { submit: async (e) => {
+    h('form', { class: 'form', key: 'form', on: { submit: (e) => {
       e.preventDefault();
-      const r = await c.s.change(key, { op: 'project_set', name: f.name.trim(), path: f.path, tests: f.tests.split('\n').map((t) => t.trim()).filter(Boolean), ...(f.old ? {} : { enabled: true }) });
-      if (r?.ok) c.close(f.old ? `folder-${f.old}` : 'add-folder');
+      if (p) return c.waits(key, p);
+      then(c, () => c.s.change(key, { op: 'project_set', name: f.name.trim(), path: f.path, tests: f.tests.split('\n').map((t) => t.trim()).filter(Boolean), ...(f.old ? {} : { enabled: true }) }), f.old ? `folder-${f.old}` : 'add-folder');
     } } },
-    h('div', { class: 'rows' }, row({ key: 'path', title: 'Folder', sub: code(f.path) }, btn('Change', async () => { const x = await pickFolder(c); if (x) set({ path: x.path, problem: x.problem, ...(f.old ? {} : { name: x.name }) }); }))),
+    h('div', { class: 'rows' }, row({ key: 'path', title: 'Folder', sub: code(f.path) }, btn('Change', async () => { const x = await pickFolder(c); if (x) set({ path: x.path, problem: x.problem, ...(f.old ? {} : { name: unused(c, x.name) }) }); }))),
     f.problem && note('problem', 'bad', text(f.problem), ". Agents work on a copy that Git makes, so it has to be a Git project with a commit."),
-    !f.old && field({ id: 'name', label: 'Name', hint: 'Lowercase letters, digits, - and _', value: f.name, on: { input: (e) => set({ name: e.target.value }) } }),
+    !f.old && field({ id: 'name', label: 'Name', hint: 'Lowercase letters, digits, - and _', value: f.name, on: { input: (e) => set({ name: e.target.value }) } }), taken && note('taken', 'bad', 'There is already a folder with this name. Give this one another name.'),
     field({ id: 'tests', label: 'Commands agents may run here without asking', hint: 'One per line, for example: npm test. Leave it empty to be asked.', tag: 'textarea', rows: 3, value: f.tests, on: { input: (e) => set({ tests: e.target.value }) } }),
-    btn(f.old ? 'Save' : 'Ask my phone', null, { type: 'submit', on: {}, cls: 'w wide', disabled: c.offline || c.s.busy.has(key) || Boolean(f.problem) }), said(c, key)),
+    btn(p ? 'Waiting. Press to take it back' : f.old ? 'Save' : 'Ask my phone', null, { type: 'submit', on: {}, cls: 'w wide', disabled: c.offline || c.s.busy.has(key) || (!p && (Boolean(f.problem) || taken || !f.name.trim())) }), said(c, key)),
     f.old && sure(c, { words: `Remove ${visible(f.old)}`, label: `Remove ${visible(f.old)}`, lost: `Agents can't work in ${visible(f.old)} any more. The folder itself stays.`, cls: 'r wide', run: () => c.s.change(`rm:${key}`, { op: 'project_remove', name: f.old }) }));
 }
 
@@ -178,7 +178,13 @@ const log = (c, { title, sub, when, more }) => sheet(c, { id: 'log', title, wide
 const really = (c, { title, lost, no, yes, run }) => sheet(c, { id: 'sure', title }, h('p', {}, lost), h('div', { class: 'acts' }, btn(no, () => c.close(), { autofocus: true }), btn(yes, () => { c.ui.sheet.from = null; c.close(); run(); }, { cls: 'x', disabled: c.offline })));
 
 function stop(c, { problem, going }) {
-  const run = async () => { go(c, { going: true, problem: null }); const r = await c.s.stopAll(); if (r.ok) c.close('stop'); else go(c, { going: false, problem: r.text }); };
+  // That it failed is said in any case, also when the owner closed this meanwhile.
+  const run = async () => {
+    const at = c.mine();
+    at.set({ going: true, problem: null });
+    const r = await c.s.stopAll();
+    if (r.ok) at.close('stop'); else if (at.here()) at.set({ going: false, problem: r.text }); else c.open({ kind: 'stop', problem: r.text });
+  };
   return sheet(c, { id: 'stop', title: 'Stop everything?' },
     h('p', {}, "Every agent that ccu started stops, waiting requests are cancelled, and Grok bot can't come in."), h('p', {}, "Your open Claude Code and Codex windows that ask ccu before they use a tool can't use any either."),
     h('p', {}, h('b', {}, c.st && !c.st.phones.length ? 'Only a phone can unlock it, and none is paired yet. You would have to pair one first.' : 'Only your phone can unlock it.')),

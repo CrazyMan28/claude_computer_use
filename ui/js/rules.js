@@ -227,8 +227,9 @@ function controls(s, o) {
     case 'talk_set': return [[`talk:${o.sender}>${o.receiver}`, o.mode]];
     case 'window_rules': return ['read', 'change', 'run'].filter((k) => k in o).map((k) => [`window:${o.app}:${k}`, isMode(o[k])]);
     case 'limits': return ['runs', 'minutes', 'messages'].filter((k) => k in o).map((k) => [`limit:${k}`, o[k]]);
-    case 'agent_set': return [[`agent:${o.name}`], ...(own(s.hub?.agents, o.name) ? [] : [['agent-new']])];
-    case 'project_set': return [[`project:${o.name}`], ...(own(s.hub?.projects, o.name) ? [] : [['project-new']])];
+    // One that is new also finishes that step of the setup.
+    case 'agent_set': return own(s.hub?.agents, o.name) ? [['enabled' in o ? `agent:${o.name}` : `name:${o.name}`]] : [[`agent-new:${o.kind}`], ['team']];
+    case 'project_set': return own(s.hub?.projects, o.name) ? [['enabled' in o ? `project:${o.name}` : `folder:${o.name}`]] : [['project-new']];
     case 'client_add': return [[`connect:${o.name}`]];
     case 'client_rules': return [
       ...('enabled' in o ? [[`client:${o.name}`]] : []),
@@ -246,7 +247,7 @@ export function marks(s) {
   for (const r of s.requests) {
     if (r.kind === 'remote_on') mark(r, 'remote');
     else if (r.kind === 'screen_on') mark(r, 'screen');
-    else if (r.kind === 'hook_on' || r.kind === 'hook_off') mark(r, `hook:${r.target}`);
+    else if (r.kind === 'hook_on' || r.kind === 'hook_off') mark(r, `hook:${r.target}`, r.kind === 'hook_on' ? 'on' : 'off');
     else if (r.kind === 'remove_phone') { // it only has the phone's name, and the check code in its words
       const named = s.phones.filter((p) => p.name === r.target);
       for (const p of named) if (named.length === 1 || (p.mark && preview(r)?.message.includes(p.mark))) mark(r, `phone:${p.id}`);
@@ -269,7 +270,7 @@ export function settingOf(s, key) {
   const [kind] = key.split(':'), rest = key.slice(kind.length + 1), cut = rest.lastIndexOf(':'), a = rest.slice(0, cut), b = rest.slice(cut + 1), client = own(s.clients, rest);
   const value = own({
     pair: () => own(s.hub?.pairs, rest), talk: () => own(s.hub?.talk, rest), window: () => windowMode(s, a, b), tier: () => own(s.clients, a)?.tiers?.[b], tool: () => own(s.clients, a)?.tools?.[b],
-    client: () => client?.enabled, level: () => level(s, rest), connect: () => s.connect.find((x) => x.name === rest)?.connected, agent: () => own(s.hub?.agents, rest)?.enabled, project: () => own(s.hub?.projects, rest), limit: () => own(s.hub?.limits, rest),
+    client: () => client?.enabled, level: () => level(s, rest), connect: () => s.connect.find((x) => x.name === rest)?.connected, agent: () => own(s.hub?.agents, rest)?.enabled, project: () => own(s.hub?.projects, rest), folder: () => own(s.hub?.projects, rest), limit: () => own(s.hub?.limits, rest),
     hub: () => s.hub?.enabled, reduced: () => s.hub?.reduced_protection, lock: () => s.locked, remote: () => s.remote?.on, screen: () => s.screen?.on, hook: () => { const [app, id] = rest.split('/'); return hookState(s, app, id); },
   }, kind)?.();
   return JSON.stringify([value ?? null, s.phones.length > 0]);

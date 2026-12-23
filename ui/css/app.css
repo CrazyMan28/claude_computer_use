@@ -37,7 +37,7 @@ html.dk { scrollbar-gutter: stable; }
 .skip { position: absolute; left: 8px; top: -80px; z-index: 20; padding: 10px 16px; border-radius: 9px; background: var(--ink); color: #1b1a18; }
 .skip:focus { top: 8px; }
 /* The page just moved, or something opened over it, so a press that was on its way would land on something else. */
-.held main :is(button:not(#stop), a, select, input), .held .sheet { pointer-events: none; }
+.held :is(main, .side, .dock) :is(button:not(#stop), a, select, input), .held .sheet { pointer-events: none; }
 
 /* ---- frame */
 #app { display: flex; min-height: 100vh; min-height: 100dvh; }
@@ -119,6 +119,8 @@ main { flex: 1 1 0; display: flex; flex-direction: column; overflow-x: clip; }
 .sw[aria-checked=true]::after { transform: translateX(18px); background: var(--bg); }
 .sw[aria-checked=true]:active:enabled::after { transform: translateX(14px); }
 .sw:disabled, .sw[aria-disabled] { opacity: .45; }
+/* On its way to ccu. Most answers are faster than this shows. */
+.sw[aria-busy]::after { animation: breathe .7s .15s ease-in-out infinite alternate; }
 /* Half way, until the phone says yes. */
 .sw.wt { background: none; box-shadow: none; outline: 2px dashed var(--you); outline-offset: -2px; }
 .sw.wt::after { transform: translateX(9px); background: var(--you); }
@@ -129,7 +131,7 @@ main { flex: 1 1 0; display: flex; flex-direction: column; overflow-x: clip; }
 .val { display: inline-flex; align-items: center; gap: 6px; flex: none; width: 84px; font-size: 14.5px; font-weight: 500; color: var(--dim); }
 .val svg { width: 18px; height: 18px; }
 .val.ask { color: #b5d1f4; } .val.allow { color: var(--ink); } .val.wait { color: var(--you); }
-:is(.val, .big).wait svg, .big .wait svg { animation: turn 1.8s linear infinite; }
+:is(.val, .big).wait svg, .big :is(.wait, .saves) svg { animation: turn 1.8s linear infinite; }
 .big { display: grid; gap: 8px; --in: var(--bg); }
 .big button { display: flex; align-items: center; gap: 13px; min-height: 66px; padding: 10px 16px; border-radius: 16px; line-height: 1.35; box-shadow: inset 0 0 0 1px var(--line2); transition: background .22s, box-shadow .22s, transform .12s, opacity .2s; }
 .big button:hover:enabled { background: var(--tint); }
@@ -316,6 +318,7 @@ p.box { font: 400 16.5px/1.5 var(--serif); }
 .dk .toasts { left: 214px; }
 .toast { max-width: 560px; padding: 11px 18px; border-radius: 13px; background: var(--ink); color: #1b1a18; font-weight: 500; font-size: 14.5px; pointer-events: auto; animation: rise .3s var(--ease); }
 .toast:empty { display: none; }
+.sheet .toasts { position: absolute; left: 0; bottom: 14px; }
 .toast.long { display: flex; align-items: center; gap: 14px; padding: 9px 10px 9px 18px; }
 .toast .btn { color: #1b1a18; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .35); }
 .toast mark { color: #5c3d00; }
@@ -356,6 +359,7 @@ p.box { font: 400 16.5px/1.5 var(--serif); }
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
 @keyframes pop { from { transform: scale(.3); } }
+@keyframes breathe { to { opacity: .35; } }
 @keyframes turn { to { transform: rotate(360deg); } }
 @keyframes flow { to { stroke-dashoffset: -13; } }
 @keyframes drop { from { opacity: 0; transform: translateY(-16px); } }

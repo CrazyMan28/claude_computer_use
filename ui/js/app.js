@@ -29,8 +29,8 @@ else patch(app, [h('main', { class: 'pg' }, h('h1', { class: 'big0' }, 'Open thi
 
 function start(root, ccu) {
   const s = createStore(ccu), pages = PAGES[s.platform], first = Object.keys(pages)[0];
-  const ui = { screen: first, id: null, part: null, way: 'sway', sheet: null, sel: null, minutes: 60, level: 'look', screenMinutes: 5, kept: [], news: '', fresh: new Set(), query: '', show: 'all', pair: null, codes: 0, patch: null, said: '', shut: null, starting: null, install: null, installing: null, login: null, isolating: null, later: false, picked: null, folder: null };
-  let queued = false, theirs = false, ticks = 0, wish = null, unsay = null, drawn = null, known = null, hush = null, held = null, after = null, leaving = false, begun = false;
+  const ui = { screen: first, id: null, part: null, way: 'sway', sheet: null, sel: null, minutes: 60, level: 'look', screenMinutes: 5, kept: [], news: '', fresh: new Set(), query: '', show: 'all', pair: null, codes: 0, patch: null, said: '', copied: null, pressing: null, shut: null, starting: null, install: null, installing: null, login: null, isolating: null, later: false, picked: null, folder: null };
+  let queued = false, theirs = false, opened = 0, ticks = 0, wish = null, unsay = null, drawn = null, known = null, hush = null, held = null, after = null, leaving = false, begun = false;
   document.documentElement.classList.add(s.platform === 'phone' ? 'ph' : 'dk');
 
   const c = {
@@ -39,21 +39,32 @@ function start(root, ccu) {
     /** `focus` is the id of what should have the focus once this is drawn. */
     set(change, focus) { Object.assign(ui, change); wish = focus || wish; draw(true); },
     pending: (key) => c.marks.get(key) || s.pending.get(key) || null,
-    say(words) { c.set({ said: words }); clearTimeout(unsay); unsay = setTimeout(() => c.set({ said: '' }), 4000); },
+    say(words, copied = null) { c.set({ said: words, copied }); clearTimeout(unsay); unsay = setTimeout(() => c.set({ said: '', copied: null }), 4000); },
     /** On the phone the back gesture closes what is open, so it gets a place in the history. */
-    open(sheet) { if (c.phone && !ui.sheet) history.pushState({ sheet: true }, ''); c.set({ sheet, kept: c.waiting }); hold(300); },
+    open(sheet) { if (c.phone && !ui.sheet) history.pushState({ sheet: true }, ''); c.set({ sheet: { ...sheet, nr: ++opened }, kept: c.waiting }); hold(300); },
+    /** For an answer that comes later: it may only change or close the sheet that asked for it. */
+    mine() {
+      const nr = ui.sheet?.nr, here = () => Boolean(nr) && ui.sheet?.nr === nr;
+      return { here, set: (more) => { if (here()) c.set({ sheet: { ...ui.sheet, ...more } }); }, close: (focus) => { if (here()) c.close(focus); } };
+    },
     close(focus) {
       if (!ui.sheet) return;
+      hold(400); // the second press of a double one would land on the page
       if (ui.sheet.from) return c.set({ sheet: ui.sheet.from });
       if (leaving) return; // or closing it twice would leave the page too
       if (c.phone && history.state?.sheet) { after = focus; leaving = true; history.back(); } else c.set({ sheet: null }, focus);
     },
     async copy(value, words) {
       if (c.phone) ccu.copy(value); else if (!(await s.call('POST', '/host/copy', { text: value })).ok) return;
-      c.say(words);
+      c.say(words, value);
     },
-    /** Pressing what waits: the phone opens the request, the computer takes it back. */
-    waits(key, p) { if (c.phone) return ccu.openApproval(p.id); s.pending.delete(key); return s.ask(key, 'POST', `/v1/requests/${enc(p.id)}/deny`); },
+    /** Pressing what waits: the phone opens the request, the computer takes it back. The second press of a double one does neither. */
+    async waits(key, p) {
+      if (Date.now() - (s.asked.get(p.id) || 0) < 500) return;
+      if (c.phone) return ccu.openApproval(p.id);
+      s.pending.delete(key);
+      if ((await s.ask(key, 'POST', `/v1/requests/${enc(p.id)}/deny`))?.ok) c.say('Taken back');
+    },
     deny: (r) => s.ask(`deny:${r.id}`, 'POST', `/v1/requests/${enc(r.id)}/deny`),
     stopRun: (id) => s.ask(`stop:${id}`, 'POST', `/v1/runs/${enc(id)}/stop`),
     /** Has the owner's agents get an account of their own, or one of them sign in there. Windows asks for it itself. */
@@ -187,9 +198,15 @@ function start(root, ccu) {
   }
 
   s.watch(() => { begin(); draw(); });
+  s.sent = () => { if (!c.phone && ui.screen !== 'setup') c.say('Sent to your phone. Approve it there.'); };
   s.listen();
   ccu.onEvent((e) => { if (e?.type === 'changed' && !(ui.screen === 'activity' && ui.id)) load(); else if (e?.type === 'page' && /^[a-z]+$/.test(e.name)) location.hash = `#${e.name}`; });
   addEventListener('hashchange', () => route(false));
+  // A row with a switch is easier to hit than the switch alone.
+  if (c.phone) root.addEventListener('click', (e) => {
+    const at = e.target.closest('.row'), all = at?.querySelectorAll('button') || [];
+    if (at?.tagName === 'DIV' && all.length === 1 && all[0].role === 'switch' && !e.target.closest('button') && !root.classList.contains('held')) all[0].click();
+  });
   addEventListener('popstate', () => { leaving = false; if (ui.sheet && !history.state?.sheet) { c.set({ sheet: null }, after); after = null; } });
   setInterval(() => {
     if (document.hidden) return;
@@ -333,7 +350,7 @@ function content(c) {
 function notice(c) {
   const [key, n] = [...c.s.notes].find(([, x]) => !x.here) || [];
   if (n) n.seen = true;
-  return h('div', { class: 'toasts', key: 'toasts' }, h('p', { class: 'toast', role: 'status', key: 'said' }, visible(c.ui.said)),
+  return h('div', { class: 'toasts', key: 'toasts' }, h('p', { class: 'toast', role: 'status', key: 'said' }, c.ui.sheet ? null : visible(c.ui.said)),
     n && h('div', { class: 'toast long', key: `note-${key}` }, h('p', { role: 'status' }, text(n.text)), btn('OK', () => { c.s.notes.delete(key); c.set({}); })));
 }
 

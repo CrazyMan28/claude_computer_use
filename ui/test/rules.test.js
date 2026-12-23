@@ -152,7 +152,7 @@ test('waiting changes mark the controls they belong to, even after a reload', ()
     { id: 'rb', kind: 'hook_on', target: 'codex/check' }, { id: 'rc', kind: 'hook_off', target: 'claude-code/check' },
   ] }));
   assert.deepEqual(m.get('pair:claude-code>claude'), { id: 'r1', mode: 'ask' });
-  for (const k of ['hub', 'agent:codex-9', 'agent-new', 'project-new']) assert.equal(m.get(k).id, 'r2', k);
+  for (const k of ['hub', 'agent-new:codex', 'team', 'project-new']) assert.equal(m.get(k).id, 'r2', k);
   assert.deepEqual(m.get('tier:codex:read'), { id: 'r3', mode: 'allow' });
   assert.deepEqual(m.get('tool:codex:type_text'), { id: 'r3', mode: 'default' });
   assert.equal(m.get('client:codex').id, 'r3');

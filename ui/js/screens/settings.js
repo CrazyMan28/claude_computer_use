@@ -3,7 +3,7 @@
 import { h } from '../dom.js';
 import { missing, toolView, toSignIn } from '../rules.js';
 import { enc, hm, nameOf, visible } from '../view.js';
-import { btn, copyable, group, note, row, seg, sheet, said, text, toggle } from '../parts.js';
+import { btn, copyable, group, note, row, says, seg, sheet, said, text, toggle, val } from '../parts.js';
 import { addFolder, editFolder } from '../sheets.js';
 import { OLD } from './agent.js';
 import phones from './phones.js';
@@ -31,9 +31,9 @@ function folders(c) {
   const all = Object.entries(c.st.hub.projects);
   return h('div', { class: 'rows' }, all.map(([name, p]) => {
     const key = `project:${name}`;
-    return row({ key: name, title: text(name), sub: h('code', {}, text(p.path)) }, btn('Edit', () => editFolder(c, name), { id: `folder-${name}`, 'aria-label': `Edit ${visible(name)}`, disabled: c.offline }),
+    return row({ key: name, title: text(name), sub: h('code', {}, text(p.path)) }, btn(says('', c.pending(`folder:${name}`) ? 'Waiting' : 'Edit', 'Waiting'), () => editFolder(c, name), { id: `folder-${name}`, 'aria-label': `Edit ${visible(name)}`, disabled: c.offline }),
       toggle(c, { key, label: `Agents may work in ${visible(name)}`, on: p.enabled, flip: (on) => c.s.change(key, { op: 'project_set', name, enabled: on }) }));
-  }), row({ key: 'add', id: 'add-folder', title: 'Add a folder', sub: all.length ? null : 'Agents have nowhere to work until you add one', off: c.offline, on: () => addFolder(c) }));
+  }), row({ key: 'add', id: 'add-folder', title: 'Add a folder', sub: all.length ? null : 'Agents have nowhere to work until you add one', off: c.offline, on: () => addFolder(c) }, c.pending('project-new') && val('off', true)));
 }
 
 // ---- messages and limits
@@ -97,7 +97,7 @@ function tool(c, i, t) {
 export function installSheet(c, { name, action }) {
   const key = `setup:${action.id}`;
   return sheet(c, { id: 'install', title: `${visible(action.label)}: ${name}`, wide: true }, h('p', {}, 'ccu runs this command and nothing else:'), h('pre', { tabindex: '0', 'aria-label': 'The command' }, text(action.command || '')),
-    btn(`${visible(action.label)} now`, async () => { const r = await c.s.ask(key, 'POST', `/v1/setup/${enc(action.id)}`); if (r?.ok) c.close(); c.s.readSetup(); }, { cls: 'w wide', disabled: c.offline || c.s.busy.has(key) }), said(c, key));
+    btn(`${visible(action.label)} now`, async () => { const at = c.mine(), r = await c.s.ask(key, 'POST', `/v1/setup/${enc(action.id)}`); if (r?.ok) at.close(); c.s.readSetup(); }, { cls: 'w wide', disabled: c.offline || c.s.busy.has(key) }), said(c, key));
 }
 export const commandSheet = (c, { title, words, command }) => sheet(c, { id: 'command', title, wide: true }, h('p', {}, text(words)), copyable(c, command, 'command'));
 

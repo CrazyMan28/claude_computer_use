@@ -3,7 +3,7 @@
 
 import { h } from './dom.js';
 import { blocked, MODES, switchView } from './rules.js';
-import { shown, WORD } from './view.js';
+import { shown, visible, WORD } from './view.js';
 
 const ICONS = {
   home: 'M3.5 9L10 3.5 16.5 9v7.5h-4.300V12H7.800v4.500H3.500z', activity: 'M3.5 5.5h.1M7 5.5h9.5M3.5 10h.1M7 10h9.5M3.5 14.5h.1M7 14.5h9.5',
@@ -45,28 +45,37 @@ export function row({ key, id, title, sub, room, lead, on, href, label, cls = ''
 }
 export const dot = (kind) => h('i', { class: `dot ${kind}`, 'aria-hidden': 'true' });
 
+const taken = (c) => (c.phone ? waitWords(c) : `${waitWords(c)}. Press to take it back`);
 export const waitWords = (c) => (c.phone ? 'Waiting for your fingerprint' : 'Waiting for your phone');
 /** What a row is set to. All of them are equally wide, so the words next to them never wrap in another place. */
 export const val = (mode, wait) => (wait ? h('span', { class: 'val wait' }, icon('spin'), 'Waiting') : h('span', { class: `val ${mode}` }, glyph(mode), mode === 'mix' ? 'Mixed' : WORD[mode]));
 
-/** On only when the server says so. Pressing one that waits takes it back, or opens the request on the phone that approves. */
+/** On only when the server says so. Pressing one that waits takes it back, or opens the request on the phone that approves.
+ * One that is on stays on for the eye while it waits to go off. */
 export function toggle(c, { key, label, on, flip, off }) {
-  const p = c.pending(key), v = switchView({ on, pending: p, blocked: off, offline: c.offline, busy: c.s.busy.has(key) }), wait = v.waiting && !v.on;
+  const p = c.pending(key), v = switchView({ on, pending: p, blocked: off, offline: c.offline, busy: c.s.busy.has(key) }), wait = v.waiting && (!v.on || p.mode === 'off');
   return h('button', {
-    class: `sw${v.waiting ? ' wt' : ''}`, role: 'switch', 'aria-label': label, 'aria-checked': String(v.on), key: `sw-${key}`,
+    class: `sw${v.waiting && !v.on ? ' wt' : ''}`, role: 'switch', 'aria-label': label, 'aria-checked': String(v.on), key: `sw-${key}`,
+    'aria-busy': c.s.busy.has(key) ? 'true' : null, title: wait ? taken(c) : null,
     // A busy switch stays focusable, so the keyboard doesn't lose its place.
     disabled: wait ? c.offline : v.disabled && !c.s.busy.has(key), on: { click: () => (wait ? c.waits(key, p) : flip(!v.on)) },
   });
 }
 
 /** Off, ask or allow, each with what it means. The filled one is what the server says, the dashed one what waits for the phone.
- * Pressing the filled one takes back what waits. */
+ * Pressing the filled one takes back what waits. The pressed one says at once that it is being saved. */
 export function choices(c, { key, label, mode, modes = MODES, means, pick }) {
-  const p = key && c.pending(key), wait = c.phone ? waitWords(c) : `${waitWords(c)}. Press to take it back`;
+  const p = key && c.pending(key), wait = taken(c), going = c.s.busy.has(key) && c.ui.pressing?.key === key ? c.ui.pressing.mode : null;
+  const press = (m, mine) => {
+    if (mine) return c.waits(key, p);
+    if (going === m || (m === mode && !p && !c.s.busy.has(key))) return;
+    c.ui.pressing = { key, mode: m };
+    pick(m);
+  };
   return h('div', { class: 'big', role: 'group', 'aria-label': label, key: `big-${key || label}` }, modes.map((m) => {
-    const now = m === mode, mine = !now && p?.mode === m, shut = mode === 'mix' ? Boolean(p) && m !== 'off' : blocked(m, mode, p);
-    return h('button', { key: m, class: `${m}${mine ? ' wait' : ''}`, 'aria-pressed': String(now), disabled: c.offline || (shut && !mine), on: { click: () => { if (mine) c.waits(key, p); else if (!now || p || c.s.busy.has(key)) pick(m); } } },
-      mine ? icon('spin') : glyph(m), h('span', { class: 'tx' }, h('b', {}, WORD[m]), says('sb', mine ? wait : means[m], means[m], key && wait)));
+    const now = m === mode, saves = going === m, mine = !now && !saves && p?.mode === m, shut = mode === 'mix' ? Boolean(p) && m !== 'off' : blocked(m, mode, p);
+    return h('button', { key: m, class: `${m}${mine ? ' wait' : saves ? ' saves' : ''}`, 'aria-pressed': String(now), disabled: c.offline || (shut && !mine), on: { click: () => press(m, mine) } },
+      mine || saves ? icon('spin') : glyph(m), h('span', { class: 'tx' }, h('b', {}, WORD[m]), says('sb', mine ? wait : saves ? 'Saving' : means[m], means[m], key && wait)));
   }));
 }
 
@@ -76,7 +85,7 @@ export const seg = ({ label, options, value, pick, disabled, wait }) => h('div',
 
 /** Something to copy: a command, an address, a key. */
 export const copyable = (c, value, what) => h('div', { class: 'fact', key: `copy-${what}` }, h('code', { class: 'addr' }, text(value)),
-  h('button', { class: 'btn', 'aria-label': `Copy the ${what}`, on: { click: () => c.copy(value, `The ${what} is copied`) } }, 'Copy'));
+  h('button', { class: 'btn', 'aria-label': `Copy the ${what}`, on: { click: () => c.copy(value, `The ${what} is copied`) } }, says('', c.ui.copied === value ? 'Copied' : 'Copy', 'Copied')));
 
 export const btn = (words, click, { cls = '', ...props } = {}) => h('button', { class: `btn ${cls}`, on: { click }, ...props }, words);
 /** Asks once more before something that can't be undone. `lost` says what goes. */
@@ -84,10 +93,12 @@ export const sure = (c, { words, label, lost, no = 'Keep it', run, cls = 'r', ..
 
 export const field = ({ id, label, hint, tag = 'input', ...props }) => h('label', { class: 'field', key: id }, h('span', {}, label), h(tag, { name: id, 'aria-label': label, 'aria-describedby': hint && `hint-${id}`, autocomplete: 'off', spellcheck: 'false', ...props }), hint && h('small', { id: `hint-${id}` }, hint));
 
-/** Over the page: from below on the phone, in the middle on the computer. A press next to it closes it. */
+/** Over the page: from below on the phone, in the middle on the computer. A press next to it closes it, and that has to begin there too: selecting text can end outside. */
+let outside = false;
 export const sheet = (c, { id, title, wide }, ...kids) => h('dialog', { class: `sheet${wide ? ' wide' : ''}`, 'aria-labelledby': `${id}-title`, key: `sheet-${id}`, mount: (el) => el.showModal(),
-  on: { cancel: (e) => { e.preventDefault(); c.close(); }, click: (e) => { if (e.target === e.currentTarget) c.close(); } } },
-h('div', { class: 'in' }, h('div', { class: 'hd' }, h('h2', { id: `${id}-title` }, title), h('button', { class: 'x', 'aria-label': 'Close', on: { click: () => c.close() } }, icon('close'))), kids));
+  on: { cancel: (e) => { e.preventDefault(); c.close(); }, pointerdown: (e) => { outside = e.target === e.currentTarget; }, click: (e) => { if (outside && e.target === e.currentTarget) c.close(); } } },
+h('div', { class: 'in' }, h('div', { class: 'hd' }, h('h2', { id: `${id}-title` }, title), h('button', { class: 'x', 'aria-label': 'Close', on: { click: () => c.close() } }, icon('close'))), kids),
+h('div', { class: 'toasts', key: 'toasts' }, h('p', { class: 'toast', role: 'status' }, visible(c.ui.said))));
 
 /** What went wrong or ended for one control, in the sheet it was asked from. */
 export function said(c, key) {

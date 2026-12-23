@@ -42,12 +42,16 @@ export const rule = (page, key) => page.locator(`[id="r-${key}"]`);
 /** One of Off, Ask me and Allow, as the big choices show them. */
 export const choice = (at, name) => at.locator('.big button').filter({ has: (at.page?.() ?? at).getByText(name, { exact: true }) });
 export const pressed = (at) => expect(at).toHaveAttribute('aria-pressed', 'true');
-export const toast = (page, words) => page.locator('.toasts').getByText(words);
+export const toast = (page, words) => page.locator('#app > .toasts').getByText(words);
 export const posts = (page) => dev(page, () => ccuDev.calls.filter((c) => c.method === 'POST' && !c.path.startsWith('/host/')).map((c) => [c.path, c.body]));
 export const sent = (page, path = '/v1/change') => dev(page, (p) => ccuDev.calls.filter((c) => c.method === 'POST' && c.path === p).map((c) => c.body), path);
+/** A press sooner than this is the second half of a double one, and takes nothing back. */
+export const beat = (page) => page.waitForTimeout(600);
 /** Answers what the page just asked for, once it has arrived. */
 export async function settle(page, outcome) {
   await expect.poll(() => dev(page, () => ccuDev.state.requests.at(-1)?.id)).toMatch(/^req_ui/);
   await dev(page, (o) => ccuDev.settle(o), outcome);
 }
 export const focused = (page) => dev(page, () => { const e = document.activeElement; return e === document.body ? 'nothing' : e.id || e.getAttribute('aria-label') || e.textContent; });
+/** Lets every answer of ccu take this long. The requests themselves arrive at once. */
+export const slow = (page, ms) => dev(page, (t) => { const call = ccu.call.bind(ccu); ccu.call = async (...a) => { const r = await call(...a); await new Promise((done) => { setTimeout(done, t); }); return r; }; }, ms);

@@ -1,5 +1,5 @@
 // What the pages do: say yes only on the phone, say no at once, and tell the owner the truth meanwhile.
-import { test, expect, watch, open, phone, dev, change, sw, button, region, sheet, rule, choice, pressed, toast, sent, posts, settle, focused, read, DESKTOP, PHONE } from './page.js';
+import { test, expect, watch, open, phone, dev, change, sw, button, region, sheet, rule, choice, pressed, toast, sent, posts, settle, beat, focused, read, DESKTOP, PHONE } from './page.js';
 
 watch();
 
@@ -73,12 +73,14 @@ test('pressing what waits takes it back on the computer, and opens the request o
   const hub = sw(page, 'Messages between agents');
   await hub.click();
   await expect(hub).toHaveClass(/wt/);
+  await beat(page);
   await hub.click();
   await expect(hub).not.toHaveClass(/wt/);
   expect(await dev(page, () => ccuDev.state.requests.length)).toBe(0);
   await phone(page, 'agents', 'huboff');
   await hub.click();
   await expect.poll(() => dev(page, () => ccuDev.opened.length)).toBe(1); // it opens by itself
+  await beat(page);
   await hub.click();
   expect(await dev(page, () => ccuDev.opened.length)).toBe(2);
 });
@@ -126,7 +128,7 @@ test('turning down is never held up by a looser change that waits', async ({ pag
   await expect(choice(sheet(page), 'Off')).toBeEnabled();
   await choice(sheet(page), 'Off').click();
   await expect(row).toContainText('Off'); // the one that waited ended with it, as asked
-  await expect(page.locator('.toasts')).not.toContainText('Something else changed');
+  await expect(page.locator('#app > .toasts')).not.toContainText('Something else changed');
 });
 
 // ---- Home
@@ -184,6 +186,7 @@ test('the choice for everything can be taken back, and the last press wins', asy
   const all = page.locator('main');
   await choice(all, 'Allow').click();
   await expect(choice(all, 'Allow')).toHaveClass(/wait/);
+  await beat(page);
   await choice(all, 'Allow').click();
   await expect(choice(all, 'Allow')).not.toHaveClass(/wait/);
   await dev(page, () => { const [off, , allow] = document.querySelectorAll('main .big button'); allow.click(); off.click(); });
@@ -335,7 +338,7 @@ test('Grok signs in: the phone has the code button, the computer explains, the a
     await go(page, 'agents/grok', 'connect');
     await page.locator('#signin').click();
     await button(sheet(page), 'Copy the address').click();
-    await expect(toast(page, 'The address is copied')).toBeVisible();
+    await expect(sheet(page).locator('.fact .btn')).toHaveText('Copied');
     expect(await dev(page, () => ccuDev.copied)).toEqual(['https://my-pc.example.ts.net/mcp']);
     if (go === phone) { await button(sheet(page), "Enter Grok bot's code").click(); expect(await dev(page, () => ccuDev.signIns)).toBe(1); }
   }
@@ -416,7 +419,7 @@ test('a hook that waits says so after a reload, and turning one off works at onc
   await expect(sw(page, 'Permission check in Codex')).toHaveAttribute('aria-checked', 'false');
   await open(page, 'agents/claude-code');
   await sw(page, 'Permission check in Claude Code').click();
-  await expect(sw(page, 'Permission check in Claude Code')).toHaveClass(/wt/);
+  await expect(page.locator('[id="row-hook:claude-code/check"]')).toContainText('Waiting for your phone to turn it off');
   await expect(sw(page, 'Permission check in Claude Code')).toHaveAttribute('aria-checked', 'true');
 });
 
@@ -581,6 +584,7 @@ test('limits: a lower one counts at once, a higher one waits', async ({ page }) 
   await expect(at('Agents at the same time', '6')).toContainText('waiting for your phone');
   await pressed(at('Agents at the same time', '2'));
   expect(await sent(page)).toEqual([{ op: 'limits', messages: 5 }, { op: 'limits', runs: 6 }]);
+  await beat(page);
   await at('Agents at the same time', '6').click(); // takes it back
   await expect(at('Agents at the same time', '6')).not.toHaveClass(/wait/);
   await open(page, 'settings/limits', 'before');
@@ -707,6 +711,7 @@ test('a new computer starts with the setup, and it goes on by itself to the end'
   await button(page, 'Ask my phone').click();
   await expect(title).toHaveText('Approve it on your phone');
   expect(await sent(page, '/v1/team')).toEqual([{ kinds: ['codex'], folder: 'C:\\code\\website' }]);
+  await beat(page);
   await button(page, 'Change it').click(); // and back again
   await expect(title).toHaveText('Who may Claude Code message?');
   await button(page, 'Ask my phone').click();
@@ -730,6 +735,7 @@ test('each step of the setup has the focus at its start, and never the hidden sk
   await button(page, 'Ask my phone').click();
   await expect(title).toHaveText('Approve it on your phone');
   await expect.poll(at).toBe('main'); // not on "Change it", where a second Enter would undo the step
+  await beat(page);
   await button(page, 'Change it').click();
   await button(page, 'Ask my phone').click();
   await settle(page, 'approved');

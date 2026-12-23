@@ -4,7 +4,7 @@
 import { h } from '../dom.js';
 import { agentsOf, callers, connection, hooksOff, hookView, kindsToAdd, KINDS, level, levelOps, moreRules, rulesOf, toSignIn, TRUST } from '../rules.js';
 import { ago, clock, Cap, enc, nameOf, own, timeLeft, visible, whoName } from '../view.js';
-import { btn, choices, group, note, row, sure, text, toggle, val } from '../parts.js';
+import { btn, choices, group, note, row, sure, text, toggle, val, waitWords } from '../parts.js';
 import { showHook, startAgent } from '../sheets.js';
 
 const ABOUT = {
@@ -46,6 +46,8 @@ async function setAll(c, who, mode) {
   const key = `level:${who}`, { now, ask } = levelOps(c.st, who, mode, (k) => Boolean(c.pending(k))), mine = c.ui.setting = {};
   if (now.length) { const r = await c.s.change(key, now); if (!r?.ok || c.ui.setting !== mine) return; }
   if (ask.length) await c.s.change(key, ask);
+  const p = c.s.pending.get(key);
+  if (p && now.length) p.partly = true;
 }
 
 // ---- Grok bot, which has times instead
@@ -105,7 +107,7 @@ function hooks(c, id) {
   return group('hooks', `In the ${name} windows you open`, app.problem && h('p', { class: 'note bad', key: 'problem' }, text(app.problem), shut && '. Until that is fixed, nothing in it can be changed here.'),
     app.ours.map((o) => {
       const v = hookView(app, o.id), k = `hook:${id}/${v.id}`, on = v.act === 'Remove' || v.state === 'bad', ran = v.ran ? `Last ran ${ago(v.ran, c.now)}` : 'Not used yet';
-      const sub = v.trust ? TRUST : ['bad', 'off', 'unknown'].includes(v.state) ? `${v.words}${v.state === 'bad' ? '. It may not work now' : ''}` : on ? `${own(DOES, v.id)}. ${ran}` : own(DOES, v.id);
+      const sub = on && c.pending(k)?.mode === 'off' ? `${waitWords(c)} to turn it off` : v.trust ? TRUST : ['bad', 'off', 'unknown'].includes(v.state) ? `${v.words}${v.state === 'bad' ? '. It may not work now' : ''}` : on ? `${own(DOES, v.id)}. ${ran}` : own(DOES, v.id);
       return row({ key: v.id, id: `row-${k}`, title: v.name, sub, room: [`${own(DOES, v.id)}. Last ran 59 minutes ago`, TRUST] },
         v.state === 'bad' && btn('Repair', () => showHook(c, id, v, name), { 'aria-label': `Repair ${v.name} in ${name}`, disabled: c.offline || shut || Boolean(c.pending(k)) }),
         toggle(c, { key: k, label: `${v.name} in ${name}`, on, off: shut || app.found === false || o.pending, flip: (to) => (to ? showHook(c, id, v, name) : c.s.ask(k, 'POST', '/v1/hooks', { app: id, hook: v.id, on: false })) }));
@@ -125,7 +127,7 @@ function messaged(c, id) {
       const a = s.hub.agents[b], sign = kind !== 'forge' && todo.includes(kind === 'claude' ? 'claude' : b);
       return row({ key: b, id: `mine-${b}`, title: nameOf(s, b), sub: a.blocked ? text(a.blocked) : sign ? 'Needs you to sign in' : a.enabled ? 'On. It can be messaged' : 'Off, so nobody can message it', on: () => c.open({ kind: 'agent', id: b }) });
     }),
-    kindsToAdd(s).includes(kind) && row({ key: 'add', id: 'add-agent', title: mine.length ? `Add another ${KINDS[kind]}` : `Let others message ${name}`, sub: mine.length ? 'Each has an account of its own' : 'Nobody can message it yet', on: () => startAgent(c, kind) }, c.pending('agent-new') && val('off', true)));
+    kindsToAdd(s).includes(kind) && row({ key: 'add', id: 'add-agent', title: mine.length ? `Add another ${KINDS[kind]}` : `Let others message ${name}`, sub: mine.length ? 'Each has an account of its own' : 'Nobody can message it yet', on: () => startAgent(c, kind) }, c.pending(`agent-new:${kind}`) && val('off', true)));
 }
 
 function others(c, id) {
