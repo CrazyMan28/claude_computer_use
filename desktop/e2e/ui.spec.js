@@ -722,6 +722,24 @@ test('a new computer starts with the setup, and it goes on by itself to the end'
   await expect(page.locator('main')).not.toContainText("Setup isn't finished");
 });
 
+test('each step of the setup has the focus at its start, and never the hidden skip link', async ({ page }) => {
+  await open(page, '', 'first');
+  await change(page, (s) => { s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); });
+  const at = () => dev(page, () => document.activeElement.id || document.activeElement.className || document.activeElement.tagName), title = page.locator('main h1');
+  await button(page, 'Choose a folder').click();
+  await button(page, 'Ask my phone').click();
+  await expect(title).toHaveText('Approve it on your phone');
+  await expect.poll(at).toBe('main'); // not on "Change it", where a second Enter would undo the step
+  await button(page, 'Change it').click();
+  await button(page, 'Ask my phone').click();
+  await settle(page, 'approved');
+  await expect(title).toHaveText('Keep them out of your files');
+  await expect.poll(at).toBe('main');
+  await button(page, 'Set it up').click();
+  await expect(title).toHaveText('Sign in to your agents');
+  await expect.poll(at).toBe('main');
+});
+
 test('the setup can wait, and Home leads back to it', async ({ page }) => {
   await open(page, '', 'first');
   await button(page, 'Do this later').click();

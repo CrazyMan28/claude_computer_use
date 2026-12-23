@@ -149,11 +149,14 @@ function start(root, ccu) {
     const el = want && document.getElementById(want);
     if (el) return focus(el);
     if (document.activeElement !== document.body) return;
+    const main = root.querySelector('main');
+    if (path.length && ui.screen === 'setup' && !ui.sheet) return focus(main); // the setup went on, and a second Enter must not press something new
     for (const e of path) {
       for (let at = e.isConnected && !e.inert && e; at; at = e.dataset?.id ? at.nextElementSibling : null) {
         const next = at.querySelector('button:enabled, a[href], input:enabled, select:enabled, textarea:enabled');
         if (next) return focus(next);
       }
+      if (e === main) return focus(main); // nothing left to press on this page
     }
   }
 
