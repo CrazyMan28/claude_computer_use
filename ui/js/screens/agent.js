@@ -138,7 +138,7 @@ const foreign = (c, id) => !c.phone && c.st.hooks?.find((x) => x.app === id)?.ot
 function moreRow(c, id) {
   const { windows, background } = moreRules(c.st, id), list = [...windows, ...background], held = key(c, id, c.st.connect.find((x) => x.name === id));
   if (!list.length && !held && !foreign(c, id).length) return null;
-  const what = [windows.length && 'its own files and commands', background.length && 'messages in the background', held && 'its connection'].filter(Boolean), all0 = level(c.st, id) && list.length > 0;
+  const what = [windows.length && 'files and commands', background.length && 'background messages', held && 'connection'].filter(Boolean), all0 = level(c.st, id) && list.length > 0;
   return h('div', { class: 'rows', key: 'more' }, row({ key: 'more', id: 'more', title: 'More settings', sub: `${Cap(what.join(', ') || 'hooks from other tools')}.${all0 ? ' The choice above leaves these alone' : ''}`, href: `#agents/${enc(id)}/more` }, list.length > 0 && val(together(list))));
 }
 
