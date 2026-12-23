@@ -1,0 +1,32 @@
+name: debug undo
+on: { push: { branches: ['debug/undo'] } }
+permissions: { contents: read }
+jobs:
+  undo:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+      - run: npm install -g @anthropic-ai/claude-code
+      - shell: pwsh
+        run: |
+          git archive --format=zip --prefix=claude_computer_use-main/ -o "$env:RUNNER_TEMP\ccu.zip" HEAD
+          $env:CCU_SOURCE = "$env:RUNNER_TEMP\ccu.zip"; $env:CCU_SETUP_ARGS = "--no-open"
+          ./install.ps1
+      - shell: pwsh
+        run: |
+          $ccu = Join-Path (uv tool dir --bin).Trim() 'ccu.exe'
+          & $ccu isolate
+          uv run python -c "import time; from claude_computer_use import cli; assert any(cli._core('GET', '/v1/state')['hub']['running'] or time.sleep(1) for _ in range(60))"
+          function Look($when) {
+            Write-Host "===== $when"
+            Get-CimInstance Win32_UserProfile | Where-Object LocalPath -Match 'ccu-' | Format-Table LocalPath, Loaded, RefCount, SID | Out-String -Width 200 | Write-Host
+            Get-Process -IncludeUserName | Where-Object UserName -Match 'ccu-' | Format-Table Id, ProcessName, UserName | Out-String | Write-Host
+            (reg query HKU) -join "`n" | Write-Host
+          }
+          Look 'running'
+          Measure-Command { & $ccu isolate --undo 2>&1 | Select-Object -Last 2 | Out-Host } | ForEach-Object { Write-Host "undo took $($_.TotalSeconds)" }
+          Look 'after undo'
+          foreach ($n in 'ccu-hub', 'ccu-agents') { Write-Host "$n account: $([bool](Get-LocalUser $n -ErrorAction SilentlyContinue)) folder: $(Test-Path "C:\Users\$n")" }
+          exit 0
