@@ -2,7 +2,7 @@
 
 import { h, patch } from './dom.js';
 import { createStore } from './store.js';
-import { callers, connection, level, marks, missing } from './rules.js';
+import { callers, connection, level, marks, missing, moreName } from './rules.js';
 import { clock, enc, preview, requestTitle, timeLeft, visible, waitingNow, whoName } from './view.js';
 import { btn, dot, icon, text } from './parts.js';
 import { draw as sheets, forgeShows } from './sheets.js';
@@ -328,7 +328,7 @@ function title(c) {
   const { screen, id, part } = c.ui, [name, about] = c.phone ? PAGES.phone[screen] : PAGES.desktop[screen];
   if (screen === 'agents' && id) {
     const who = c.st ? whoName(c.st, id) : name;
-    if (part === 'more') return { name: 'More settings', about: `For ${who}. Most people never need these.`, back: [`#agents/${enc(id)}`, who] };
+    if (part === 'more') return { name: c.st ? moreName(c.st, id) : 'More settings', about: `For ${who}. The one choice on its page leaves these alone.`, back: [`#agents/${enc(id)}`, who] };
     return { name: who, about: c.st && !(c.phone && c.offline) && aboutAgent(c, id), back: c.phone && ['#agents', name] };
   }
   if (screen === 'activity' && id) return { name: id === 'finished' ? 'Finished work' : c.st ? runTitle(c) : name, back: ['#activity', name] };

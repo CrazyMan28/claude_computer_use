@@ -210,6 +210,7 @@ test('the window is kept out of pictures of the screen only while the page asks 
 });
 
 test('Ctrl with plus, minus and zero changes the size of everything, and the app remembers it', async () => {
+  test.setTimeout(90_000); // it starts twice, and on a busy computer the first one needs a while to be gone
   const s = await fakeServer();
   let app = await open(s);
   const size = () => app.evaluate(({ BrowserWindow }) => Math.round(BrowserWindow.getAllWindows()[0].webContents.getZoomFactor() * 100));

@@ -36,7 +36,7 @@ export function connection(s, id, now) {
   const say = (dot, words) => ({ dot, words, live: dot === 'on' });
   if (s.locked) return say('shut', 'Stopped');
   if (id === 'grok') {
-    if (!s.remote?.on) return say('shut', 'Closed');
+    if (!s.remote?.on) return say('shut', "Can't reach your computer");
     return s.remote.connected ? say('on', `Connected, ${hm((toSeconds(s.remote.until) ?? now) - now)} left`) : say('off', 'Open, not signed in');
   }
   const client = own(s.clients, id), app = s.connect.find((c) => c.name === id);
@@ -162,6 +162,9 @@ export function moreRules(s, who) {
 /** The tools of one connection whose own rule isn't `mode`. */
 const odd = (client, mode) => Object.keys(obj(client.tools) || {}).filter((t) => !['default', mode].includes(toolMode(client, t)));
 
+/** What the page with the rest of a connection's rules is called. The commands are what people look for. */
+export const moreName = (s, who) => (moreRules(s, who).windows.length ? 'Its own files and commands' : 'More settings');
+
 /** One word for a few rules: what all of them are set to, or `mix`. */
 export const together = (list) => { const modes = new Set(list.map((x) => x.mode)); return modes.size > 1 ? 'mix' : [...modes][0] || null; };
 
@@ -187,7 +190,7 @@ export function levelOps(s, who, mode, waits = () => false) {
 }
 
 const list = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : l[0]);
-const AWAY = { Closed: "can't come in", 'Open, not signed in': "isn't signed in", 'Not found here': "isn't on this computer", 'Not connected': "isn't connected", Paused: 'is paused', 'Its key ran out': 'has a key that ran out' };
+const AWAY = { "Can't reach your computer": "can't come in", 'Open, not signed in': "isn't signed in", 'Not found here': "isn't on this computer", 'Not connected': "isn't connected", Paused: 'is paused', 'Its key ran out': 'has a key that ran out' };
 /** The longest of these sentences, so the page can keep room for it. */
 export const longestSentence = (s, now) => callers(s).map((x) => sentence(s, x, now)).reduce((a, b) => (b.length > a.length ? b : a), '');
 /** Whom one connection may message, as one sentence. Only what counts right now. */

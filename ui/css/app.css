@@ -223,7 +223,10 @@ button.node:hover { background: #3d3b37; }
 .lines .ask:not(.far, .dead) { animation: flow .5s linear 3; }
 .lines .allow { stroke: var(--ink); }
 .lines .dead { opacity: .4; } .lines .far { opacity: .13; }
-.lg { display: flex; flex-wrap: wrap; gap: 4px 24px; padding: 0 4px; font-size: 14px; color: var(--dim); }
+/* Above the picture: whose side is whose, and between them what the lines mean. */
+.lg { display: grid; grid-template-columns: 30% 1fr 30%; padding: 4px 16px 0; margin-bottom: -6px; font-size: 14px; color: var(--dim); }
+.lg p { color: var(--ink); font-weight: 500; }
+.lg ul { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; }
 .lg li { display: flex; align-items: center; gap: 9px; }
 .lg i { width: 28px; border-top: 2px solid var(--ink); }
 .lg .ask i { border-top-style: dashed; }

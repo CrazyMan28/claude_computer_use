@@ -18,8 +18,8 @@ test('a message: asked, allowed by a rule, or answered', () => {
 
 test('a message that arrived: who got it, and never what it says', () => {
   const sent = (client, to) => line(client, 'agent_message', 'sent', '', { args: { to, length: 41 } });
-  assert.deepEqual(sent('@claude-code', '@codex win_1f'), ['Your Claude Code window messaged your Codex window', 'It was delivered.']);
-  assert.deepEqual(sent('claude', 'codex-1 run_7'), ['Claude Code messaged Codex (work)', 'It was delivered.']);
+  assert.deepEqual(sent('@claude-code', '@codex win_1f'), ['Your Claude Code window messaged your Codex window', 'Sent. The window shows it after its current turn.']);
+  assert.deepEqual(sent('claude', 'codex-1 run_7'), ['Claude Code messaged Codex (work)', 'It was sent.']);
   assert.deepEqual(sent('claude', 'claude run_7')[0], 'Claude Code messaged another Claude Code');
   assert.deepEqual(sent('helper', '@codex win_1f')[0], 'helper messaged your Codex window', 'a name stays as it is');
   assert.deepEqual(details({ args: { to: '@codex win_1f', message: 'The bank code is 4471', length: 41 } }), { to: '@codex win_1f', length: 41 });
@@ -70,7 +70,7 @@ test('what the owner did reads as you', () => {
   assert.deepEqual(line('desktop', 'remote', 'turned off'), ['You shut Grok bot out', '']);
   assert.deepEqual(line('ccu', 'remote', 'failed', 'Tailscale is off'), ['Grok bot could not be let in', 'Tailscale is off']);
   assert.deepEqual(line('ccu', 'screen', 'on', 'look'), ['Screen access opened', 'Grok bot could look.']);
-  assert.deepEqual(line('desktop', 'hook_on', 'approved', 'codex/check'), ['You asked to install Permission check in Codex', 'You approved it.']);
+  assert.deepEqual(line('desktop', 'hook_on', 'approved', 'codex/check'), ['You asked to turn on Permission check in Codex', 'You approved it.']);
   assert.deepEqual(line('internet', 'grok_sign_in', 'approved', 'Grok'), ['Grok bot signed in', 'You approved it.']);
 });
 

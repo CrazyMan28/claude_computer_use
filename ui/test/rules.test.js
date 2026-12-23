@@ -78,7 +78,7 @@ test('tool rules: deny reads as off, and a tool falls back to its group', () => 
 
 test('how each connection is doing, in words as well as a mark', () => {
   const s = state(), at = (id, now = 0) => { const { dot, words, live } = r.connection(s, id, now); return [dot, words, live]; };
-  assert.deepEqual(at('grok'), ['shut', 'Closed', false]);
+  assert.deepEqual(at('grok'), ['shut', "Can't reach your computer", false]);
   s.remote = { on: true, until: 9000, connected: false };
   assert.deepEqual(at('grok'), ['off', 'Open, not signed in', false]);
   s.remote.connected = true;
@@ -236,7 +236,7 @@ const full = (more) => { const s = state(); s.clients.codex = { enabled: true, t
 
 test('every rule of a connection, with its words and the change that sets it', () => {
   const s = full(), { computer, messages } = r.rulesOf(s, 'claude-code');
-  assert.deepEqual(computer.map((x) => [x.key, x.title, x.mode]), [['tier:claude-code:read', 'See your screen', 'allow'], ['tier:claude-code:control', 'Click and type', 'ask'], ['tier:claude-code:dangerous', 'Run and change things', 'off']]);
+  assert.deepEqual(computer.map((x) => [x.key, x.title, x.mode]), [['tier:claude-code:read', 'See your screen', 'allow'], ['tier:claude-code:control', 'Click and type', 'ask'], ['tier:claude-code:dangerous', 'Open programs, change files', 'off']]);
   assert.deepEqual(messages.map((x) => [x.key, x.title, x.mode]), [
     ['pair:claude-code>claude', 'Message another Claude Code', 'off'], ['pair:claude-code>codex-1', 'Message Codex (work)', 'allow'], ['pair:claude-code>forge', 'Message Forge', 'off'],
     ['talk:@claude-code>@claude-code', 'Message another Claude Code window', 'off'], ['talk:@claude-code>@codex', 'Message your Codex window', 'off']]);

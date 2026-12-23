@@ -2,7 +2,7 @@
 
 import { h } from './dom.js';
 import { addAgent, apart, blocked, callers, draftAgent, KINDS, kindsToAdd, modesFor, moreRules, newAgent, pairMode, rulesOf, tierMode, toolMode, toolsByTier, toRule, toSignIn, hookView } from './rules.js';
-import { Cap, enc, hm, isOwn, kindWords, nameOf, own, preview, requestTitle, saysAll, shown, TIER, timeLeft, toolWords, visible, whoName, WORD, wrote } from './view.js';
+import { Cap, enc, HOOK, hm, isOwn, kindWords, nameOf, own, preview, requestTitle, saysAll, shown, TIER, timeLeft, toolWords, visible, whoName, WORD, wrote } from './view.js';
 import { btn, choices, code, copyable, field, group, note, row, said, seg, sheet, sure, text, toggle, val } from './parts.js';
 import { diffSheet, savedSheet } from './screens/run.js';
 import { commandSheet, installSheet, isolateButton, isolateProblem } from './screens/settings.js';
@@ -23,7 +23,7 @@ function rule(c, { who, key, view }) {
   const single = tier && toolsByTier(c.st)[tier].length > 0, set = single && apart(c.st, who, tier).length;
   return sheet(c, { id: 'rule', title: `${name}: ${x.title.charAt(0).toLowerCase()}${x.title.slice(1)}` }, h('p', {}, `${x.about}.`.replace('..', '.')),
     choices(c, { key, label: x.title, mode: x.mode, modes: x.modes, means: x.says, pick: (mode) => then(c, () => c.s.change(key, x.op(mode)), `r-${key}`) }),
-    said(c, key), x.why && h('p', { class: 'note', key: 'why' }, x.why), !c.phone && x.needs && turnOn(c, x.needs),
+    said(c, key), x.why && h('p', { class: 'note', key: 'why' }, x.why), x.needs && (c.phone ? h('p', { class: 'ab', key: 'where' }, `On your computer, open ccu, then ${whoName(c.st, x.needs.app)}, and turn on ${HOOK[x.needs.id]}.`) : turnOn(c, x.needs)),
     !x.modes.includes('allow') && h('p', { class: 'note', key: 'never' }, who === 'grok' ? "Allow isn't offered, because it comes in from the internet." : "Allow isn't offered, because ccu started it and the window is yours."),
     single && !c.phone && h('div', { class: 'rows' }, row({ key: 'tools', title: 'Set tools one by one', sub: set ? `${set} set separately` : 'All follow the choice above', on: () => go(c, { view: 'tools' }) })));
 }

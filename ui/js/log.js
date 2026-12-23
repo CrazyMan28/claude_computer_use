@@ -5,7 +5,7 @@ import { Cap, HOOK, nameOf, own, PartyName, partyTo, toName, toolDoes, toSeconds
 
 const ENDS = {
   approved: 'You approved it.', denied: 'You denied it.', expired: 'Nobody answered in time.', voided: 'It was cancelled.',
-  allowed: 'Your rule allows it.', awaiting_approval: 'Waiting for your phone.', done: "It didn't need your approval.", sent: 'It was delivered.',
+  allowed: 'Your rule allows it.', awaiting_approval: 'Waiting for your phone.', done: "It didn't need your approval.", sent: 'It was sent.',
 };
 const REFUSED = ['denied', 'rejected', 'refused', 'expired', 'voided'];
 const isRefused = (e) => REFUSED.includes(e.outcome);
@@ -46,7 +46,7 @@ function words(s, e) {
     case 'agent_start': case 'agent_send': return { title: ok ? `${who} messaged ${on(other)}` : asked(`message ${on(other)}`), sub: end };
     case 'agent_message': {
       const from = PartyName(s, e.client), to = e.outcome === 'sent' ? partyTo(s, e.client, String(args.to ?? '').split(' ')[0] || 'an agent') : on((t) => partyTo(s, e.client, t));
-      return { title: ok ? `${from} messaged ${to}` : `${from} asked to message ${to}`, sub: end };
+      return { title: ok ? `${from} messaged ${to}` : `${from} asked to message ${to}`, sub: e.outcome === 'sent' && String(args.to).startsWith('@') ? 'Sent. The window shows it after its current turn.' : end };
     }
     case 'agent_ask': return { title: `${agent(e.client)} asked for your OK`, sub: end };
     case 'agent_run': return { title: `${e.target ? agent(e.target) : 'An agent'} ${own(RAN, e.outcome) || visible(e.outcome)}`, sub: `Started by ${who}. ${Cap(whyWords(reason))}`.trim() };
@@ -54,7 +54,7 @@ function words(s, e) {
     case 'window_tool': return { title: `${PartyName(s, `@${e.client}`)} asked to ${own(WINDOW_DOES, e.reason) || `use ${reason}`}`, sub: end };
     case 'hook_on': case 'hook_off': {
       const [app, id] = String(e.reason ?? '').split('/');
-      return { title: asked(`${e.tool === 'hook_on' ? 'install' : 'remove'} ${own(HOOK, id) || 'a hook'} ${e.tool === 'hook_on' ? 'in' : 'from'} ${whoName(s, app)}`), sub: end };
+      return { title: asked(`turn ${e.tool === 'hook_on' ? 'on' : 'off'} ${own(HOOK, id) || 'a hook'} in ${whoName(s, app)}`), sub: end };
     }
     case 'change': {
       const op = own(args, 'op') || e.reason, many = /^(\d+) changes$/.exec(op ?? ''), what = own(CHANGED, op) || (many ? `${many[1]} things` : 'a setting');

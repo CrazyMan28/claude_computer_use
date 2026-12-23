@@ -2,7 +2,7 @@
 // computer, its hooks, its connection and the ones ccu starts.
 
 import { h } from '../dom.js';
-import { agentsOf, callers, connection, hooksOff, hookView, kindsToAdd, KINDS, level, levelOps, moreRules, rulesOf, together, toSignIn, TRUST } from '../rules.js';
+import { agentsOf, callers, connection, hooksOff, hookView, kindsToAdd, KINDS, level, levelOps, moreName, moreRules, rulesOf, together, toSignIn, TRUST } from '../rules.js';
 import { ago, clock, Cap, enc, nameOf, own, timeLeft, toSeconds, visible, whoName } from '../view.js';
 import { btn, choices, group, note, row, sure, text, toggle, val, waitWords } from '../parts.js';
 import { showHook, startAgent } from '../sheets.js';
@@ -36,11 +36,11 @@ export const OLD = 'This version of ccu is too old for this. Update ccu on your 
 
 // ---- the one choice over everything
 
-const means = (c) => { const pc = c.phone ? 'your computer' : 'this computer'; return { off: `No messages, no use of ${pc}`, ask: `You approve each message and each use of ${pc}`, allow: `Messages and use of ${pc} go ahead without asking you` }; };
+const means = (c) => { const pc = c.phone ? 'your computer' : 'this computer'; return { off: `No messages, no use of ${pc} through ccu`, ask: `You approve each message and each use of ${pc}`, allow: `Messages and use of ${pc} go ahead without asking you` }; };
 function all(c, who) {
   const mode = level(c.st, who), key = `level:${who}`, { computer, messages } = rulesOf(c.st, who);
   if (!mode) return null;
-  const sets = `one sets all ${computer.length + messages.length} below`, mixed = `Mixed now. Pressing ${sets}`;
+  const sets = `one sets all ${computer.length + messages.length} rules for messages and ${c.phone ? 'your' : 'this'} computer`, mixed = `Mixed now. Pressing ${sets}`;
   return h('section', { class: 'grp', key: 'all', 'aria-labelledby': 'h-all' }, h('h2', { id: 'h-all' }, 'What may it do?'), h('p', { class: 'ab says', 'data-room': mixed }, h('span', {}, mode === 'mix' ? mixed : `Pressing ${sets}`)),
     choices(c, { key, label: `What ${whoName(c.st, who)} may do`, mode, means: means(c), pick: (m) => setAll(c, who, m) }));
 }
@@ -138,8 +138,8 @@ const foreign = (c, id) => !c.phone && c.st.hooks?.find((x) => x.app === id)?.ot
 function moreRow(c, id) {
   const { windows, background } = moreRules(c.st, id), list = [...windows, ...background], held = key(c, id, c.st.connect.find((x) => x.name === id));
   if (!list.length && !held && !foreign(c, id).length) return null;
-  const what = [windows.length && 'files and commands', background.length && 'background messages', held && 'connection'].filter(Boolean), all0 = level(c.st, id) && list.length > 0;
-  return h('div', { class: 'rows', key: 'more' }, row({ key: 'more', id: 'more', title: 'More settings', sub: `${Cap(what.join(', ') || 'hooks from other tools')}.${all0 ? ' The choice above leaves these alone' : ''}`, href: `#agents/${enc(id)}/more` }, list.length > 0 && val(together(list))));
+  const what = [background.length && 'background messages', held && 'its connection'].filter(Boolean).join(' and '), all0 = level(c.st, id) && list.length > 0;
+  return h('div', { class: 'rows', key: 'more' }, row({ key: 'more', id: 'more', title: moreName(c.st, id), sub: [what && (windows.length ? `Also ${what}` : Cap(what)), all0 && 'The choice above leaves these alone'].filter(Boolean).join('. ') || 'Hooks from other tools', href: `#agents/${enc(id)}/more` }, list.length > 0 && val(together(list))));
 }
 
 /** What most people never change. */
@@ -149,6 +149,6 @@ export function more(c) {
   if (!windows.length && !background.length && !held && !others.length) return h('p', { class: 'lead' }, 'There is nothing more to set here.');
   const left = [rules(c, id, 'own', `In the ${name} windows you open`, "What it may do with its own tools. Its own questions still come up in the window.", windows), held,
     others.length > 0 && group('others', 'Hooks from other tools', null, row({ key: 'others', title: 'ccu shows these and never changes them', sub: others.map((o, i) => [i > 0 && ', ', text(o.name)]), on: () => c.open({ kind: 'others', app: id }) }))];
-  const right = [...Map.groupBy(background, (x) => x.key.slice(5).split('>')[0])].map(([a, list]) => rules(c, id, `bg-${a}`, `While ${nameOf(c.st, a)} works in the background`, 'It may message these. Two that ccu started can only talk if the same app started both.', list));
+  const right = [...Map.groupBy(background, (x) => x.key.slice(5).split('>')[0])].map(([a, list]) => rules(c, id, `bg-${a}`, `${nameOf(c.st, a)} in the background`, 'When ccu starts one, that one may message these. Two that ccu started can only talk if the same app started both.', list));
   return c.phone ? [left, right] : h('div', { class: 'cols' }, h('div', { class: 'cl' }, left), right.length > 0 && h('div', { class: 'cl' }, right));
 }

@@ -20,7 +20,7 @@ test('a denied "ask me for everything" says that what got stricter stays', async
 test('what the choice over everything leaves alone stands right under it, with its own setting, on the phone too', async ({ page }) => {
   for (const start of [open, phone]) {
     await start(page, 'agents/claude-code');
-    const row = main(page).getByRole('link', { name: /^More settings/ });
+    const row = main(page).getByRole('link', { name: /^Its own files and commands/ });
     await expect(row).toContainText('The choice above leaves these alone');
     await expect(row).toContainText('Mixed');
     await row.click();
@@ -31,7 +31,7 @@ test('what the choice over everything leaves alone stands right under it, with i
     await expect(rule(page, 'window:claude-code:run')).toContainText('Allow');
   }
   await open(page, 'agents/claude-code');
-  await expect(main(page)).toContainText('Mixed now. Pressing one sets all 9 below');
+  await expect(main(page)).toContainText('Mixed now. Pressing one sets all 9 rules for messages and this computer');
   await expect(choice(main(page), 'Ask me')).toContainText('each message and each use of this computer');
 });
 
@@ -104,7 +104,8 @@ test('the agent page shows what is used, and the rest is one press away', async 
   await expect(main(page)).not.toContainText('Hooks from other tools');
   await expect(sw(page, 'Codex may use ccu')).toHaveCount(0);
   await expect(main(page)).toContainText('A window is open in website');
-  await main(page).getByRole('link', { name: /^More settings/ }).click();
+  await main(page).getByRole('link', { name: /^Its own files and commands/ }).click();
+  await expect(page.locator('main h1')).toHaveText('Its own files and commands');
   await expect(main(page)).toContainText('Hooks from other tools');
   await expect(sw(page, 'Codex may use ccu')).toBeVisible();
 });
@@ -313,4 +314,62 @@ test('Home says it in words first, and all of it fits', async ({ page }) => {
   expect(await y('.say')).toBeLessThan(await y('.netw'));
   const before = await y('.netw');
   for (const n of await page.locator('.side0 button').all()) { await n.click(); expect(await y('.netw')).toBe(before); }
+});
+
+// ---- what the second look at the new pages found
+
+test('Off says what it leaves on, and the two rules about running things have names of their own', async ({ page }) => {
+  await open(page, 'agents/claude-code');
+  await expect(choice(main(page), 'Off')).toContainText('No messages, no use of this computer through ccu');
+  await expect(rule(page, 'tier:claude-code:dangerous')).toContainText('Open programs, change files');
+  await open(page, 'agents/grok/more', 'closed');
+  await change(page, (s) => { s.clients.grok = { ...s.clients.codex, loopback_only: false }; });
+  await expect(page.locator('main h1')).toHaveText('More settings'); // it has no windows of its own
+  await open(page, 'agents/claude-code/more');
+  await expect(main(page)).not.toContainText('Most people');
+  await expect(region(page, 'Claude Code in the background')).toContainText('When ccu starts one, that one may message these');
+});
+
+test('phone: a message rule whose hook is off says where to turn it on', async ({ page }) => {
+  await phone(page, 'agents/claude-code');
+  await rule(page, 'talk:@claude-code>@codex').click();
+  await expect(sheet(page)).toContainText('On your computer, open ccu, then Codex, and turn on Incoming messages.');
+  await expect(sheet(page).getByRole('button', { name: /^Turn on/ })).toHaveCount(0);
+});
+
+test('Grok bot that is shut out is said in the same words everywhere', async ({ page }) => {
+  await phone(page, 'agents', 'closed');
+  await expect(page.locator('#who-grok')).toContainText("Can't reach your computer");
+  await phone(page, 'agents/grok', 'closed');
+  await expect(page.locator('main header')).toContainText("Can't reach your computer");
+});
+
+test('Home says which side sends', async ({ page }) => {
+  await open(page, 'home');
+  const box = async (at) => page.locator(at).boundingBox(), from = await box('.lg p:first-child'), to = await box('.lg p:last-child');
+  await expect(page.locator('.lg p')).toHaveText(['From', 'To']);
+  expect(Math.abs(from.x - (await box('.side0 .node >> nth=0')).x)).toBeLessThan(20);
+  expect(Math.abs(to.x - (await box('.side1 .node >> nth=0')).x)).toBeLessThan(20);
+  expect(from.y).toBeLessThan((await box('.side0 .node >> nth=0')).y);
+});
+
+test('Activity says what it does not show', async ({ page }) => {
+  await open(page, 'activity');
+  await expect(main(page)).toContainText("Messages that your rules don't allow aren't listed");
+  await expect(main(page)).not.toContainText('nobody can message anyone now');
+  await open(page, 'activity', 'huboff');
+  await expect(main(page)).toContainText('Messages between agents are off, so nobody can message anyone now.');
+});
+
+test('phone: Approvals says where to see what happened before', async ({ page }) => {
+  for (const s of ['quiet', 'kinds']) { await phone(page, 'approvals', s); await expect(main(page)).toContainText('What happened before is in ccu on your computer, under Activity.'); }
+});
+
+test('the setup says what Tailscale is for', async ({ page }) => {
+  await open(page, '', 'first');
+  await expect(page.locator('.st li').first()).toHaveText('Install Tailscale on your phone and sign in with the same account as on this computer. It connects the two.');
+  await open(page, 'settings/phones', 'closed');
+  await dev(page, () => { ccuDev.tailscale = false; });
+  await button(page, 'Show the code').click();
+  await expect(main(page)).toContainText('Open Tailscale on this computer and sign in');
 });

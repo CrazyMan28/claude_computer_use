@@ -1,5 +1,6 @@
 import { h } from '../dom.js';
 import { details, filterLog, logLine } from '../log.js';
+import { sentence } from '../rules.js';
 import { dateOf, enc, isLive, isToday, nameOf, runWord, splitRuns, timeLeft, timeOf, toSeconds, visible, whoName } from '../view.js';
 import { glyph, group, icon, row, seg, text } from '../parts.js';
 
@@ -17,6 +18,7 @@ export default function activity(c) {
   if (a?.entries && !all.length && !waits && !now.length && !finished.length) return h('section', { class: 'calm none' }, icon('activity'), h('h2', { class: 'big0' }, 'Nothing has happened yet'), h('p', { class: 'lead' }, 'Messages, approvals and changes show up here.'));
   const live = now.filter((r) => r.status !== 'awaiting_approval');
   return h('div', { class: 'one cl' },
+    c.st.hub && !c.st.hub.enabled && h('p', { class: 'note', key: 'off' }, sentence(c.st, 'claude-code', c.now)),
     waits + live.length > 0 && group('now', 'Right now', null, waits > 0 && row({ key: 'waits', id: 'show-waits', title: `${waits} waiting on your phone`, sub: 'See what it is, or say no', on: () => c.open({ kind: 'waits' }) }), live.map((r) => work(c, r))),
     finished.length > 0 && group('runs', 'Finished work', null, finished.slice(0, FEW).map((r) => work(c, r)), finished.length > FEW && row({ key: 'all', title: `All ${finished.length}`, href: '#activity/finished' })),
     h('section', { class: 'grp', key: 'log', 'aria-labelledby': 'h-log' }, h('h2', { id: 'h-log' }, 'What happened'),
@@ -24,7 +26,7 @@ export default function activity(c) {
         seg({ label: 'Show', value: c.ui.show, options: [['all', 'All'], ['allowed', 'Went ahead'], ['denied', 'Denied']], pick: (show) => c.set({ show }) })),
       a?.error && h('p', { class: 'note bad', role: 'status' }, text(a.error)), !a && h('p', { class: 'note', role: 'status' }, 'Reading what happened'),
       a?.entries && !shown.length && h('p', { class: 'ab', key: 'none', role: 'status' }, all.length ? 'Nothing matches. Try another word.' : 'Nothing has happened yet.'),
-      [...days].map(([d, list]) => h('section', { class: 'day', key: d, 'aria-label': d }, h('h3', {}, d), h('div', { class: 'rows' }, list.map((e) => entry(c, e, names.get(e))))))));
+      [...days].map(([d, list]) => h('section', { class: 'day', key: d, 'aria-label': d }, h('h3', {}, d), h('div', { class: 'rows' }, list.map((e) => entry(c, e, names.get(e)))))), a?.entries && h('p', { class: 'ab', key: 'left' }, "Messages that your rules don't allow aren't listed. The page of the agent says what it may do.")));
 }
 
 export function finished(c) {

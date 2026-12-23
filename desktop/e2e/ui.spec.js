@@ -216,7 +216,7 @@ test('messages: only the choices that exist are offered, and why not is said', a
 
 test('its own files and commands: off means deny, and a hook that is missing is said', async ({ page }) => {
   await open(page, 'agents/codex');
-  await page.getByRole('link', { name: /^More settings/ }).click();
+  await page.getByRole('link', { name: /^Its own files and commands/ }).click();
   await rule(page, 'window:codex:run').click();
   await choice(sheet(page), 'Off').click();
   await expect(rule(page, 'window:codex:run')).toContainText('Off');
@@ -690,7 +690,7 @@ test('without Tailscale there is no code but what to do, and it goes on by itsel
   await open(page, 'settings/phones', 'closed');
   await dev(page, () => { ccuDev.tailscale = false; });
   await button(page, 'Show the code').click();
-  await expect(page.locator('main')).toContainText('Turn on Tailscale on this computer');
+  await expect(page.locator('main')).toContainText('Open Tailscale on this computer and sign in');
   await expect(page.getByRole('img', { name: 'Pairing code' })).toHaveCount(0);
 });
 
@@ -812,7 +812,7 @@ test('activity never shows what a message says, and names who got it', async ({ 
   await dev(page, () => { ccuDev.audit[0].args.message = 'The bank code is 4471'; });
   await change(page, (s) => { s.revision = 'x'; });
   const row = page.locator('.row', { hasText: 'Your Claude Code window messaged your Codex window' });
-  await expect(row).toContainText('It was delivered.');
+  await expect(row).toContainText('Sent. The window shows it after its current turn.');
   await row.click();
   await expect(sheet(page)).toContainText('"length": 41');
   await expect(page.locator('body')).not.toContainText('4471');
@@ -829,6 +829,7 @@ test('finished work: see the changes, save them, and how to use the file', async
   await expect(button(page, 'See the changes')).toBeFocused();
   await dev(page, () => { ccuDev.saves = false; });
   await button(page, 'Save as a file').click();
+  await expect.poll(() => sent(page, '/host/patch/save')).toHaveLength(1); // or the next line would change the answer to this one
   await expect(sheet(page)).toHaveCount(0);
   await dev(page, () => { ccuDev.saves = true; });
   await button(page, 'Save as a file').click();

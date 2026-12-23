@@ -85,7 +85,7 @@ export const WORD = { off: 'Off', ask: 'Ask me', allow: 'Allow' };
 export const TIER = {
   read: { name: 'See your screen', about: 'Screenshots, windows and web pages. Changes nothing.' },
   control: { name: 'Click and type', about: 'With your mouse and keyboard, in any window.' },
-  dangerous: { name: 'Run and change things', about: 'Programs, the clipboard and files.' },
+  dangerous: { name: 'Open programs, change files', about: 'Also the clipboard. Always through ccu.' },
 };
 export const OWN_WINDOW = {
   read: { name: 'Read files', about: 'Opens and searches files.' },
