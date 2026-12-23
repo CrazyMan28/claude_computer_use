@@ -28,6 +28,14 @@ function Close-Ours([string]$name) {
     }
     throw "Something that runs as $name is still running and could not be ended. Restart the computer and try again"
 }
+# Windows lets go of an account's files a while after its last program ended.
+function Remove-Profile([string]$name, [string]$sid) {
+    for ($i = 0; $i -lt 60; $i++) {
+        try { Get-CimInstance Win32_UserProfile -Filter "SID='$sid'" | Remove-CimInstance -ErrorAction Stop; return }
+        catch { $why = $_.Exception.Message; Start-Sleep -Milliseconds 500 }
+    }
+    throw "Windows still uses the files of ${name}: $why Restart the computer and try again"
+}
 function Get-Secret([string]$name) { ConvertTo-SecureString $d.passwords.$name -AsPlainText -Force }
 
 try {
@@ -107,7 +115,7 @@ try {
             foreach ($n in $names) {
                 $u = Get-Ours $n
                 if ($u) {
-                    Get-CimInstance Win32_UserProfile -Filter "SID='$($u.SID.Value)'" | Remove-CimInstance
+                    Remove-Profile $n $u.SID.Value
                     Remove-LocalUser -Name $n
                 }
                 Remove-ItemProperty -Path $hidden -Name $n -ErrorAction SilentlyContinue
