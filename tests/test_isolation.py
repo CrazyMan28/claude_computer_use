@@ -361,7 +361,8 @@ function Get-NetFirewallRule {{ }}
 function Remove-NetFirewallRule {{ }}
 function Get-CimInstance {{ 'profile' }}
 function Remove-CimInstance {{ [CmdletBinding()] param([Parameter(ValueFromPipeline)]$x) if ($global:busy-- -gt 0) {{ throw 'The process cannot access the file because it is being used by another process.' }} say 'remove profile' }}
-function reg.exe {{ say "reg $args"; if (-not $global:held) {{ $global:busy = 0 }} else {{ [Console]::Error.WriteLine('ERROR: Access is denied.') }} }}
+function Restart-Service {{ param($Name, [switch]$Force) say "restart $Name"; if (-not $global:held) {{ $global:free = $true }} }}
+function reg.exe {{ say "reg $args"; if ($global:free) {{ $global:busy = 0 }} else {{ [Console]::Error.WriteLine('ERROR: Access is denied.') }} }}
 function Remove-ItemProperty {{ }}
 function Get-LocalGroupMember {{ param($SID) if ($SID -like '*-545') {{ 'member' }} }}
 function Test-Path {{ $true }}
@@ -408,10 +409,19 @@ def test_undo_waits_until_windows_lets_go_of_the_accounts_profile(tmp_path):
 
 
 @pytest.mark.skipif(not WIN, reason="PowerShell")
-def test_undo_unloads_the_settings_that_windows_keeps_open_after_the_last_program_ended(tmp_path):
+def test_undo_restarts_the_profile_service_when_that_keeps_the_accounts_files_open(tmp_path):
     r, did = pretend(tmp_path, "undo", left=0, busy=9999, held=False)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert did.index(r"reg unload HKU\S-1_Classes") < did.index(r"reg unload HKU\S-1") < did.index("remove profile")
+    after = did[did.index("restart ProfSvc"):]
+    assert after.index(r"reg unload HKU\S-1_Classes") < after.index(r"reg unload HKU\S-1") < after.index("remove profile")
+    assert did.count("restart ProfSvc") == 1  # one restart lets go of both accounts
+
+
+@pytest.mark.skipif(not WIN, reason="PowerShell")
+def test_undo_leaves_the_profile_service_alone_when_windows_lets_go_by_itself(tmp_path):
+    r, did = pretend(tmp_path, "undo", left=0, busy=2)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not [x for x in did if x.startswith(("restart", "reg"))]
 
 
 @pytest.mark.skipif(not WIN, reason="PowerShell")

@@ -28,17 +28,23 @@ function Close-Ours([string]$name) {
     }
     throw "Something that runs as $name is still running and could not be ended. Restart the computer and try again"
 }
-# Windows keeps the settings of an account that ran a task loaded, also long after its last program ended,
-# and then its folder can't go. It refuses to unload what a program still has open.
-function Close-Settings([string]$sid) {
-    $ErrorActionPreference = 'Continue' # what reg.exe says must not end this script
-    foreach ($key in "HKU\${sid}_Classes", "HKU\$sid") { reg.exe unload $key 2>&1 | Out-Null }
+# After an account ran a task, Windows' own profile service keeps its settings loaded, also long after the last
+# program ended, and then its folder can't go. A restart of that service lets go of them. It doesn't unload
+# what a program still has open, and the profiles of everyone who is signed in stay as they are.
+function Close-Settings {
+    $ErrorActionPreference = 'Continue' # what can't be let go must not end this script
+    try { Restart-Service ProfSvc -Force -ErrorAction Stop } catch { return }
+    foreach ($n in $names) {
+        $u = Get-LocalUser -Name $n -ErrorAction SilentlyContinue
+        if ($u) { foreach ($key in "HKU\$($u.SID.Value)_Classes", "HKU\$($u.SID.Value)") { reg.exe unload $key 2>&1 | Out-Null } }
+    }
 }
+$closed = $false
 function Remove-Profile([string]$name, [string]$sid) {
     for ($i = 0; $i -lt 60; $i++) {
-        Close-Settings $sid
         try { Get-CimInstance Win32_UserProfile -Filter "SID='$sid'" | Remove-CimInstance -ErrorAction Stop; return }
         catch { $why = $_.Exception.Message; Start-Sleep -Milliseconds 500 }
+        if ($i -ge 6 -and -not $script:closed) { $script:closed = $true; Close-Settings }
     }
     throw "Windows still uses the files of ${name}: $why Restart the computer and try again"
 }
