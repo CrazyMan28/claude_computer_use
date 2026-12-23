@@ -391,7 +391,7 @@ def test_grok_gets_hub_tools_with_its_own_name_and_never_more(rig, monkeypatch):
         with pytest.raises(coremod.CoreError):
             rig.call(g, tool, {})
     rig.turn_off("phone")
-    with pytest.raises(coremod.CoreError, match="off|closed"):
+    with pytest.raises(coremod.CoreError, match="let in"):
         rig.call(g, "agent_list", {})
 
 
@@ -706,7 +706,7 @@ def test_no_phone_pairing_while_grok_can_reach_us(rig, monkeypatch):
     monkeypatch.setattr(access, "get_remote", lambda: rig)
     access.check_pairing()
     on(rig)
-    with pytest.raises(coremod.CoreError, match="Internet access is open"):
+    with pytest.raises(coremod.CoreError, match="Grok bot can reach your computer now"):
         access.check_pairing()
 
 

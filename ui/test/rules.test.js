@@ -324,12 +324,27 @@ test('the one choice shows as waiting too, also after a reload', () => {
   assert.equal(r.marks(s).has('level:claude-code'), false, 'it would still be mixed');
 });
 
-test('what one connection may do about messages, in one sentence', () => {
-  const s = full();
-  assert.equal(r.sentence(s, 'claude-code'), 'Claude Code may message Codex (work) without asking you.');
+test('whom one connection may message now, in one sentence', () => {
+  const s = full(), say = (id = 'claude-code') => r.sentence(s, id, 1000);
+  assert.equal(say(), "Claude Code can't message anyone.", 'the rule is there, but Codex (work) is off');
+  s.hub.agents['codex-1'].enabled = true;
+  assert.equal(say(), 'Claude Code may message Codex (work) without asking you.');
   s.hub.pairs['claude-code>forge'] = 'ask'; s.hub.pairs['claude-code>claude'] = 'ask';
-  assert.equal(r.sentence(s, 'claude-code'), 'Claude Code may message Codex (work) without asking you, and asks you before each message to another Claude Code and Forge.');
-  assert.equal(r.sentence(s, 'forge'), "Forge can't message anyone.");
+  assert.equal(say(), 'Claude Code may message Codex (work) without asking you, and asks you before each message to another Claude Code and Forge.');
+  assert.equal(r.longestSentence(s, 1000), say());
+  assert.equal(say('forge'), "Forge isn't on this computer, so it can't message anyone now.");
+  assert.equal(say('grok'), "Grok bot can't come in, so it can't message anyone now.");
+  s.clients['claude-code'].enabled = false;
+  assert.equal(say(), "Claude Code is paused, so it can't message anyone now.");
+  s.hub.enabled = false;
+  assert.equal(say(), 'Messages between agents are off, so nobody can message anyone now.');
+  s.locked = true;
+  assert.equal(say(), 'Everything is stopped, so nobody can message anyone now.');
+});
+
+test('one word for a few rules', () => {
+  const of = (...modes) => r.together(modes.map((mode) => ({ mode })));
+  assert.deepEqual([of(), of('ask'), of('ask', 'ask'), of('ask', 'off')], [null, 'ask', 'ask', 'mix']);
 });
 
 test('what Setup says about a tool', () => {

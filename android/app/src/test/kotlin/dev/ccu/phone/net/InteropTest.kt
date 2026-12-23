@@ -232,7 +232,7 @@ class InteropTest {
 
     @Test fun `the page can allow connecting and sign Grok out, with or without a body`() = runBlocking {
         val phone = first()
-        assertEquals("Open internet access first", (Json.parse(phone.api.call("POST", "/v1/remote/pairing").text) as Map<*, *>)["error"])
+        assertEquals("Let Grok bot in first", (Json.parse(phone.api.call("POST", "/v1/remote/pairing").text) as Map<*, *>)["error"])
         pc("do" to "open_remote")
         for (body in listOf(null, "{}")) assertEquals(200, phone.api.call("POST", "/v1/remote/pairing", body).status)
         assertEquals(true, pc("do" to "remote_state")["pairing"])

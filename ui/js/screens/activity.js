@@ -11,6 +11,8 @@ const FEW = 3;
 
 export default function activity(c) {
   const a = c.s.audit, all = filterLog(c.st, a?.entries || [], '', 'all'), shown = filterLog(c.st, all, c.ui.query, c.ui.show), { now, finished } = splitRuns(c.st.runs), waits = c.waiting.length;
+  // New ones come in at the top, so two that look the same are counted from the bottom: a row that is there keeps its name, and the focus.
+  const same = new Map(), names = new Map([...shown].reverse().map((e) => { const x = `${e.ts}-${e.client}-${e.tool}`, n = same.get(x) || 0; same.set(x, n + 1); return [e, `${x}-${n}`]; }));
   const days = Map.groupBy(shown, (e) => { const t = toSeconds(e.ts); return t === null ? 'No date' : day(t, c.now); });
   if (a?.entries && !all.length && !waits && !now.length && !finished.length) return h('section', { class: 'calm none' }, icon('activity'), h('h2', { class: 'big0' }, 'Nothing has happened yet'), h('p', { class: 'lead' }, 'Messages, approvals and changes show up here.'));
   const live = now.filter((r) => r.status !== 'awaiting_approval');
@@ -22,7 +24,7 @@ export default function activity(c) {
         seg({ label: 'Show', value: c.ui.show, options: [['all', 'All'], ['allowed', 'Went ahead'], ['denied', 'Denied']], pick: (show) => c.set({ show }) })),
       a?.error && h('p', { class: 'note bad', role: 'status' }, text(a.error)), !a && h('p', { class: 'note', role: 'status' }, 'Reading what happened'),
       a?.entries && !shown.length && h('p', { class: 'ab', key: 'none', role: 'status' }, all.length ? 'Nothing matches. Try another word.' : 'Nothing has happened yet.'),
-      [...days].map(([d, list]) => h('section', { class: 'day', key: d, 'aria-label': d }, h('h3', {}, d), h('div', { class: 'rows' }, list.map((e, i) => entry(c, e, `${e.ts}-${e.client}-${e.tool}-${i}`)))))));
+      [...days].map(([d, list]) => h('section', { class: 'day', key: d, 'aria-label': d }, h('h3', {}, d), h('div', { class: 'rows' }, list.map((e) => entry(c, e, names.get(e))))))));
 }
 
 export function finished(c) {

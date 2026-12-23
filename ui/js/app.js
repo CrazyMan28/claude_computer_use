@@ -11,7 +11,7 @@ import agent, { about as aboutAgent, more } from './screens/agent.js';
 import agents from './screens/agents.js';
 import approvals from './screens/approvals.js';
 import home from './screens/home.js';
-import { codeShows, keepCode } from './screens/phones.js';
+import { codeShows, keepCode, noteCode } from './screens/phones.js';
 import run, { runTitle } from './screens/run.js';
 import settings, { PARTS } from './screens/settings.js';
 import setup from './screens/setup.js';
@@ -31,6 +31,7 @@ function start(root, ccu) {
   const s = createStore(ccu), pages = PAGES[s.platform], first = Object.keys(pages)[0];
   const ui = { screen: first, id: null, part: null, way: 'sway', sheet: null, sel: null, minutes: 60, level: 'look', screenMinutes: 5, kept: [], news: '', fresh: new Set(), query: '', show: 'all', pair: null, codes: 0, patch: null, said: '', copied: null, pressing: null, shut: null, starting: null, install: null, installing: null, login: null, isolating: null, later: false, picked: null, folder: null };
   let queued = false, theirs = false, opened = 0, ticks = 0, wish = null, unsay = null, drawn = null, known = null, hush = null, held = null, after = null, leaving = false, begun = false;
+  const spots = new Map(); // how far each page was scrolled
   document.documentElement.classList.add(s.platform === 'phone' ? 'ph' : 'dk');
 
   const c = {
@@ -93,6 +94,7 @@ function start(root, ccu) {
       const out = root.querySelector('.output'), follow = !out || out.scrollHeight - out.scrollTop - out.clientHeight < 60;
       if (s.state) { news(); if (ui.sheet?.kind === 'waits') ui.kept = [...ui.kept, ...c.waiting.filter((r) => !ui.kept.some((k) => k.id === r.id))]; }
       const pairing = !c.phone && (ui.screen === 'setup' || (ui.screen === 'settings' && ui.id === 'phones'));
+      if (pairing) noteCode(c);
       cover(Boolean(s.state) && ((pairing && codeShows(c)) || forgeShows(c)));
       patch(root, shell(c));
       if (was && moved(was)) hold(500);
@@ -184,8 +186,12 @@ function start(root, ccu) {
     draw(true);
     if (start) return;
     scrollTo(0, 0);
-    queueMicrotask(() => root.querySelector('main')?.focus({ preventScroll: true }));
+    const back = ui.way === 'bk' && spots.get(page0());
+    queueMicrotask(() => { root.querySelector('main')?.focus({ preventScroll: true }); if (back) scrollTo(0, back); });
   }
+
+  const page0 = () => [ui.screen, ui.id, ui.part].join('/');
+  addEventListener('scroll', () => { if (location.hash === drawn) spots.set(page0(), scrollY); }, { passive: true });
 
   function load() {
     if (ui.screen === 'activity') { if (ui.id && ui.id !== 'finished') s.readOutput(ui.id); else s.readAudit(); }
@@ -200,7 +206,7 @@ function start(root, ccu) {
   s.watch(() => { begin(); draw(); });
   s.sent = () => { if (!c.phone && ui.screen !== 'setup') c.say('Sent to your phone. Approve it there.'); };
   s.listen();
-  ccu.onEvent((e) => { if (e?.type === 'changed' && !(ui.screen === 'activity' && ui.id)) load(); else if (e?.type === 'page' && /^[a-z]+$/.test(e.name)) location.hash = `#${e.name}`; });
+  ccu.onEvent((e) => { if (e?.type === 'changed' && !(ui.screen === 'activity' && ui.id)) load(); else if (e?.type === 'page' && e.name === 'waits') { if (c.waiting.length) c.open({ kind: 'waits' }); else location.hash = '#home'; } else if (e?.type === 'page' && /^[a-z]+$/.test(e.name)) location.hash = `#${e.name}`; });
   addEventListener('hashchange', () => route(false));
   // A row with a switch is easier to hit than the switch alone.
   if (c.phone) root.addEventListener('click', (e) => {
@@ -233,7 +239,7 @@ function start(root, ccu) {
   function begin() {
     if (begun || !s.state) return;
     begun = true;
-    if (!c.phone && missing(s.state).includes('phone') && !s.state.locked && ['', '#home', '#phones'].includes(location.hash)) location.replace('#setup');
+    if (!c.phone && missing(s.state).includes('phone') && !s.state.locked && ['', '#home', '#phones'].includes(location.hash)) { history.replaceState(null, '', '#setup'); route(true); }
     document.title = `${title(c).name} - ccu`;
   }
 }
@@ -296,11 +302,12 @@ const calm = (title, about, ...more) => h('section', { class: 'calm', role: 'sta
 /** `ticks`: its time left counts down, and nobody wants every second read out. */
 const bar = (key, tone, mark, title, about, act, ticks) => h('section', { class: `bar ${tone}`, key, ...(ticks ? { 'aria-label': title } : { role: 'status' }) }, icon(mark), h('p', { class: 'tx' }, h('b', {}, title), about && h('span', { class: 'sb' }, about)), act && h('div', { class: 'acts' }, act));
 
+const problem = (c) => c.s.error && bar('error', 'bad', 'bad', 'ccu reported a problem', text(c.s.error), btn('Try again', () => c.s.refresh()));
 /** What holds everywhere: ccu can't be reached, it is stopped, or Grok can come in. */
 function bars(c) {
   const out = [], s = c.st, unlocking = c.pending('lock');
   if (c.offline) { const d = down(c); out.push(bar('down', 'bad', 'bad', d.title, [text(d.about), ` This is how things were at ${clock(c.s.seen, c.now)}.`, d.problem], d.acts)); }
-  if (c.s.error) out.push(bar('error', 'bad', 'bad', 'ccu reported a problem', text(c.s.error), btn('Try again', () => c.s.refresh())));
+  out.push(problem(c));
   if (!c.phone && !c.offline && c.ui.install?.need === 'update') out.push(bar('update', '', 'settings', `ccu can be updated to ${c.ui.install.offer}`, ['Agents stop while it updates.', failed(c)], btn(c.ui.installing === true ? 'Updating' : 'Update', () => install(c), { disabled: c.ui.installing === true })));
   if (s.locked) out.push(bar('locked', 'bad', 'stop', 'Everything is stopped', 'Nobody can message or use anything until you unlock ccu with your phone.', btn(unlocking ? 'Waiting for your phone' : 'Ask my phone', () => c.s.change('lock', { op: 'unlock' }), { cls: 'y', disabled: c.offline || Boolean(unlocking) })));
   out.push(access(c));
@@ -309,11 +316,11 @@ function bars(c) {
 
 /** Grok's open access, on every page that doesn't show it anyway, with the way to close it. What was closed here keeps its place until the page changes. */
 function access(c) {
-  const { remote, screen } = c.st, at = c.ui.screen === 'agents' && c.ui.id === 'grok', on = screen?.on ? 'screen' : remote?.on ? 'remote' : null, key = at ? null : on || c.ui.shut;
+  const { remote, screen } = c.st, at = c.ui.screen === 'agents' && c.ui.id === 'grok', on = screen?.on ? 'screen' : remote?.on ? 'remote' : null, key = at ? null : on || c.ui.shut?.key;
   if (!key) return null;
-  const words = !on ? (key === 'screen' ? 'Screen access is closed' : 'Internet access is closed') : key === 'remote' ? 'Internet access is open' : screen.level === 'control' ? `Grok bot can click and type on ${c.phone ? 'your' : 'this'} computer` : 'Grok bot can see your screen';
+  const words = !on ? h('span', { class: 'says', 'data-room': c.ui.shut.was }, h('span', {}, key === 'screen' ? 'Screen access is closed' : 'Grok bot is shut out')) : key === 'remote' ? 'Grok bot can reach your computer' : screen.level === 'control' ? `Grok bot can click and type on ${c.phone ? 'your' : 'this'} computer` : 'Grok bot can see your screen';
   return bar(`open-${key}`, on === 'screen' ? 'warn' : '', key === 'screen' ? 'bad' : 'net', words, on ? [timeLeft(c.st[key].until, c.now), remote?.problem && ['. ', text(remote.problem)]] : 'You closed it.',
-    btn(on ? 'Close now' : 'Closed', async () => { const r = await c.s.ask(key, 'POST', `/v1/${key}`, { on: false }); if (r?.ok) c.set({ shut: key }); }, { disabled: !on || c.offline || c.s.busy.has(key) }), true);
+    btn(on ? 'Close now' : 'Closed', async () => { const r = await c.s.ask(key, 'POST', `/v1/${key}`, { on: false }); if (r?.ok) c.set({ shut: { key, was: words } }); }, { disabled: !on || c.offline || c.s.busy.has(key) }), true);
 }
 
 /** The name of a page, one line about it, and the page it belongs to. */
@@ -321,8 +328,8 @@ function title(c) {
   const { screen, id, part } = c.ui, [name, about] = c.phone ? PAGES.phone[screen] : PAGES.desktop[screen];
   if (screen === 'agents' && id) {
     const who = c.st ? whoName(c.st, id) : name;
-    if (part === 'more') return { name: 'More rules', about: `For ${who}. Most people never need these.`, back: [`#agents/${enc(id)}`, who] };
-    return { name: who, about: c.st && aboutAgent(c, id), back: c.phone && ['#agents', name] };
+    if (part === 'more') return { name: 'More settings', about: `For ${who}. Most people never need these.`, back: [`#agents/${enc(id)}`, who] };
+    return { name: who, about: c.st && !(c.phone && c.offline) && aboutAgent(c, id), back: c.phone && ['#agents', name] };
   }
   if (screen === 'activity' && id) return { name: id === 'finished' ? 'Finished work' : c.st ? runTitle(c) : name, back: ['#activity', name] };
   if (screen === 'settings' && Object.hasOwn(PARTS, id ?? '')) return { name: PARTS[id].name, about: PARTS[id].about, back: ['#settings', name] };
@@ -343,7 +350,8 @@ function content(c) {
     return calm('Everything is stopped', 'Nobody can message or use anything. Your rules are saved and count again once you unlock.', btn(p ? 'Waiting for your fingerprint' : 'Unlock', () => (p ? c.waits('lock', p) : c.s.change('lock', { op: 'unlock' })), { cls: 'y wide', disabled: c.s.busy.has('lock') }));
   }
   const view = { home, setup, approvals, settings, agents: id ? (part === 'more' ? more : agent) : agents, activity: !id ? activity : id === 'finished' ? finished : run }[screen];
-  return view(c);
+  // The unlocking itself waits here, so what it is about stays above it.
+  return [c.phone && c.st.locked && bar('locked', 'bad', 'stop', 'Everything is stopped', 'Nobody can message or use anything until you unlock it.'), view(c)];
 }
 
 /** What ended or went wrong, over the page instead of in it. In a sheet it is said there. */
@@ -366,7 +374,7 @@ function shell(c) {
   c.s.notes.forEach((n) => { n.here = false; });
   const over = c.st || c.ui.sheet?.kind === 'stop' ? sheets(c) : null;
   if (c.ui.sheet && c.st && !over) queueMicrotask(() => c.close()); // what it was about is gone
-  const stop = h('button', { class: c.phone ? 'ic' : 'nav stop', id: 'stop', key: 'stop', 'aria-label': 'Stop everything', on: { click: () => c.open({ kind: 'stop' }) } }, icon('stop'), h('span', {}, 'Stop', h('span', { class: 'rest' }, ' everything')));
+  const stop = h('button', { class: c.phone ? 'ic' : 'nav stop', id: 'stop', key: 'stop', 'aria-label': c.phone ? 'Stop all' : 'Stop everything', on: { click: () => c.open({ kind: 'stop' }) } }, icon('stop'), h('span', {}, c.phone ? 'Stop all' : ['Stop', h('span', { class: 'rest' }, ' everything')]));
   const link = (href, key, words, here, extra, mark, within) => h('a', { href, class: c.phone ? null : 'nav', 'aria-current': here ? 'page' : within ? 'true' : null, key }, mark, h('span', {}, words), extra);
   return [
     h('a', { class: 'skip', href: '#main', key: 'skip', on: { click: (e) => { e.preventDefault(); document.querySelector('main').focus(); } } }, 'Skip to content'),
@@ -374,8 +382,8 @@ function shell(c) {
     h('main', { id: 'main', tabindex: '-1', class: [locked && 'halt', wizard && 'wiz'].filter(Boolean).join(' ') || null, key: `${screen}/${id || ''}/${part || ''}` },
       !wizard && h('div', { class: 'top' }, t.back && h('a', { class: 'back', href: t.back[0], key: 'back' }, icon('back', true), t.back[1]),
         h('header', { class: 'head' }, h('div', {}, h('h1', {}, t.name), t.about && h('p', {}, t.about)), c.phone && !locked && stop)),
-      h('div', { class: `pg ${c.ui.way}` }, c.st && !(c.phone && c.offline) && !wizard && (c.phone ? !locked && access(c) : bars(c)), content(c))),
-    wizard && h('div', { class: 'out', key: 'out' }, btn('Do this later', () => { location.hash = '#home'; }), stop),
+      h('div', { class: `pg ${c.ui.way}` }, wizard ? h('div', { class: 'wbars', key: 'bars' }, bars(c)) : c.st && !(c.phone && c.offline) && (c.phone ? [problem(c), !locked && access(c)] : bars(c)), content(c))),
+    wizard && h('div', { class: 'out', key: 'out' }, missing(c.st).length > 0 && btn('Do this later', () => { location.hash = '#home'; }), stop),
     c.phone && h('nav', { class: 'dock', 'aria-label': 'Pages', key: 'dock', 'data-at': screen }, menu(c, link)),
     h('p', { class: 'sr', role: 'status', id: 'news', key: 'news' }, c.ui.news),
     over, notice(c),

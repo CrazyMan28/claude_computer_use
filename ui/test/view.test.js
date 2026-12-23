@@ -57,7 +57,7 @@ test('request titles for what the shared list has no example of', () => {
   assert.equal(t('agent_send', 'claude-code', 'codex-1'), 'Claude Code wants to message Codex (work)');
   assert.equal(t('agent_send', 'grok', 'codex-1', { raw: raw({ limits: { labels: { 'codex-1': 'Old name' } } }) }), 'Grok bot wants to message Old name', 'what gets signed, also after a rename');
   assert.equal(t('tool', 'claude-code', 'constructor'), 'Claude Code wants to use the tool constructor');
-  assert.equal(t('hook_on', 'desktop', 'x\u202E'), 'Install a hook in x[U+202E]');
+  assert.equal(t('hook_on', 'desktop', 'x\u202E'), 'Turn on a hook in x[U+202E]');
   assert.equal(t('brand_new', 'grok', 'claude'), 'Grok bot asks for brand_new');
   assert.equal(t('change', 'desktop', 'pair_set'), 'Change your rules');
   assert.equal(t('change', 'desktop', 'limits', { raw: raw({ message: `Let ${'x'.repeat(500)}`, limits: { changes: 1 } }) }).length, 201);

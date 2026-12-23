@@ -24,9 +24,9 @@ const press = (name) => (page) => button(page, name).first().click();
 const tap = (key) => (page) => rule(page, key).click();
 /** What opens over the pages: on the computer, then on the phone. */
 const SHEETS = [['home', 'kinds', press('Show what is waiting')], ['home', 'quiet', press('Stop everything')], ['agents/claude-code', 'quiet', tap('pair:claude-code>codex-1')], ['agents/claude-code', 'quiet', tap('tier:claude-code:control')], ['agents/claude-code', 'quiet', (p) => p.locator('#mine-claude').click()],
-  ['agents/codex', 'quiet', (p) => p.locator('#add-agent').click()], ['agents/codex', 'hookoff', (p) => sw(p, 'Incoming messages in Codex').click()], ['agents/grok', 'closed', (p) => sw(p, 'Internet access').click()], ['agents/grok', 'closed', (p) => sw(p, 'Your screen').click()], ['agents/grok', 'on', (p) => p.locator('#signin').click()],
+  ['agents/codex', 'quiet', (p) => p.locator('#add-agent').click()], ['agents/codex', 'hookoff', (p) => sw(p, 'Incoming messages in Codex').click()], ['agents/grok', 'closed', (p) => sw(p, 'Let Grok bot in').click()], ['agents/grok', 'closed', (p) => sw(p, 'Your screen').click()], ['agents/grok', 'on', (p) => p.locator('#signin').click()],
   ['activity/run_done', 'quiet', press('See the changes')]];
-const PHONE_SHEETS = [['approvals', 'quiet', press('Stop everything')], ['agents/claude-code', 'quiet', tap('pair:claude-code>codex-1')], ['agents/claude-code', 'quiet', tap('tier:claude-code:control')], ['agents/grok', 'closed', (p) => sw(p, 'Internet access').click()], ['agents/grok', 'closed', (p) => sw(p, 'Your screen').click()]];
+const PHONE_SHEETS = [['approvals', 'quiet', press('Stop all')], ['agents/claude-code', 'quiet', tap('pair:claude-code>codex-1')], ['agents/claude-code', 'quiet', tap('tier:claude-code:control')], ['agents/grok', 'closed', (p) => sw(p, 'Let Grok bot in').click()], ['agents/grok', 'closed', (p) => sw(p, 'Your screen').click()]];
 const show = async (page, [at, s, act], how = open) => { await how(page, at, s); await act(page); await expect(sheet(page)).toBeVisible(); await page.waitForTimeout(350); };
 
 for (const width of [640, 900, 1280, 1440]) {

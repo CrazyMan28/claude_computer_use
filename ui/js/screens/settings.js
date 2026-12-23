@@ -13,7 +13,7 @@ export const PARTS = {
   folders: { name: 'Folders agents may work in', about: 'Claude Code and Codex get their own copy of the last commit. Forge works in the real folder.', view: folders, now: (c) => Object.entries(c.st.hub?.projects || {}).filter(([, p]) => p.enabled).map(([n]) => visible(n)).join(', ') || 'None yet' },
   limits: { name: 'Messages and limits', about: 'An agent stops by itself when its time is up.', view: limits, now: (c) => { const v = c.st.hub; return !v ? 'Needs a newer ccu' : !v.enabled ? 'Messages between agents are off' : `${v.limits.runs} at the same time, ${hm(v.limits.minutes * 60)} each`; } },
   protection: { name: 'Protection', about: 'Keeps the agents ccu starts out of your own files.', view: protection, now: (c) => (c.st.hub?.isolated ? 'Agents have an account of their own' : c.st.hub?.reduced_protection ? 'Reduced. Agents can reach your files' : 'Not set up yet') },
-  tools: { name: 'Tools on this computer', about: 'What ccu found, and what it can install.', view: tools, now: (c) => { const n = wrong(c).length; return !c.s.setup ? 'Looking' : n ? `${n} need${n === 1 ? 's' : ''} something` : 'All good'; } },
+  tools: { name: 'Tools on this computer', about: 'What ccu found, and what it can install.', view: tools, now: (c) => { const n = wrong(c).length; return !c.s.setup ? 'Looking' : c.s.setup.error ? "Can't be read right now" : n ? `${n} need${n === 1 ? 's' : ''} something` : 'All good'; } },
   app: { name: 'This app', about: 'Closing the window keeps it running next to the clock.', view: app, now: (c) => ['ccu ', text(c.st.computer.version || 'version unknown')] },
 };
 
@@ -61,7 +61,7 @@ function limits(c) {
 
 /** Windows asks for its own permission. Then a window opens to sign in. */
 export const isolating = (c) => c.ui.isolating && typeof c.ui.isolating !== 'object';
-export const isolateButton = (c, words = 'Set it up', agent) => btn(isolating(c) ? 'Waiting for the window that opened' : words, () => c.isolate(agent), { cls: 'y', key: agent || 'all', disabled: c.offline || isolating(c) });
+export const isolateButton = (c, words = 'Set it up', agent) => btn(isolating(c) && c.ui.isolating === (agent || true) ? 'Waiting for the window that opened' : words, () => c.isolate(agent), { cls: 'y', key: agent || 'all', disabled: c.offline || isolating(c) });
 export const isolateProblem = (c) => typeof c.ui.isolating?.problem === 'string' && note('isolate', 'bad', text(c.ui.isolating.problem));
 export const agentName = (c, a) => (a === 'claude' ? 'Claude Code' : nameOf(c.st, a));
 
@@ -69,9 +69,9 @@ function protection(c) {
   const v = c.st.hub, todo = toSignIn(c.st);
   if (!v) return h('p', { class: 'lead' }, OLD);
   return [h('div', { class: 'rows', key: 'rows' },
-    row({ key: 'own', title: 'An account of their own', sub: v.isolated ? "On. Claude Code and Codex can't reach your files" : `${WINDOWS ? 'Windows' : 'Your computer'} asks you once. Agents can't start before this` }, !v.isolated && isolateButton(c)),
+    row({ key: 'own', title: 'An account of their own', sub: v.isolated ? "On. Claude Code and Codex can't reach your files" : `${WINDOWS ? 'Windows' : 'Your computer'} asks you once. ${v.reduced_protection ? 'Reduced protection is on instead' : "Agents can't start before this"}` }, !v.isolated && isolateButton(c)),
     v.isolated && todo.map((a) => row({ key: a, title: `Sign in to ${agentName(c, a)}`, sub: 'It uses this account, not the one you use' }, isolateButton(c, 'Sign in', a))),
-    row({ key: 'reduced', title: 'Reduced protection', sub: v.isolated ? 'You don\'t need this' : "Agents would work as you, and could read or change all your files and ccu's settings" }, toggle(c, { key: 'reduced', label: 'Reduced protection', on: v.reduced_protection, flip: (on) => c.s.change('reduced', { op: 'reduced_protection', on }) }))),
+    (!v.isolated || v.reduced_protection) && row({ key: 'reduced', title: 'Reduced protection', sub: v.isolated ? "You don't need this any more" : "Agents would work as you, and could read or change all your files and ccu's settings" }, toggle(c, { key: 'reduced', label: 'Reduced protection', on: v.reduced_protection, flip: (on) => c.s.change('reduced', { op: 'reduced_protection', on }) }))),
   isolateProblem(c), h('p', { class: 'ab', key: 'forge' }, 'Forge always works as you, in your real folders.')];
 }
 export const WINDOWS = /^Win/.test(navigator.platform);

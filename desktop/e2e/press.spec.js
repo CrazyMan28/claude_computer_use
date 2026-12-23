@@ -93,7 +93,7 @@ test('leaving a sheet before its answer never stops the page', async ({ page }) 
 test('a stop that failed is always said, also after its sheet was closed', async ({ page }) => {
   await phone(page, 'agents');
   await slow(page, 500);
-  await button(page, 'Stop everything').click();
+  await button(page, 'Stop all').click();
   await page.waitForTimeout(400);
   await dev(page, () => { ccuDev.down = 'no_answer'; });
   await button(sheet(page), 'Stop everything now').click();

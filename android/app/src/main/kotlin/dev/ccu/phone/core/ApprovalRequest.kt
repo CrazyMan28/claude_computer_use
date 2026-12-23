@@ -14,11 +14,11 @@ enum class Kind(val wire: String, val label: String) {
     AGENT_ASK("agent_ask", "Needs your OK"),
     AGENT_MESSAGE("agent_message", "Message"),
     WINDOW_TOOL("window_tool", "Your own window"),
-    HOOK_ON("hook_on", "Hook"),
-    HOOK_OFF("hook_off", "Hook"),
+    HOOK_ON("hook_on", "Setting"),
+    HOOK_OFF("hook_off", "Setting"),
     PAIR_PHONE("pair_phone", "New phone"),
     REMOVE_PHONE("remove_phone", "Remove a phone"),
-    REMOTE_ON("remote_on", "Internet access"),
+    REMOTE_ON("remote_on", "Grok bot's way in"),
     SCREEN_ON("screen_on", "Screen access"),
     GROK_SIGN_IN("grok_sign_in", "Sign in");
 

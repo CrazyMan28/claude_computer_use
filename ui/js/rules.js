@@ -1,7 +1,7 @@
 // Who may do what, read from the state. The server decides; this only finds the
 // rule, the choices that exist for it, and the request that waits to change it.
 
-import { commandIn, hm, HOOK, nameOf, obj, opsOf, own, OWN_WINDOW, partyTo, preview, TIER, toName, toSeconds, visible, whoName } from './view.js';
+import { Cap, commandIn, hm, HOOK, nameOf, obj, opsOf, own, OWN_WINDOW, partyTo, preview, TIER, toName, toSeconds, visible, whoName } from './view.js';
 
 export const MODES = ['off', 'ask', 'allow'];
 const isMode = (m) => (m === 'ask' || m === 'allow' ? m : 'off');
@@ -113,8 +113,10 @@ export function switchView({ on, pending, blocked, offline, busy }) {
 // ---- every rule of one connection, ready to show and to change
 
 /** `says` has the choices that exist, each with what it means. `why` is why the rule doesn't count right now,
- * and `room` the longest that can say, for rules that a hook on the same page can switch off. */
-const rule = (key, title, about, mode, says, op, why = '', to = '', room = '') => ({ key, title, about, mode, says, modes: Object.keys(says), op, why, to, room });
+ * and `room` the longest that can say, for rules that a hook on the same page can switch off. `needs` is that hook, if it is off. */
+const rule = (key, title, about, mode, says, op, why = '', to = '', room = '', needs = null) => ({ key, title, about, mode, says, modes: Object.keys(says), op, why, to, room, needs });
+/** The receiver as the name of a row. The label that the owner gave it stays as it was written. */
+const rowName = (s, to, b) => (to === nameOf(s, b) ? to : Cap(to));
 const each = (modes, says) => Object.fromEntries(modes.map((m) => [m, says[m]]));
 const MESSAGE = { off: "It can't send any", ask: 'You approve each message on your phone', allow: 'It goes ahead without asking you' };
 const USE = { off: "It can't do this", ask: 'You approve each time on your phone', allow: 'It goes ahead without asking you' };
@@ -123,8 +125,8 @@ const FILES = { ...USE, allow: 'ccu lets it go ahead' };
 
 function pairRule(s, a, b) {
   const to = toName(s, a, b);
-  return rule(`pair:${a}>${b}`, `Message ${to}`, s.hub.agents[b]?.kind === 'forge' ? 'Forge works in your real folder' : 'ccu starts it on a copy of your folder',
-    pairMode(s, a, b), each(modesFor(a), MESSAGE), (mode) => ({ op: 'pair_set', caller: a, target: b, mode }), idle(s, b), to);
+  return { ...rule(`pair:${a}>${b}`, `Message ${to}`, s.hub.agents[b]?.kind === 'forge' ? 'Forge works in your real folder' : 'ccu starts it on a copy of your folder',
+    pairMode(s, a, b), each(modesFor(a), MESSAGE), (mode) => ({ op: 'pair_set', caller: a, target: b, mode }), idle(s, b), to), name: rowName(s, to, b) };
 }
 
 const HOOK_WHY = {
@@ -133,15 +135,16 @@ const HOOK_WHY = {
   unknown: (_, app) => `ccu can't read the settings of ${app}, so it can't tell whether this counts.`,
 };
 const hookRoom = (s, app, id) => HOOK_WHY.no(HOOK[id], whoName(s, app));
+const hookOff = (s, app, id) => (hookState(s, app, id) === 'no' ? { app, id } : null);
 const hookWhy = (s, app, id) => own(HOOK_WHY, hookState(s, app, id))?.(HOOK[id], whoName(s, app)) || '';
 
 function talkRule(s, a, b) {
   const to = partyTo(s, a, b), window = b.startsWith('@'), modes = talkModes(a, b);
-  return rule(`talk:${a}>${b}`, `Message ${to}`, window ? 'It shows up in the window you have open' : 'While both are working', talkMode(s, a, b), each(modes, MESSAGE),
-    (mode) => ({ op: 'talk_set', sender: a, receiver: b, mode }), !s.hub.enabled ? idle(s, '') : window ? hookWhy(s, b.slice(1), 'messages') : '', to, window ? hookRoom(s, b.slice(1), 'messages') : '');
+  return { ...rule(`talk:${a}>${b}`, `Message ${to}`, window ? 'It shows up in the window you have open' : 'While both are working', talkMode(s, a, b), each(modes, MESSAGE),
+    (mode) => ({ op: 'talk_set', sender: a, receiver: b, mode }), !s.hub.enabled ? idle(s, '') : window ? hookWhy(s, b.slice(1), 'messages') : '', to, window ? hookRoom(s, b.slice(1), 'messages') : '', window ? hookOff(s, b.slice(1), 'messages') : null), name: rowName(s, to, b) };
 }
 const tierRule = (s, who, t) => rule(`tier:${who}:${t}`, TIER[t].name, TIER[t].about, tierMode(s.clients[who], t), USE, (mode) => ({ op: 'client_rules', name: who, tiers: { [t]: toRule(mode) } }));
-const windowRule = (s, app, k) => rule(`window:${app}:${k}`, OWN_WINDOW[k].name, OWN_WINDOW[k].about, windowMode(s, app, k), FILES, (mode) => ({ op: 'window_rules', app, [k]: toRule(mode) }), hookWhy(s, app, 'check'), '', hookRoom(s, app, 'check'));
+const windowRule = (s, app, k) => rule(`window:${app}:${k}`, OWN_WINDOW[k].name, OWN_WINDOW[k].about, windowMode(s, app, k), FILES, (mode) => ({ op: 'window_rules', app, [k]: toRule(mode) }), hookWhy(s, app, 'check'), '', hookRoom(s, app, 'check'), hookOff(s, app, 'check'));
 
 const OPEN = ['claude-code', 'codex']; // the apps whose open windows can send and get messages
 export function rulesOf(s, who) {
@@ -158,6 +161,9 @@ export function moreRules(s, who) {
 
 /** The tools of one connection whose own rule isn't `mode`. */
 const odd = (client, mode) => Object.keys(obj(client.tools) || {}).filter((t) => !['default', mode].includes(toolMode(client, t)));
+
+/** One word for a few rules: what all of them are set to, or `mix`. */
+export const together = (list) => { const modes = new Set(list.map((x) => x.mode)); return modes.size > 1 ? 'mix' : [...modes][0] || null; };
 
 /** What everything one connection may do is set to: a mode, `mix`, or null where one choice for all of it makes no sense. */
 export function level(s, who, at = (x) => x.mode) {
@@ -181,9 +187,16 @@ export function levelOps(s, who, mode, waits = () => false) {
 }
 
 const list = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : l[0]);
-/** Whom one connection may message, as one sentence. */
-export function sentence(s, who) {
-  const name = whoName(s, who), to = (mode) => rulesOf(s, who).messages.filter((x) => x.mode === mode).map((x) => x.to), free = to('allow'), ask = to('ask');
+const AWAY = { Closed: "can't come in", 'Open, not signed in': "isn't signed in", 'Not found here': "isn't on this computer", 'Not connected': "isn't connected", Paused: 'is paused', 'Its key ran out': 'has a key that ran out' };
+/** The longest of these sentences, so the page can keep room for it. */
+export const longestSentence = (s, now) => callers(s).map((x) => sentence(s, x, now)).reduce((a, b) => (b.length > a.length ? b : a), '');
+/** Whom one connection may message, as one sentence. Only what counts right now. */
+export function sentence(s, who, now) {
+  const name = whoName(s, who), at = connection(s, who, now);
+  if (s.locked) return 'Everything is stopped, so nobody can message anyone now.';
+  if (s.hub && !s.hub.enabled) return 'Messages between agents are off, so nobody can message anyone now.';
+  if (!at.live) return `${name} ${own(AWAY, at.words) || "isn't connected"}, so it can't message anyone now.`;
+  const to = (mode) => rulesOf(s, who).messages.filter((x) => x.mode === mode && !x.why).map((x) => x.to), free = to('allow'), ask = to('ask');
   const words = [free.length && `may message ${list(free)} without asking you`, ask.length && `asks you before each message to ${list(ask)}`].filter(Boolean);
   return `${name} ${words.length ? words.join(', and ') : "can't message anyone"}.`;
 }

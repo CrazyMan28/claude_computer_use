@@ -2,12 +2,15 @@
 // message through. Only numbers and words come out of here.
 
 import { hm, nameOf, PartyName, toSeconds, whoName } from './view.js';
-import { callers, connection, rulesOf, targets } from './rules.js';
+import { callers, connection, hookState, rulesOf, targets } from './rules.js';
 
 const NODE = 58, STEP = 70, PAD = 16, SPREAD = 9;
 
 function doing(s, id, now) {
-  if (id.startsWith('@')) return 'You opened it';
+  if (id.startsWith('@') && !s.locked) {
+    const app = id.slice(1), open = s.windows.filter((w) => w.app === app).length;
+    return ['no', 'off'].includes(hookState(s, app, 'messages')) ? "Can't get messages yet" : open ? `${open} open now` : 'None is open now';
+  }
   const a = s.hub.agents[id], run = s.runs.find((r) => r.target === id && ['starting', 'working'].includes(r.status)), left = run && toSeconds(run.ends);
   if (s.locked) return 'Stopped';
   if (!a?.enabled) return 'Turned off';

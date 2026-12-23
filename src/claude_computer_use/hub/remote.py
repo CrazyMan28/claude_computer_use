@@ -32,7 +32,7 @@ SERVER_SEEN = 20
 WRONG_CODES, WRONG_WINDOW = 10, 300
 GRANT_TTL = 30 * 86400
 # The internet side only names what happened. The words are ours, so it can't put its own in the app.
-NOTES = {"flood": "Many wrong requests are coming from the internet. Nothing got in. Close internet access if you "
+NOTES = {"flood": "Many wrong requests are coming from the internet. Nothing got in. Shut Grok bot out if you "
                   "don't need it now",
          "replay": "An old Grok sign-in token was used again"}
 ODD = "The part of ccu that faces the internet reported a problem it has no name for"
@@ -165,7 +165,7 @@ class Remote:
         self._asked = rid = self.core.request(
             kind="remote_on", actor=actor, target="grok", ttl=600, limits={"minutes": minutes},
             on_done=lambda o: o == "approved" and self._later(lambda: self._open(minutes)),
-            message=f"Open ccu to the internet for {minutes} minutes so Grok can reach it. Grok still has to sign "
+            message=f"Let Grok reach ccu from the internet for {minutes} minutes. Grok still has to sign "
                     "in, and still has to ask you before each agent it starts. You can turn it off at any time.")
         return {"status": "awaiting_approval", "id": rid}
 
@@ -305,14 +305,14 @@ class Remote:
 
     def open_pairing(self) -> dict:
         if not self.on:
-            raise CoreError("Open internet access first")
+            raise CoreError("Let Grok bot in first")
         self._pairing_until = self.clock() + PAIRING_TTL
         self.core.notify()
         return {"status": "done"}
 
     def signin(self, code: str, client: str, callback: str, peer: str = "") -> str:
         if not self.on:
-            raise CoreError("internet access is closed")
+            raise CoreError("Grok bot isn't let in right now")
         now, home, net = self.clock(), home_of(peer), network_of(peer)
         self._signins = {k: v for k, v in self._signins.items() if v["until"] > now}
         mine = [k for k, v in self._signins.items() if v["net"] == net]
@@ -414,7 +414,7 @@ class Remote:
         from claude_computer_use.hub import service
 
         if not self.on:
-            raise CoreError("internet access is closed")
+            raise CoreError("Grok bot isn't let in right now")
         if not self.signed_in(grant):
             raise CoreError("not signed in")
         if tool not in service.ALL:

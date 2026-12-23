@@ -31,6 +31,7 @@ class BridgeRulesTest {
         for (body in listOf(mapOf("op" to "hub", "enabled" to true), mapOf("op" to "unlock"),
             mapOf("op" to "pair_set", "caller" to "grok", "target" to "codex-1", "mode" to "ask"),
             mapOf("op" to "talk_set", "sender" to "@codex", "receiver" to "@claude-code", "mode" to "off"),
+            mapOf("op" to "window_rules", "app" to "codex", "run" to "ask"), // the row "More settings" under an agent
             mapOf("op" to "client_rules", "name" to "grok", "tiers" to mapOf("read" to "deny"))))
             assertTrue("$body", BridgeRules.allows("POST", "/v1/change", body))
     }
@@ -51,7 +52,7 @@ class BridgeRulesTest {
     @Test fun `every other kind of change is refused`() {
         // What the computer knows beyond that, and what nobody knows.
         for (op in listOf("client_add", "client_remove", "agent_set", "agent_remove", "project_set", "project_remove",
-            "window_rules", "limits", "reduced_protection", "lock", "", "HUB", "hub ", "constructor"))
+            "limits", "reduced_protection", "lock", "", "HUB", "hub ", "constructor"))
             assertFalse(op, BridgeRules.allows("POST", "/v1/change", mapOf("op" to op, "name" to "x")))
         val hub = mapOf("op" to "hub", "enabled" to true)
         for (body in listOf(null, emptyMap<String, Any?>(), listOf(hub), "hub", mapOf("op" to null), mapOf("op" to listOf("hub")),

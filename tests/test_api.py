@@ -169,11 +169,11 @@ def test_a_code_made_earlier_does_not_pair_while_grok_can_reach_us(core, desk, d
     code = start_pairing(desk)["code"]
     monkeypatch.setattr(access.get_remote(), "_until", 9e12)
     r = pair(desk, dev, Phone(), code)
-    assert r.status_code == 400 and "Internet access is open" in r.json()["error"]
+    assert r.status_code == 400 and "Grok bot can reach your computer now" in r.json()["error"]
     monkeypatch.setattr(access.get_remote(), "_until", 0.0)
     rid = pair(desk, dev, Phone(), code).json()["request"]  # the code was not used up
     monkeypatch.setattr(access.get_remote(), "_until", 9e12)
-    with pytest.raises(coremod.CoreError, match="Internet access is open"):
+    with pytest.raises(coremod.CoreError, match="Grok bot can reach your computer now"):
         phone.approve(core, rid)
     assert len(core.registry.list()) == 1
 

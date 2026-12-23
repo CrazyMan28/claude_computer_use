@@ -1,6 +1,6 @@
 import { h } from '../dom.js';
-import { applyCommand, clock, diffLines, hm, isLive, nameOf, runWord, timeLeft, toSeconds, visible, whoName, whySaid } from '../view.js';
-import { btn, copyable, dot, group, note, quote, row, said, sheet, text } from '../parts.js';
+import { applyCommand, clock, diffLines, hm, isLive, nameOf, own, runWord, timeLeft, toSeconds, visible, whoName, whySaid } from '../view.js';
+import { btn, code, copyable, dot, group, note, quote, row, said, sheet, text } from '../parts.js';
 
 export const runTitle = (c) => { const r = c.st?.runs.find((x) => x.id === c.ui.id); return r ? `${nameOf(c.st, r.target)} on ${visible(r.project)}` : 'Not listed any more'; };
 
@@ -25,12 +25,12 @@ export default function run(c) {
 function changes(c, r) {
   const key = `patch:${r.id}`, off = c.offline || c.s.busy.has(key);
   const see = async () => { const a = await c.s.ask(key, 'POST', '/host/patch/read', { run: r.id }); if (a?.ok) c.open({ kind: 'diff', text: a.body.text, cut: a.body.cut }); };
-  const save = async () => { const a = await c.s.ask(key, 'POST', '/host/patch/save', { run: r.id, project: r.project }); if (a?.body.file) c.open({ kind: 'saved', file: a.body.file }); };
-  return row({ key: 'changes', title: `${r.changes} file${r.changes === 1 ? '' : 's'} changed`, sub: 'In its own copy. Not in your folder yet' }, h('div', { class: 'acts' }, btn('See', see, { id: 'see', 'aria-label': 'See the changes', disabled: off }), btn('Save', save, { id: 'save', cls: 'w', 'aria-label': 'Save the changes', disabled: off })));
+  const save = async () => { const a = await c.s.ask(key, 'POST', '/host/patch/save', { run: r.id, project: r.project }); if (a?.body.file) c.open({ kind: 'saved', file: a.body.file, project: r.project }); };
+  return row({ key: 'changes', title: `${r.changes} file${r.changes === 1 ? '' : 's'} changed`, sub: 'In its own copy. Not in your folder yet' }, h('div', { class: 'acts' }, btn('See', see, { id: 'see', 'aria-label': 'See the changes', disabled: off }), btn('Save as a file', save, { id: 'save', cls: 'w', disabled: off })));
 }
 export function diffSheet(c, { text: patch, cut }) {
   const d = diffLines(patch);
   return sheet(c, { id: 'diff', title: 'What it changed', wide: true }, h('section', { class: 'diff', 'aria-label': 'Changes', tabindex: '0' }, d.lines.map((l, i) => h('div', { key: i, class: l.kind }, text(l.text || ' ')))),
     (cut || d.more) && note('more', '', 'This is only the first part. Save the changes to read all of them.'));
 }
-export const savedSheet = (c, { file }) => sheet(c, { id: 'saved', title: 'Saved', wide: true }, h('p', {}, 'To put the changes in your folder, open a terminal there and run:'), copyable(c, applyCommand(file), 'command'), said(c, 'saved'));
+export const savedSheet = (c, { file, project }) => sheet(c, { id: 'saved', title: 'One more step', wide: true }, h('p', {}, 'The changes are in a file now. To put them in your project, open a terminal in ', code(own(c.st.hub?.projects, project)?.path || project), ' and run this:'), copyable(c, applyCommand(file), 'command'), said(c, 'saved'));

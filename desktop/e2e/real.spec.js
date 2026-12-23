@@ -45,7 +45,7 @@ const go = async (page, at, title) => { await page.evaluate((x) => { location.ha
 test('every page works against the real server', async () => {
   test.setTimeout(60_000);
   await withServer(async ({ page, dir, call }) => {
-    const pages = { home: 'Home', activity: 'Activity', 'activity/finished': 'Finished work', settings: 'Settings', phones: 'Phones', 'settings/folders': 'Folders agents may work in', 'settings/limits': 'Messages and limits', 'settings/protection': 'Protection', 'settings/tools': 'Tools on this computer', 'agents/grok': 'Grok bot', 'agents/claude-code/more': 'More rules', 'agents/codex': 'Codex' };
+    const pages = { home: 'Home', activity: 'Activity', 'activity/finished': 'Finished work', settings: 'Settings', phones: 'Phones', 'settings/folders': 'Folders agents may work in', 'settings/limits': 'Messages and limits', 'settings/protection': 'Protection', 'settings/tools': 'Tools on this computer', 'agents/grok': 'Grok bot', 'agents/claude-code/more': 'More settings', 'agents/codex': 'Codex' };
     for (const [at, title] of Object.entries(pages)) {
       await go(page, at, title);
       await expect(page.getByText(/couldn't|went wrong|no longer there/i)).toHaveCount(0);
@@ -139,7 +139,7 @@ test('hooks, messages and rules for your own windows, as the pages expect them',
     await expect(page.getByText(/Pair your phone first/)).toBeVisible();
     await sheet.getByRole('button', { name: 'Close' }).click();
     // Stricter is done at once, and the page shows what the server then says.
-    await go(page, 'agents/codex/more', 'More rules');
+    await go(page, 'agents/codex/more', 'More settings');
     const row = page.locator('[id="r-window:codex:run"]');
     await row.click();
     await choice(sheet, 'Off').click();

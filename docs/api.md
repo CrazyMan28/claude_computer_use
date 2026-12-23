@@ -68,7 +68,7 @@ base64 of DER ECDSA with SHA-256. Check that `computer` equals the paired one.
 | `GET /v1/runs/{id}/output?after=<cursor>` | `{items:[{n, kind, text}], next, done}`. Untrusted text |
 | `POST /v1/runs/{id}/stop` | `{status:"done"}` |
 | `POST /v1/remote {on, minutes}` | Public access for Grok. On needs approval, max 480 minutes |
-| `POST /v1/remote/pairing` | Lets a new Grok sign-in start for 10 minutes. Only while internet access is open |
+| `POST /v1/remote/pairing` | Lets a new Grok sign-in start for 10 minutes. Only while Grok bot is let in |
 | `POST /v1/remote/disconnect` | Signs Grok out everywhere. No approval needed |
 | `POST /v1/screen {on, level, minutes}` | `level` is `look` or `control`. On needs approval, max 15 minutes |
 

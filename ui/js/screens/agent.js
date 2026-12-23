@@ -2,8 +2,8 @@
 // computer, its hooks, its connection and the ones ccu starts.
 
 import { h } from '../dom.js';
-import { agentsOf, callers, connection, hooksOff, hookView, kindsToAdd, KINDS, level, levelOps, moreRules, rulesOf, toSignIn, TRUST } from '../rules.js';
-import { ago, clock, Cap, enc, nameOf, own, timeLeft, visible, whoName } from '../view.js';
+import { agentsOf, callers, connection, hooksOff, hookView, kindsToAdd, KINDS, level, levelOps, moreRules, rulesOf, together, toSignIn, TRUST } from '../rules.js';
+import { ago, clock, Cap, enc, nameOf, own, timeLeft, toSeconds, visible, whoName } from '../view.js';
 import { btn, choices, group, note, row, sure, text, toggle, val, waitWords } from '../parts.js';
 import { showHook, startAgent } from '../sheets.js';
 
@@ -12,42 +12,43 @@ const ABOUT = {
   codex: 'The Codex windows on this computer.', forge: 'The Forge app on this computer.',
 };
 export function about(c, id) {
-  const at = connection(c.st, id, c.now), client = own(c.st.clients, id), until = client?.expires_at && `Its key works until ${clock(client.expires_at, c.now)}.`;
-  return [c.phone ? `${at.words}.` : own(ABOUT, id) || (client?.loopback_only ? 'On this computer only, with a key of its own.' : 'With a key of its own, from this computer or another one.'), until].filter(Boolean).join(' ');
+  const at = connection(c.st, id, c.now), client = own(c.st.clients, id), until = client?.expires_at && toSeconds(client.expires_at) > c.now && `Its key works until ${clock(client.expires_at, c.now)}.`;
+  // How it is doing. On the computer the list at the side has a dot for it, so only what is wrong is said.
+  return [(c.phone || (!at.live && id !== 'grok' && !c.st.locked)) && `${at.words}.`, c.phone ? null : own(ABOUT, id) || (client?.loopback_only ? 'On this computer only, with a key of its own.' : 'With a key of its own, from this computer or another one.'), until].filter(Boolean).join(' ');
 }
 
-const ruleRow = (c, who, x) => row({ key: x.key, id: `r-${x.key}`, title: x.title, sub: x.why || (c.phone ? null : x.about), room: c.phone ? null : x.room, on: () => c.open({ kind: 'rule', who, key: x.key }) }, val(x.mode, c.pending(x.key)));
+const ruleRow = (c, who, x) => row({ key: x.key, id: `r-${x.key}`, title: x.name || x.title, sub: x.why || (c.phone || (x.name && !x.room) ? null : x.about), room: c.phone ? null : x.room, on: () => c.open({ kind: 'rule', who, key: x.key }) }, val(x.mode, c.pending(x.key)));
 const rules = (c, who, id, title, first, list) => list.length > 0 && group(id, title, first, list.map((x) => ruleRow(c, who, x)));
 
 export default function agent(c) {
   const id = c.ui.id, s = c.st;
   if (!callers(s).includes(id)) return h('p', { class: 'lead' }, 'This agent is no longer there.');
   const { computer, messages } = rulesOf(s, id), grok = id === 'grok', app = s.connect.find((x) => x.name === id);
-  const here = [rules(c, id, 'here', c.phone ? 'On your computer' : 'On this computer', grok && 'With its own key from this computer, also while internet access is closed.', computer),
-    s.hub ? rules(c, id, 'messages', 'Messages', grok && 'You approve each one, because it comes in from the internet.', messages) || group('messages', 'Messages', 'There is no agent to message yet.') : group('messages', 'Messages', OLD)];
+  const here = [rules(c, id, 'here', c.phone ? 'On your computer' : 'On this computer', grok && "With its own key from this computer, also while it can't come in from the internet.", computer),
+    !s.hub ? group('messages', 'Messages', OLD) : rules(c, id, 'messages', 'Agents it may message', grok ? 'You approve each message, because it comes in from the internet.' : 'ccu starts them when a message comes in.', messages.filter((x) => !x.key.startsWith('talk:'))) || group('messages', 'Agents it may message', 'There is no agent to message yet.'),
+    rules(c, id, 'windows', 'Open windows it may message', c.phone && 'The message shows up in the window you have open.', messages.filter((x) => x.key.startsWith('talk:')))];
   const alone = !grok && !app && !own(s.clients, id) && ['claude-code', 'codex'].includes(id);
   const main = grok ? access(c) : alone ? byHand(c, id) : app && !app.connected ? connect(c, app) : all(c, id);
-  if (c.phone) return [main, here];
-  return h('div', { class: 'cols' }, h('div', { class: 'cl' }, main, hooks(c, id), key(c, id, app)), h('div', { class: 'cl' }, here, messaged(c, id), others(c, id)));
+  if (c.phone) return [main, moreRow(c, id), here];
+  return h('div', { class: 'cols' }, h('div', { class: 'cl' }, main, moreRow(c, id), hooks(c, id), messaged(c, id)), h('div', { class: 'cl' }, here));
 }
 export const OLD = 'This version of ccu is too old for this. Update ccu on your computer.';
 
 // ---- the one choice over everything
 
-const MEANS = { off: 'No messages, no use of your computer', ask: 'You approve each thing on your phone', allow: 'It goes ahead without asking you' };
+const means = (c) => { const pc = c.phone ? 'your computer' : 'this computer'; return { off: `No messages, no use of ${pc}`, ask: `You approve each message and each use of ${pc}`, allow: `Messages and use of ${pc} go ahead without asking you` }; };
 function all(c, who) {
-  const mode = level(c.st, who), key = `level:${who}`;
+  const mode = level(c.st, who), key = `level:${who}`, { computer, messages } = rulesOf(c.st, who);
   if (!mode) return null;
-  return h('section', { class: 'grp', key: 'all', 'aria-labelledby': 'h-all' }, h('h2', { id: 'h-all' }, 'What may it do?', mode === 'mix' && h('span', { class: 'mix' }, ' Mixed now, as set below')),
-    choices(c, { key, label: `What ${whoName(c.st, who)} may do`, mode, means: MEANS, pick: (m) => setAll(c, who, m) }));
+  const sets = `one sets all ${computer.length + messages.length} below`, mixed = `Mixed now. Pressing ${sets}`;
+  return h('section', { class: 'grp', key: 'all', 'aria-labelledby': 'h-all' }, h('h2', { id: 'h-all' }, 'What may it do?'), h('p', { class: 'ab says', 'data-room': mixed }, h('span', {}, mode === 'mix' ? mixed : `Pressing ${sets}`)),
+    choices(c, { key, label: `What ${whoName(c.st, who)} may do`, mode, means: means(c), pick: (m) => setAll(c, who, m) }));
 }
 /** What gets stricter counts at once. The rest is one question on the phone. Another press meanwhile replaces this one. */
 async function setAll(c, who, mode) {
   const key = `level:${who}`, { now, ask } = levelOps(c.st, who, mode, (k) => Boolean(c.pending(k))), mine = c.ui.setting = {};
   if (now.length) { const r = await c.s.change(key, now); if (!r?.ok || c.ui.setting !== mine) return; }
-  if (ask.length) await c.s.change(key, ask);
-  const p = c.s.pending.get(key);
-  if (p && now.length) p.partly = true;
+  if (ask.length) await c.s.change(key, ask, now.length > 0);
 }
 
 // ---- Grok bot, which has times instead
@@ -61,7 +62,7 @@ function access(c) {
   };
   const v = s.remote;
   return group('access', 'What may it do now?', null,
-    timed('remote', 'Internet access', "Closed. Grok bot can't come in"), timed('screen', 'Your screen', 'Closed'),
+    timed('remote', 'Let Grok bot in', "Off. It can't reach your computer"), timed('screen', 'Your screen', 'Closed'),
     row({ key: 'signin', id: 'signin', title: v?.connected ? 'Signed in' : 'Sign in', sub: v?.connected ? 'Its address, or sign it out' : 'The address Grok needs, and its code', on: () => c.open({ kind: 'signin' }) }),
     [v?.problem, v?.blocked].filter(Boolean).map((x, i) => h('p', { class: 'note in bad', key: `why${i}`, role: 'status' }, text(x))));
 }
@@ -89,10 +90,11 @@ function byHand(c, id) {
 function key(c, id, app) {
   const client = own(c.st.clients, id), name = whoName(c.st, id), k = `client:${id}`;
   if (!client || (app && !app.connected)) return null;
-  const gone = `${name}'s key stops working, and its rules are deleted: whom it may message and what it may do here.`;
-  return group('key', 'Connection', null, row({ key: 'on', title: `${name} may use ccu`, sub: client.enabled ? 'On' : 'Paused. Its key and its rules are kept' },
+  const out = toSeconds(client.expires_at) !== null && toSeconds(client.expires_at) <= c.now, gone = `${name}'s key stops working, and its rules are deleted: whom it may message and what it may do here.`;
+  return group('key', 'Connection', null, row({ key: 'on', title: `${name} may use ccu`, sub: out ? `Its key ran out ${clock(client.expires_at, c.now)}` : client.enabled ? 'On' : 'Paused. Its key and its rules are kept' },
     toggle(c, { key: k, label: `${name} may use ccu`, on: client.enabled, flip: (on) => c.s.change(k, { op: 'client_rules', name: id, enabled: on }) })),
-  app ? row({ key: 'off', title: 'Disconnect it', sub: 'Deletes its key and its rules' }, sure(c, { words: 'Disconnect', label: `Disconnect ${name}`, lost: gone, no: 'Keep it connected', run: () => c.s.ask(`off:${id}`, 'POST', '/v1/connect', { name: id, on: false }) }))
+  // The phone's page may not do these.
+  c.phone ? null : app ? row({ key: 'off', title: 'Disconnect it', sub: 'Deletes its key and its rules' }, sure(c, { words: 'Disconnect', label: `Disconnect ${name}`, lost: gone, no: 'Keep it connected', run: () => c.s.ask(`off:${id}`, 'POST', '/v1/connect', { name: id, on: false }) }))
     : id !== 'claude-code' && row({ key: 'rm', title: 'Remove it', sub: 'Deletes its key and its rules' }, sure(c, { words: 'Remove', label: `Remove ${name}`, lost: gone, run: () => c.s.change(`rm:client:${id}`, { op: 'client_remove', name: id }) })));
 }
 
@@ -112,8 +114,7 @@ function hooks(c, id) {
         v.state === 'bad' && btn('Repair', () => showHook(c, id, v, name), { 'aria-label': `Repair ${v.name} in ${name}`, disabled: c.offline || shut || Boolean(c.pending(k)) }),
         toggle(c, { key: k, label: `${v.name} in ${name}`, on, off: shut || app.found === false || o.pending, flip: (to) => (to ? showHook(c, id, v, name) : c.s.ask(k, 'POST', '/v1/hooks', { app: id, hook: v.id, on: false })) }));
     }),
-    app.others.length > 0 && row({ key: 'others', title: 'Hooks from other tools', sub: app.others.map((o, i) => [i > 0 && ', ', text(o.name)]), on: () => c.open({ kind: 'others', app: id }) }),
-    open.map((w) => row({ key: w.id, title: ['Open in ', text(w.folder)], sub: [w.busy ? 'Working' : 'Ready for you to type', w.waiting > 0 && `${w.waiting} message${w.waiting > 1 ? 's' : ''} not shown yet`].filter(Boolean).join('. ') })));
+    open.map((w) => row({ key: w.id, title: ['A window is open in ', text(w.folder)], sub: [w.busy ? 'Working' : 'Ready for you to type', w.waiting > 0 && `${w.waiting} message${w.waiting > 1 ? 's' : ''} not shown yet`].filter(Boolean).join('. ') })));
 }
 
 // ---- the ones ccu starts when somebody messages it
@@ -125,20 +126,29 @@ function messaged(c, id) {
   return group('messaged', 'When it is messaged', kind === 'forge' ? 'Forge has to be open. It works in your real folder.' : 'ccu starts it in the background, on its own copy of one of your folders.',
     mine.map((b) => {
       const a = s.hub.agents[b], sign = kind !== 'forge' && todo.includes(kind === 'claude' ? 'claude' : b);
-      return row({ key: b, id: `mine-${b}`, title: nameOf(s, b), sub: a.blocked ? text(a.blocked) : sign ? 'Needs you to sign in' : a.enabled ? 'On. It can be messaged' : 'Off, so nobody can message it', on: () => c.open({ kind: 'agent', id: b }) });
+      return row({ key: b, id: `mine-${b}`, title: nameOf(s, b), sub: a.blocked ? text(a.blocked) : sign ? 'Needs you to sign in' : !s.hub.enabled ? 'Messages between agents are off' : a.enabled ? 'On. It can be messaged' : 'Off, so nobody can message it', on: () => c.open({ kind: 'agent', id: b }) });
     }),
     kindsToAdd(s).includes(kind) && row({ key: 'add', id: 'add-agent', title: mine.length ? `Add another ${KINDS[kind]}` : `Let others message ${name}`, sub: mine.length ? 'Each has an account of its own' : 'Nobody can message it yet', on: () => startAgent(c, kind) }, c.pending(`agent-new:${kind}`) && val('off', true)));
 }
 
-function others(c, id) {
-  const { windows, background } = moreRules(c.st, id);
-  return windows.length + background.length > 0 && h('div', { class: 'rows', key: 'more' }, row({ key: 'more', title: 'More rules', sub: 'Its own files and commands, and messages in the background', href: `#agents/${enc(id)}/more` }));
+// ---- the rest, on a page of its own
+
+const foreign = (c, id) => !c.phone && c.st.hooks?.find((x) => x.app === id)?.others || [];
+/** Right under the one choice, because that doesn't change any of these. */
+function moreRow(c, id) {
+  const { windows, background } = moreRules(c.st, id), list = [...windows, ...background], held = key(c, id, c.st.connect.find((x) => x.name === id));
+  if (!list.length && !held && !foreign(c, id).length) return null;
+  const what = [windows.length && 'its own files and commands', background.length && 'messages in the background', held && 'its connection'].filter(Boolean), all0 = level(c.st, id) && list.length > 0;
+  return h('div', { class: 'rows', key: 'more' }, row({ key: 'more', id: 'more', title: 'More settings', sub: `${Cap(what.join(', ') || 'hooks from other tools')}.${all0 ? ' The choice above leaves these alone' : ''}`, href: `#agents/${enc(id)}/more` }, list.length > 0 && val(together(list))));
 }
 
-/** Rules most people never change, on a page of their own. */
+/** What most people never change. */
 export function more(c) {
-  const id = c.ui.id, name = whoName(c.st, id), { windows, background } = moreRules(c.st, id);
-  if (!windows.length && !background.length) return h('p', { class: 'lead' }, 'There is nothing more to set here.');
-  return h('div', { class: 'cols' }, h('div', { class: 'cl' }, rules(c, id, 'own', `In the ${name} windows you open`, "What it may do with its own tools. Its own questions still come up in the window.", windows)),
-    background.length > 0 && h('div', { class: 'cl' }, [...Map.groupBy(background, (x) => x.key.slice(5).split('>')[0])].map(([a, list]) => rules(c, id, `bg-${a}`, `While ${nameOf(c.st, a)} works in the background`, 'Two that ccu started can only talk if the same app started both.', list))));
+  const id = c.ui.id, name = whoName(c.st, id), { windows, background } = moreRules(c.st, id), others = foreign(c, id), held = key(c, id, c.st.connect.find((x) => x.name === id));
+  if (!callers(c.st).includes(id)) return h('p', { class: 'lead' }, 'This agent is no longer there.');
+  if (!windows.length && !background.length && !held && !others.length) return h('p', { class: 'lead' }, 'There is nothing more to set here.');
+  const left = [rules(c, id, 'own', `In the ${name} windows you open`, "What it may do with its own tools. Its own questions still come up in the window.", windows), held,
+    others.length > 0 && group('others', 'Hooks from other tools', null, row({ key: 'others', title: 'ccu shows these and never changes them', sub: others.map((o, i) => [i > 0 && ', ', text(o.name)]), on: () => c.open({ kind: 'others', app: id }) }))];
+  const right = [...Map.groupBy(background, (x) => x.key.slice(5).split('>')[0])].map(([a, list]) => rules(c, id, `bg-${a}`, `While ${nameOf(c.st, a)} works in the background`, 'It may message these. Two that ccu started can only talk if the same app started both.', list));
+  return c.phone ? [left, right] : h('div', { class: 'cols' }, h('div', { class: 'cl' }, left), right.length > 0 && h('div', { class: 'cl' }, right));
 }

@@ -1,7 +1,7 @@
 // What happened, as one sentence and one more for how it ended. Entries come
 // from the server's log, so everything in them is shown made safe.
 
-import { Cap, HOOK, nameOf, own, PartyName, partyTo, toName, toolDoes, toSeconds, visible, whoName, whyWords, WORD } from './view.js';
+import { Cap, HOOK, nameOf, own, PartyName, partyTo, toName, toolDoes, toSeconds, visible, whoName, whyWords, WORD, WINDOW_DOES } from './view.js';
 
 const ENDS = {
   approved: 'You approved it.', denied: 'You denied it.', expired: 'Nobody answered in time.', voided: 'It was cancelled.',
@@ -17,7 +17,7 @@ const CHANGED = {
   hub: 'messages between agents', agent_set: 'an agent', agent_remove: 'an agent', project_set: 'a project', project_remove: 'a project', limits: 'the limits',
   window_rules: 'what an app may do in your own windows', reduced_protection: 'reduced protection', unlock: 'the lock', lock: 'the lock',
 };
-const REMOTE = { on: 'Internet access opened', extended: 'Internet access was extended', off: 'Internet access closed', failed: 'Internet access could not open', warning: 'Something odd came from the internet', alarm: 'Internet access was closed for safety', 'signed out': 'Grok bot was signed out' };
+const REMOTE = { on: 'Grok bot was let in from the internet', extended: 'Grok bot may stay longer', off: 'Grok bot was shut out', failed: 'Grok bot could not be let in', warning: 'Something odd came from the internet', alarm: 'Internet access was closed for safety', 'signed out': 'Grok bot was signed out' };
 const RAN = { done: 'finished', failed: 'failed', stopped: 'was stopped', denied: 'did not start' };
 
 /** Both sides of a rule that was changed, if the entry has them. */
@@ -51,7 +51,7 @@ function words(s, e) {
     case 'agent_ask': return { title: `${agent(e.client)} asked for your OK`, sub: end };
     case 'agent_run': return { title: `${e.target ? agent(e.target) : 'An agent'} ${own(RAN, e.outcome) || visible(e.outcome)}`, sub: `Started by ${who}. ${Cap(whyWords(reason))}`.trim() };
     case 'tool': return { title: asked(toolDoes(e.reason)), sub: end };
-    case 'window_tool': return { title: `${PartyName(s, `@${e.client}`)} asked to use ${reason}`, sub: end };
+    case 'window_tool': return { title: `${PartyName(s, `@${e.client}`)} asked to ${own(WINDOW_DOES, e.reason) || `use ${reason}`}`, sub: end };
     case 'hook_on': case 'hook_off': {
       const [app, id] = String(e.reason ?? '').split('/');
       return { title: asked(`${e.tool === 'hook_on' ? 'install' : 'remove'} ${own(HOOK, id) || 'a hook'} ${e.tool === 'hook_on' ? 'in' : 'from'} ${whoName(s, app)}`), sub: end };
@@ -62,10 +62,10 @@ function words(s, e) {
     }
     case 'stop': return { title: `${who} stopped everything`, sub: reason };
     case 'remote':
-      if (e.outcome === 'turned off') return { title: `${who} closed internet access`, sub: '' };
+      if (e.outcome === 'turned off') return { title: `${who} shut Grok bot out`, sub: '' };
       if (e.outcome === 'disconnected') return { title: `${who} signed Grok bot out`, sub: '' };
-      return { title: own(REMOTE, e.outcome) || `Internet access: ${visible(e.outcome)}`, sub: reason };
-    case 'remote_on': return { title: asked('open internet access'), sub: end };
+      return { title: own(REMOTE, e.outcome) || `Grok bot's way in: ${visible(e.outcome)}`, sub: reason };
+    case 'remote_on': return { title: asked('let Grok bot in from the internet'), sub: end };
     case 'screen':
       if (e.outcome === 'on') return { title: 'Screen access opened', sub: e.reason === 'control' ? 'Grok bot could look, click and type.' : 'Grok bot could look.' };
       return e.outcome === 'off' ? { title: 'Screen access closed', sub: '' } : { title: 'Grok bot was stopped while it used the screen', sub: reason };

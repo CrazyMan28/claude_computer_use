@@ -139,17 +139,17 @@ test('Home: who may message whom, and a press shows it for one agent', async ({ 
   await expect(who.getByRole('button')).toHaveText([/^Grok bot/, /^Claude Code/, /^Codex/, /^Forge/]);
   await expect(page.locator('.lines .allow:not(.far)')).toHaveCount(2);
   await expect(page.locator('.lines .ask:not(.far)')).toHaveCount(2);
-  await expect(say).toHaveText('Claude Code may message Codex (work) and your Codex window without asking you, and asks you before each message to Codex (personal) and Forge.');
+  await expect(say).toHaveText('Claude Code may message Codex (work) without asking you, and asks you before each message to Codex (personal) and Forge.');
   await who.getByRole('button', { name: /^Forge/ }).click();
-  await expect(say).toHaveText("Forge can't message anyone.");
+  await expect(say).toHaveText("Forge isn't connected, so it can't message anyone now.");
   await expect(page.locator('.lines path:not(.far)')).toHaveCount(0);
-  await page.getByRole('link', { name: 'Change what Forge may do' }).click();
+  await page.getByRole('link', { name: 'Change what it may do' }).click();
   await expect(page.getByRole('heading', { name: 'Forge', level: 1 })).toBeVisible();
 });
 
 test('when messages between agents are off, Home and the rules say so', async ({ page }) => {
   await open(page, 'home', 'huboff');
-  await expect(page.locator('.say')).toHaveText('Messages between agents are off, so none of this counts now.');
+  await expect(page.locator('.say')).toHaveText('Messages between agents are off, so nobody can message anyone now.');
   await open(page, 'settings/limits', 'huboff');
   await expect(page.locator('main')).toContainText('Off. Nobody can message anyone');
   await open(page, 'agents/claude-code', 'huboff');
@@ -216,7 +216,7 @@ test('messages: only the choices that exist are offered, and why not is said', a
 
 test('its own files and commands: off means deny, and a hook that is missing is said', async ({ page }) => {
   await open(page, 'agents/codex');
-  await page.getByRole('link', { name: /^More rules/ }).click();
+  await page.getByRole('link', { name: /^More settings/ }).click();
   await rule(page, 'window:codex:run').click();
   await choice(sheet(page), 'Off').click();
   await expect(rule(page, 'window:codex:run')).toContainText('Off');
@@ -289,10 +289,10 @@ test('phone: no chat, no setup, no hooks', async ({ page }) => {
 
 // ---- Grok bot
 
-test('internet access: pick a time, open shows when it ends, closing works at once', async ({ page }) => {
+test('letting Grok bot in: pick a time, open shows when it ends, closing works at once', async ({ page }) => {
   await open(page, 'agents/grok', 'closed');
-  const net = sw(page, 'Internet access'), row = page.locator('.row', { has: net });
-  await expect(row).toContainText("Closed. Grok bot can't come in");
+  const net = sw(page, 'Let Grok bot in'), row = page.locator('.row', { has: net });
+  await expect(row).toContainText("Off. It can't reach your computer");
   await net.click();
   await button(sheet(page), '4 h').click();
   await button(sheet(page), 'Ask my phone').click();
@@ -326,7 +326,7 @@ test('screen access sends the level and time shown, and only what ccu can do is 
 test('what blocks access and why it closed are shown', async ({ page }) => {
   await open(page, 'agents/grok', 'blocked');
   await expect(region(page, 'What may it do now?')).toContainText('Needs a separate account first');
-  await sw(page, 'Internet access').click();
+  await sw(page, 'Let Grok bot in').click();
   await expect(sheet(page)).toContainText('Needs a separate account first');
   await expect(button(sheet(page), 'Ask my phone')).toHaveCount(0);
   await open(page, 'agents/grok', 'problem');
@@ -366,7 +366,7 @@ test("Grok's open access shows on every page, with a way to close it", async ({ 
     await expect(page.locator('.bar', { hasText: 'Grok bot can click and type on this computer' }), at).toContainText('left');
   }
   await button(page, 'Close now').click();
-  await expect(page.locator('.bar', { hasText: 'Internet access is open' })).toBeVisible();
+  await expect(page.locator('.bar', { hasText: 'Grok bot can reach your computer' })).toBeVisible();
   await button(page, 'Close now').click();
   await expect(button(page, 'Closed')).toBeDisabled(); // it keeps its place, so nothing under it moves
   expect([await sent(page, '/v1/screen'), await sent(page, '/v1/remote')]).toEqual([[{ on: false }], [{ on: false }]]);
@@ -384,7 +384,9 @@ test("a key of Grok's own is not forgotten", async ({ page }) => {
   await open(page, 'agents/grok', 'closed');
   await expect(page.locator('main')).not.toContainText('With its own key');
   await change(page, (s) => { s.clients.grok = { ...s.clients.codex, loopback_only: false }; });
-  await expect(region(page, 'On this computer')).toContainText('With its own key from this computer, also while internet access is closed.');
+  await expect(region(page, 'On this computer')).toContainText('With its own key from this computer, also while it can\'t come in from the internet.');
+  await open(page, 'agents/grok/more', 'closed');
+  await change(page, (s) => { s.clients.grok = { ...s.clients.codex, loopback_only: false }; });
   await expect(sw(page, 'Grok bot may use ccu')).toBeVisible();
 });
 
@@ -444,9 +446,10 @@ test('a hook that needs repair, and a file that can not be read', async ({ page 
 test('hooks of other tools are shown and never touched, and so is every open window', async ({ page }) => {
   await open(page, 'agents/claude-code');
   const s = region(page, 'In the Claude Code windows you open');
-  await expect(s).toContainText('Open in music-app');
+  await expect(s).toContainText('A window is open in music-app');
   await expect(s).toContainText('1 message not shown yet');
-  await s.getByRole('button', { name: /^Hooks from other tools/ }).click();
+  await open(page, 'agents/claude-code/more');
+  await region(page, 'Hooks from other tools').getByRole('button').click();
   await expect(sheet(page)).toContainText('format.js PostToolUse');
   await expect(sheet(page)).toContainText('never changes them');
   await expect(sheet(page)).toContainText('settings.json');
@@ -455,19 +458,21 @@ test('hooks of other tools are shown and never touched, and so is every open win
 // ---- its connection
 
 test('pausing keeps everything, and disconnecting asks once more and says what goes', async ({ page }) => {
-  await open(page, 'agents/claude-code');
+  await open(page, 'agents/claude-code/more');
   const on = sw(page, 'Claude Code may use ccu');
   await on.click();
   await expect(page.locator('main')).toContainText('Paused. Its key and its rules are kept');
   await on.click();
   await expect(on).toHaveClass(/wt/);
-  await open(page, 'agents/codex');
+  await open(page, 'agents/codex/more');
   await button(page, 'Disconnect Codex').click();
   await expect(sheet(page)).toContainText("Codex's key stops working, and its rules are deleted");
   await button(sheet(page), 'Disconnect Codex now').click();
+  await page.locator('main .back').click();
   await button(page, 'Connect Codex').click();
   await expect(page.locator('main')).toContainText('Waiting for your phone');
   await settle(page, 'approved');
+  await page.locator('#more').click();
   await expect(button(page, 'Disconnect Codex')).toBeVisible();
   expect(await sent(page, '/v1/connect')).toEqual([{ name: 'codex', on: false }, { name: 'codex' }]);
 });
@@ -476,6 +481,7 @@ test('a connection that is not one of the four can be paused and removed', async
   const name = 'accounting-assistant-from-work-01';
   await open(page, `agents/${name}`, 'long');
   await expect(page.locator('main')).toContainText('Its key works until');
+  await page.locator('#more').click();
   await sw(page, `${name} may use ccu`).click();
   await button(page, `Remove ${name}`).click();
   await button(sheet(page), `Remove ${name} now`).click();
@@ -603,6 +609,8 @@ test('protection: set up with one press, a failure is said, and reduced protecti
   await button(page.locator('.row', { hasText: 'Sign in to Codex (work)' }), 'Sign in').click();
   await expect(page.locator('.row', { hasText: 'Sign in to Codex (work)' })).toHaveCount(0);
   expect(await sent(page, '/host/isolate')).toEqual([{}, {}, { agent: 'codex-1' }]);
+  await expect(sw(page, 'Reduced protection')).toHaveCount(0); // no use for it now
+  await open(page, 'settings/protection', 'blocked');
   await sw(page, 'Reduced protection').click();
   await expect(sw(page, 'Reduced protection')).toHaveClass(/wt/);
   expect(await sent(page)).toEqual([{ op: 'reduced_protection', on: true }]);
@@ -661,8 +669,8 @@ test('the only phone was just paired: who else saw the code is said, with the wa
   await expect(page.getByRole('img', { name: 'Pairing code' })).toBeVisible(); // a first phone needs no press for it
   await change(page, (s) => { s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); });
   await expect(page.locator('main')).toContainText('Pixel 9 is paired. Its check code is deadbeef.');
-  await expect(page.locator('main')).toContainText('Not yours?');
-  await expect(page.locator('main')).toContainText('ccu reset-phones');
+  await button(page, 'Not my phone').click();
+  await expect(sheet(page)).toContainText('ccu reset-phones');
 });
 
 test('the code stays fresh while it is shown, but not for ever, and the app has a code of its own', async ({ page }) => {
@@ -673,7 +681,7 @@ test('the code stays fresh while it is shown, but not for ever, and the app has 
   await button(page, "I don't have the app").click();
   await expect(page.getByRole('img', { name: 'Link to the ccu app' })).toBeVisible();
   await expect.poll(() => sent(page, '/host/private').then((l) => l.map((x) => x.on).at(-1))).toBe(false);
-  await button(page, 'I have the app').click();
+  await button(page, 'I installed it. Show the pairing code').click();
   await expect(page.getByRole('img', { name: 'Pairing code' })).toBeVisible();
   expect(await starts()).toBe(1);
 });
@@ -686,10 +694,10 @@ test('without Tailscale there is no code but what to do, and it goes on by itsel
   await expect(page.getByRole('img', { name: 'Pairing code' })).toHaveCount(0);
 });
 
-test('a phone can not be paired while internet access is open, and that is said first', async ({ page }) => {
+test('a phone can not be paired while Grok bot can come in, and that is said first', async ({ page }) => {
   await open(page, 'settings/phones');
   await button(page, 'Show the code').click();
-  await expect(page.locator('main')).toContainText('Internet access is open. Close it before you pair a phone.');
+  await expect(page.locator('main')).toContainText('Grok bot can reach your computer now. Close that before you pair a phone.');
   await expect(page.locator('.qr')).toHaveCount(0);
   await button(page, 'Close it now').click();
   await expect(page.getByRole('img', { name: 'Pairing code' })).toBeVisible();
@@ -782,7 +790,7 @@ test('activity: search and filter, and each entry shows how it ended', async ({ 
   await dev(page, () => { ccuDev.audit.unshift({ ts: new Date().toISOString(), client: 'ccu', tool: 'remote', outcome: 'failed', reason: 'Tailscale is off', args: {} }); });
   await change(page, (s) => { s.revision = 'x'; });
   const mark = (words) => main.locator('.row', { hasText: words }).first().locator('.how');
-  await expect(mark('Internet access could not open')).toHaveClass(/bad/);
+  await expect(mark('Grok bot could not be let in')).toHaveClass(/bad/);
   await expect(mark('Grok bot messaged Claude Code')).toHaveClass(/allow/);
   await expect(mark('Claude Code asked to open a program')).toHaveClass(/off/);
   await button(page, 'Denied').click();
@@ -820,10 +828,10 @@ test('finished work: see the changes, save them, and how to use the file', async
   await page.keyboard.press('Escape');
   await expect(button(page, 'See the changes')).toBeFocused();
   await dev(page, () => { ccuDev.saves = false; });
-  await button(page, 'Save the changes').click();
+  await button(page, 'Save as a file').click();
   await expect(sheet(page)).toHaveCount(0);
   await dev(page, () => { ccuDev.saves = true; });
-  await button(page, 'Save the changes').click();
+  await button(page, 'Save as a file').click();
   await expect(sheet(page)).toContainText('git apply "C:\\Users\\you\\Downloads\\website-run_done.patch"');
   expect(await dev(page, () => ccuDev.calls.filter((c) => c.path.startsWith('/host/patch')).map((c) => [c.path, c.body]))).toEqual([
     ['/host/patch/read', { run: 'run_done' }], ['/host/patch/save', { run: 'run_done', project: 'website' }], ['/host/patch/save', { run: 'run_done', project: 'website' }]]);
@@ -846,7 +854,7 @@ for (const [platform, list, go] of [['computer', [...DESKTOP, 'setup'], open], [
     test.setTimeout(60_000);
     for (const at of list) {
       await go(page, at);
-      await button(page, 'Stop everything').click();
+      await button(page, platform === 'phone' ? 'Stop all' : 'Stop everything').click();
       await button(sheet(page), 'Stop everything now').click();
       await expect(sheet(page)).toHaveCount(0);
       await expect(page.getByText('Everything is stopped', { exact: true }), at).toBeVisible();
@@ -884,7 +892,7 @@ test('locked: the way out stands out, and nothing else looks ready to use', asyn
   const faint = (at) => at.first().evaluate((e) => { let all = 1; for (; e; e = e.parentElement) all *= getComputedStyle(e).opacity; return all; });
   expect(await faint(page.locator('main .val'))).toBeLessThan(1);
   await open(page, 'agents/grok', 'locked');
-  await expect(sw(page, 'Internet access')).toBeDisabled();
+  await expect(sw(page, 'Let Grok bot in')).toBeDisabled();
   await phone(page, 'approvals', 'locked');
   await expect(button(page, 'Stop everything')).toHaveCount(0);
   expect((await button(page, 'Unlock').boundingBox()).width).toBeGreaterThan(300);
@@ -968,7 +976,7 @@ test('odd ids do not break a page', async ({ page }) => {
 test("an agent's name is shown exactly as the owner wrote it", async ({ page }) => {
   await open(page, 'agents/claude-code');
   await change(page, (s) => { s.hub.agents['codex-1'].label = 'work codex'; });
-  await expect(rule(page, 'pair:claude-code>codex-1')).toContainText('Message work codex');
+  await expect(rule(page, 'pair:claude-code>codex-1')).toContainText('work codex');
   await rule(page, 'pair:claude-code>codex-1').click();
   await expect(sheet(page).getByRole('heading')).toHaveText('Claude Code: message work codex');
 });
@@ -1047,7 +1055,7 @@ test('losing the connection: the computer keeps what it knew and locks it, the p
   await phone(page, 'agents');
   await dev(page, () => ccuDev.drop(null));
   await expect(page.getByRole('heading', { name: "Can't reach your computer" })).toBeVisible();
-  await expect(button(page, 'Stop everything')).toBeEnabled();
+  await expect(button(page, 'Stop all')).toBeEnabled();
 });
 
 test('one failed call does not leave the app offline', async ({ page }) => {
@@ -1158,9 +1166,9 @@ test('a double click never does what a second question is for', async ({ page })
   };
   await twice('settings/folders', 'quiet', 'Remove music-app', () => button(page, 'Edit music-app').click());
   await twice('agents/codex', 'quiet', 'Remove Codex (work)', () => page.locator('#mine-codex-1').click());
-  await twice('agents/codex', 'quiet', 'Disconnect Codex');
+  await twice('agents/codex/more', 'quiet', 'Disconnect Codex');
   await twice('agents/grok', 'on', 'Sign Grok bot out', () => page.locator('#signin').click());
-  await twice('agents/accounting-assistant-from-work-01', 'long', 'Remove accounting-assistant-from-work-01');
+  await twice('agents/accounting-assistant-from-work-01/more', 'long', 'Remove accounting-assistant-from-work-01');
   await twice('settings/phones', 'quiet', 'Remove Galaxy', () => change(page, (s) => { s.phones.push({ id: 'dev_b', name: 'Galaxy', added: 5, mark: 'bbbb2222' }); }));
 });
 
@@ -1181,7 +1189,7 @@ test('keyboard: skip link first, then the pages, then stop, then the page itself
   await open(page, 'home');
   const order = [];
   for (let i = 0; i < 11; i++) { await page.keyboard.press('Tab'); order.push(await focused(page)); }
-  expect(order).toEqual(['Skip to content', 'Home', 'Grok bot', 'Claude Code', 'Codex', 'Forge', 'Activity', 'Settings', 'stop', 'Close now', expect.stringMatching(/^Grok bot/)]);
+  expect(order).toEqual(['Skip to content', 'Home', 'Grok bot', 'Claude Code', 'Codex', 'Forge', 'Activity', 'Settings', 'stop', 'Close now', 'open-agent']);
   expect(await dev(page, () => getComputedStyle(document.activeElement).outlineStyle)).not.toBe('none');
 });
 
@@ -1278,7 +1286,7 @@ test("the phone's pages ask for nothing that the Android app refuses, and use al
   const routes = [...kotlin.matchAll(/^\s+"((?:GET|POST) \/v1\/[^"]+)",\r?$/gm)].map((m) => new RegExp(`^(?:${m[1].replaceAll('\\\\', '\\').replaceAll('$ID', id)})$`));
   expect(routes.length).toBeGreaterThan(5);
   const calls = [];
-  for (const [at, s] of [['approvals', 'kinds'], ['approvals', 'signin'], ['approvals', 'on'], ['approvals', 'locked'], ['agents', 'quiet'], ['agents', 'huboff'], ['agents', 'before'], ['agents', 'locked'], ...['on', 'closed', 'connect'].map((x) => ['agents/grok', x]), ...['quiet', 'long'].flatMap((x) => ['agents/claude-code', 'agents/codex', 'agents/grok', 'agents/forge'].map((a) => [a, x]))]) {
+  for (const [at, s] of [['agents/claude-code/more', 'quiet'], ['approvals', 'kinds'], ['approvals', 'signin'], ['approvals', 'on'], ['approvals', 'locked'], ['agents', 'quiet'], ['agents', 'huboff'], ['agents', 'before'], ['agents', 'locked'], ...['on', 'closed', 'connect'].map((x) => ['agents/grok', x]), ...['quiet', 'long'].flatMap((x) => ['agents/claude-code', 'agents/codex', 'agents/grok', 'agents/forge'].map((a) => [a, x]))]) {
     await phone(page, at, s);
     // Presses everything on the page once, and everything in what opens. Stop everything comes last.
     calls.push(...await page.evaluate(async () => {

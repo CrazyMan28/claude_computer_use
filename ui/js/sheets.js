@@ -1,11 +1,11 @@
 // What opens over a page. One at a time, by its kind. The page under it stays exactly where it is.
 
 import { h } from './dom.js';
-import { addAgent, apart, blocked, callers, draftAgent, KINDS, kindsToAdd, modesFor, moreRules, newAgent, pairMode, rulesOf, tierMode, toolMode, toolsByTier, toRule } from './rules.js';
+import { addAgent, apart, blocked, callers, draftAgent, KINDS, kindsToAdd, modesFor, moreRules, newAgent, pairMode, rulesOf, tierMode, toolMode, toolsByTier, toRule, toSignIn, hookView } from './rules.js';
 import { Cap, enc, hm, isOwn, kindWords, nameOf, own, preview, requestTitle, saysAll, shown, TIER, timeLeft, toolWords, visible, whoName, WORD, wrote } from './view.js';
 import { btn, choices, code, copyable, field, group, note, row, said, seg, sheet, sure, text, toggle, val } from './parts.js';
 import { diffSheet, savedSheet } from './screens/run.js';
-import { commandSheet, installSheet } from './screens/settings.js';
+import { commandSheet, installSheet, isolateButton, isolateProblem } from './screens/settings.js';
 
 const go = (c, extra) => c.mine().set(extra);
 /** The change is on its way: its sheet closes once ccu took it, unless the owner went on to something else by then. */
@@ -23,9 +23,15 @@ function rule(c, { who, key, view }) {
   const single = tier && toolsByTier(c.st)[tier].length > 0, set = single && apart(c.st, who, tier).length;
   return sheet(c, { id: 'rule', title: `${name}: ${x.title.charAt(0).toLowerCase()}${x.title.slice(1)}` }, h('p', {}, `${x.about}.`.replace('..', '.')),
     choices(c, { key, label: x.title, mode: x.mode, modes: x.modes, means: x.says, pick: (mode) => then(c, () => c.s.change(key, x.op(mode)), `r-${key}`) }),
-    said(c, key), x.why && h('p', { class: 'note', key: 'why' }, x.why),
+    said(c, key), x.why && h('p', { class: 'note', key: 'why' }, x.why), !c.phone && x.needs && turnOn(c, x.needs),
     !x.modes.includes('allow') && h('p', { class: 'note', key: 'never' }, who === 'grok' ? "Allow isn't offered, because it comes in from the internet." : "Allow isn't offered, because ccu started it and the window is yours."),
     single && !c.phone && h('div', { class: 'rows' }, row({ key: 'tools', title: 'Set tools one by one', sub: set ? `${set} set separately` : 'All follow the choice above', on: () => go(c, { view: 'tools' }) })));
+}
+
+/** The way on from a rule that doesn't count because its hook is off. */
+function turnOn(c, { app, id }) {
+  const h0 = c.st.hooks.find((x) => x.app === app), v = hookView(h0, id), name = whoName(c.st, app);
+  return h0.found !== false && !c.pending(`hook:${app}/${id}`) && btn(`Turn on ${v.name} in ${name}`, () => showHook(c, app, v, name), { cls: 'w wide', key: 'hook', disabled: c.offline });
 }
 
 function tools(c, who, name, tier) {
@@ -46,19 +52,19 @@ function tools(c, who, name, tier) {
 function open(c, { what }) {
   const net = what === 'remote', v = c.st[what], can = v?.can_control !== false, level = can ? c.ui.level : 'look', key = what, minutes = net ? c.ui.minutes : c.ui.screenMinutes, off = c.offline || c.st.locked || c.s.busy.has(key), p = c.pending(key);
   const body = net ? { on: true, minutes } : { on: true, level, minutes };
-  return sheet(c, { id: 'open', title: net ? 'Open internet access?' : 'Open your screen to Grok bot?' },
+  return sheet(c, { id: 'open', title: net ? 'Let Grok bot in?' : 'Open your screen to Grok bot?' },
     h('p', {}, net ? 'Grok bot can come in from the internet until the time is up. Then it closes by itself.' : level === 'look' ? 'It would see everything on your screen, private messages and passwords included.' : "It could act as you in any app you're signed in to. Stay and watch. ccu blocks terminals and password managers, but can't catch everything."),
     v?.blocked ? note('blocked', '', text(v.blocked)) : [
       !net && can && seg({ label: 'What Grok bot may do', value: level, options: [['look', 'Look only'], ['control', 'Look, click and type']], disabled: off, pick: (x) => c.set({ level: x }) }),
       seg({ label: 'How long', value: minutes, options: (net ? [30, 60, 240, 480] : [5, 10, 15]).map((x) => [x, hm(x * 60)]), disabled: off, pick: (x) => c.set(net ? { minutes: x } : { screenMinutes: x }) }),
-      btn(p ? 'Waiting. Press to take it back' : c.phone ? 'Open it with your fingerprint' : 'Ask my phone', () => (p ? c.waits(key, p) : then(c, () => c.s.ask(key, 'POST', `/v1/${what}`, body), `sw-${key}`)), { cls: 'y wide', disabled: off })],
+      btn(p ? 'Waiting. Press to take it back' : c.phone ? (net ? 'Let it in with your fingerprint' : 'Open it with your fingerprint') : 'Ask my phone', () => (p ? c.waits(key, p) : then(c, () => c.s.ask(key, 'POST', `/v1/${what}`, body), `sw-${key}`)), { cls: 'y wide', disabled: off })],
     said(c, key));
 }
 
 /** Where Grok finds ccu, and the ten minutes in which a new sign-in counts. The code itself is typed in a native screen on the phone. */
 function signin(c) {
   const v = c.st.remote, may = v?.pairing_until > c.now;
-  if (!v?.on) return sheet(c, { id: 'signin', title: 'Grok bot signs in' }, h('p', {}, 'Open internet access first. Then this shows the address Grok needs.'));
+  if (!v?.on) return sheet(c, { id: 'signin', title: 'Grok bot signs in' }, h('p', {}, 'Let Grok bot in first. Then this shows the address Grok needs.'));
   return sheet(c, { id: 'signin', title: v.connected ? 'Grok bot is signed in' : 'Grok bot signs in' },
     h('p', {}, v.connected ? 'You added this address in Grok:' : 'In Grok, add a connector with this address. Grok then shows a code to type on your phone.'), v.url && copyable(c, v.url, 'address'),
     may ? [h('p', { class: 'wn', key: 'may' }, `It can sign in now, ${timeLeft(v.pairing_until, c.now)}.`), c.phone && btn("Enter Grok bot's code", () => c.ccu.openSignIn(), { cls: 'y wide' })]
@@ -111,9 +117,10 @@ const CAN = { claude: 'It uses an account of its own, not the one you use.', cod
 function agent(c, { id, label }) {
   const a = own(c.st.hub?.agents, id), key = `agent:${id}`, name = nameOf(c.st, id), can = Array.isArray(a?.can) ? a.can : [], typedName = label ?? a?.label ?? '';
   if (!a) return null;
+  const who = a.kind === 'claude' ? 'claude' : id, sign = !c.phone && a.kind !== 'forge' && toSignIn(c.st).includes(who);
   return sheet(c, { id: 'agent', title: name, wide: true },
-    h('div', { class: 'rows' }, row({ key: 'on', title: 'Can be messaged', sub: a.enabled ? 'On' : 'Off, so nobody can message it' }, toggle(c, { key, label: `${name} can be messaged`, on: a.enabled, flip: (on) => c.s.change(key, { op: 'agent_set', name: id, enabled: on }) }))),
-    said(c, key), a.blocked && note('blocked', 'bad', text(a.blocked)),
+    h('div', { class: 'rows' }, sign && row({ key: 'sign', title: 'Needs you to sign in', sub: 'A window opens for it. It uses an account of its own' }, isolateButton(c, 'Sign in', who)), row({ key: 'on', title: 'Can be messaged', sub: a.enabled ? 'On' : 'Off, so nobody can message it' }, toggle(c, { key, label: `${name} can be messaged`, on: a.enabled, flip: (on) => c.s.change(key, { op: 'agent_set', name: id, enabled: on }) }))),
+    said(c, key), sign && isolateProblem(c), a.blocked && note('blocked', 'bad', text(a.blocked)),
     group('from', 'Who may message it', null, callers(c.st).map((w) => { const k = `pair:${w}>${id}`; return row({ key: w, title: whoName(c.st, w) === name ? `Another ${name}` : whoName(c.st, w), on: () => c.open({ kind: 'rule', who: w, key: k, from: { kind: 'agent', id } }) }, val(pairMode(c.st, w, id), c.pending(k))); })),
     can.length > 0 && h('div', { class: 'grp', key: 'can' }, h('h3', {}, 'What it can do'), h('ul', { class: 'plain' }, can.map((x, i) => h('li', { key: i }, text(x))))),
     h('form', { class: 'line', key: 'name', on: { submit: async (e) => { e.preventDefault(); if (typedName.trim()) { const at = c.mine(), r = await c.s.change(`name:${id}`, { op: 'agent_set', name: id, label: typedName.trim() }); if (r?.ok) { at.set({ label: undefined }); c.say('Saved'); } } } } },

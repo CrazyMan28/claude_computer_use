@@ -110,7 +110,7 @@ test("a run's changes are saved byte for byte where the owner says, and only pla
     await page.getByRole('button', { name: 'See the changes' }).click();
     await expect(page.getByRole('region', { name: 'Changes' })).toContainText('diff --git a/x b/x');
     await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
-    const save = page.getByRole('button', { name: 'Save the changes' });
+    const save = page.getByRole('button', { name: 'Save as a file' });
     await save.click();
     await expect.poll(() => app.evaluate(() => globalThis.asked.length)).toBe(1);
     await expect(save).toBeEnabled();

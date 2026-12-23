@@ -90,9 +90,9 @@
   if (s === 'huboff') state.hub.enabled = false;
   if (s === 'locked') Object.assign(state, { locked: true, requests: [], remote: closed, runs: state.runs.map((r) => ({ ...r, status: r.status === 'working' ? 'stopped' : r.status })) });
   if (s === 'signin') { state.requests = [request('req_sign', 'grok_sign_in', 'internet', 'Grok', { message: 'Someone on the internet wants to connect as Grok. Type the code from the page Grok opened. If you did not start this just now, deny it.' }, 231)]; state.remote.connected = false; }
-  if (s === 'blocked') { state.remote.blocked = 'Needs a separate account first. Run ccu isolate'; state.screen.blocked = 'Open internet access first'; state.hub.isolated = false; }
+  if (s === 'blocked') { state.remote.blocked = 'Needs a separate account first. Run ccu isolate'; state.screen.blocked = 'Let Grok bot in first'; state.hub.isolated = false; }
   if (s === 'connect') Object.assign(state.remote, { connected: false, pairing_until: now + 500 });
-  if (s === 'flood') state.remote.problem = "Many wrong requests are coming from the internet. Nothing got in. Close internet access if you don't need it now";
+  if (s === 'flood') state.remote.problem = "Many wrong requests are coming from the internet. Nothing got in. Shut Grok bot out if you don't need it now";
   if (s === 'problem') state.remote.problem = 'Closed for safety: An old Grok sign-in token was used again';
   if (s === 'on') { state.screen = { on: true, level: 'control', until: now + 400, blocked: null }; state.hub.isolated = false; state.hub.reduced_protection = true; }
   if (s === 'hookbad') state.hooks[1].ours[0].outdated = true;

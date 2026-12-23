@@ -43,7 +43,7 @@ function run(normalize, requestTitle, waitingNow) {
   function notify({ title, body }) {
     if (!Notification.isSupported()) return;
     const n = new Notification({ title, body, icon: asset('icon.png') });
-    n.on('click', show); // what waits is at the top of every page
+    n.on('click', () => { show(); win?.webContents.send('ccu:event', { type: 'page', name: 'waits' }); });
     n.show();
   }
 

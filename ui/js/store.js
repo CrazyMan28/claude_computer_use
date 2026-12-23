@@ -66,18 +66,18 @@ export function createStore(ccu) {
     },
 
     /** Ask the server for something on behalf of one control. What is pressed meanwhile waits its turn, and only the last of it counts. */
-    async ask(key, method, path, body) {
+    async ask(key, method, path, body, partly) {
       const mine = JSON.stringify([method, path, body]), first = s.busy.get(key);
       if (first) {
         first.next?.done(null);
         first.next = null;
-        return mine === first.mine ? null : new Promise((done) => { first.next = { done, args: [method, path, body] }; });
+        return mine === first.mine ? null : new Promise((done) => { first.next = { done, args: [method, path, body, partly] }; });
       }
       const job = { mine, next: null };
       s.busy.set(key, job); s.notes.delete(key); s.changed();
       const r = await s.call(method, path, body), waits = r.ok && r.body.status === 'awaiting_approval' && r.body.id;
       if (waits) {
-        s.pending.set(key, { id: waits }); s.asked.set(waits, Date.now());
+        s.pending.set(key, { id: waits, partly }); s.asked.set(waits, Date.now());
         if (!job.next) s.sent?.();
         if (s.platform === 'phone' && !job.next) ccu.openApproval?.(waits); // whoever asked is holding the phone that approves
       } else if (r.ok) s.pending.delete(key); // done at once, and a looser one that waited ends with it
@@ -97,8 +97,8 @@ export function createStore(ccu) {
     },
     /** Another page: what was read goes. A note for a page that wasn't open meanwhile stays. */
     leave() { for (const [key, n] of s.notes) if (n.seen) s.notes.delete(key); },
-    /** One change, or a list of them that needs a single approval. */
-    change: (key, op) => s.ask(key, 'POST', '/v1/change', !Array.isArray(op) ? op : op.length === 1 ? op[0] : { changes: op }),
+    /** One change, or a list of them that needs a single approval. `partly` when the stricter half of it counts already. */
+    change: (key, op, partly = false) => s.ask(key, 'POST', '/v1/change', !Array.isArray(op) ? op : op.length === 1 ? op[0] : { changes: op }, partly),
 
     async stopAll() {
       const r = await s.call('POST', '/v1/stop');
