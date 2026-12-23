@@ -4,7 +4,7 @@
 import { h } from '../dom.js';
 import { agentsOf, callers, connection, hooksOff, hookView, kindsToAdd, KINDS, level, levelOps, moreName, moreRules, rulesOf, together, toSignIn, TRUST } from '../rules.js';
 import { ago, clock, Cap, enc, nameOf, own, timeLeft, toSeconds, visible, whoName } from '../view.js';
-import { btn, choices, group, note, row, sure, text, toggle, val, waitWords } from '../parts.js';
+import { btn, choices, group, note, row, sure, switchRow, text, toggle, val, waitWords } from '../parts.js';
 import { showHook, startAgent } from '../sheets.js';
 
 const ABOUT = {
@@ -57,8 +57,8 @@ function access(c) {
   const s = c.st, timed = (k, title, shut) => {
     const v = s[k], on = Boolean(v?.on);
     if (!v) return row({ key: k, title, sub: OLD });
-    return row({ key: k, title, sub: on ? `${k === 'screen' ? (v.level === 'control' ? 'Sees it, clicks and types. ' : 'Sees it, and nothing more. ') : ''}${Cap(timeLeft(v.until, c.now))}` : shut, room: 'Sees it, clicks and types. 15:00 left' },
-      toggle(c, { key: k, label: title, on, off: s.locked, flip: (to) => (to ? c.open({ kind: 'open', what: k }) : c.s.ask(k, 'POST', `/v1/${k}`, { on: false })) }));
+    return switchRow(c, { key: k, title, sub: on ? `${k === 'screen' ? (v.level === 'control' ? 'Sees it, clicks and types. ' : 'Sees it, and nothing more. ') : ''}${Cap(timeLeft(v.until, c.now))}` : shut, room: 'Sees it, clicks and types. 15:00 left' },
+      { key: k, label: title, on, off: s.locked, flip: (to) => (to ? c.open({ kind: 'open', what: k }) : c.s.ask(k, 'POST', `/v1/${k}`, { on: false })) });
   };
   const v = s.remote;
   return group('access', 'What may it do now?', null,
@@ -91,8 +91,8 @@ function key(c, id, app) {
   const client = own(c.st.clients, id), name = whoName(c.st, id), k = `client:${id}`;
   if (!client || (app && !app.connected)) return null;
   const out = toSeconds(client.expires_at) !== null && toSeconds(client.expires_at) <= c.now, gone = `${name}'s key stops working, and its rules are deleted: whom it may message and what it may do here.`;
-  return group('key', 'Connection', null, row({ key: 'on', title: `${name} may use ccu`, sub: out ? `Its key ran out ${clock(client.expires_at, c.now)}` : client.enabled ? 'On' : 'Paused. Its key and its rules are kept' },
-    toggle(c, { key: k, label: `${name} may use ccu`, on: client.enabled, flip: (on) => c.s.change(k, { op: 'client_rules', name: id, enabled: on }) })),
+  return group('key', 'Connection', null, switchRow(c, { key: 'on', title: `${name} may use ccu`, sub: out ? `Its key ran out ${clock(client.expires_at, c.now)}` : client.enabled ? 'On' : 'Paused. Its key and its rules are kept' },
+    { key: k, label: `${name} may use ccu`, on: client.enabled, flip: (on) => c.s.change(k, { op: 'client_rules', name: id, enabled: on }) }),
   // The phone's page may not do these.
   c.phone ? null : app ? row({ key: 'off', title: 'Disconnect it', sub: 'Deletes its key and its rules' }, sure(c, { words: 'Disconnect', label: `Disconnect ${name}`, lost: gone, no: 'Keep it connected', run: () => c.s.ask(`off:${id}`, 'POST', '/v1/connect', { name: id, on: false }) }))
     : id !== 'claude-code' && row({ key: 'rm', title: 'Remove it', sub: 'Deletes its key and its rules' }, sure(c, { words: 'Remove', label: `Remove ${name}`, lost: gone, run: () => c.s.change(`rm:client:${id}`, { op: 'client_remove', name: id }) })));

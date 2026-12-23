@@ -27,11 +27,14 @@ const app = document.getElementById('app');
 if (window.ccu) start(app, window.ccu);
 else patch(app, [h('main', { class: 'pg' }, h('h1', { class: 'big0' }, 'Open this in the ccu app'), h('p', { class: 'lead' }, 'This page only works inside the ccu app on your computer or phone.'))]);
 
+const SENT = 'Sent to your phone. Approve it there.';
+
 function start(root, ccu) {
   const s = createStore(ccu), pages = PAGES[s.platform], first = Object.keys(pages)[0];
-  const ui = { screen: first, id: null, part: null, way: 'sway', sheet: null, sel: null, minutes: 60, level: 'look', screenMinutes: 5, kept: [], news: '', fresh: new Set(), query: '', show: 'all', pair: null, codes: 0, patch: null, said: '', copied: null, pressing: null, shut: null, starting: null, install: null, installing: null, login: null, isolating: null, later: false, picked: null, folder: null };
-  let queued = false, theirs = false, opened = 0, ticks = 0, wish = null, unsay = null, drawn = null, known = null, hush = null, held = null, after = null, leaving = false, begun = false;
+  const ui = { screen: first, id: null, part: null, way: 'sway', sheet: null, sel: null, minutes: 60, level: 'look', screenMinutes: 5, kept: [], news: '', fresh: new Set(), query: '', show: 'all', pair: null, codes: 0, patch: null, said: '', copied: null, pressing: null, shut: null, seen: null, updated: null, starting: null, install: null, installing: null, login: null, isolating: null, later: false, picked: null, folder: null };
+  let queued = false, theirs = false, opened = 0, ticks = 0, wish = null, unsay = null, drawn = null, known = null, hush = null, sentId = null, after = null, leaving = false, begun = false;
   const spots = new Map(); // how far each page was scrolled
+  const holds = {};
   document.documentElement.classList.add(s.platform === 'phone' ? 'ph' : 'dk');
 
   const c = {
@@ -50,7 +53,7 @@ function start(root, ccu) {
     },
     close(focus) {
       if (!ui.sheet) return;
-      hold(400); // the second press of a double one would land on the page
+      hold(400); hold(400, 'held-menu'); // the second press of a double one would land on the page, or on the menu that the sheet covered
       if (ui.sheet.from) return c.set({ sheet: ui.sheet.from });
       if (leaving) return; // or closing it twice would leave the page too
       if (c.phone && history.state?.sheet) { after = focus; leaving = true; history.back(); } else c.set({ sheet: null }, focus);
@@ -72,9 +75,14 @@ function start(root, ccu) {
     async isolate(agent) {
       c.set({ isolating: agent || true });
       const r = await s.call('POST', '/host/isolate', agent ? { agent } : {});
-      c.set({ isolating: r.ok ? null : { problem: r.body.error || "It didn't finish. Try again." } });
+      c.set({ isolating: r.ok ? null : { problem: r.body.error || "It didn't finish. Try again.", agent: agent || true } });
       if (r.body.command) c.open({ kind: 'command', title: 'Run this in a terminal', words: 'It asks for your password once. This page goes on by itself when it is done.', command: r.body.command });
       await s.refresh();
+    },
+    /** Shuts Grok bot out, or takes the screen away from it. The bar that said it was open keeps its place. */
+    async shut(key) {
+      const was = openWords(c, key), r = await s.ask(key, 'POST', `/v1/${key}`, { on: false });
+      if (r?.ok) c.set({ shut: { key, was } });
     },
     install, startServer, readInstall,
   };
@@ -85,13 +93,14 @@ function start(root, ccu) {
     if (queued) return;
     queued = true;
     queueMicrotask(() => {
-      const page = location.hash, was = theirs && page === drawn && places();
+      const page = location.hash, was = theirs && !ui.sheet && page === drawn && places();
       queued = theirs = false; drawn = page; c.now = s.now();
       const want = wish; wish = null;
       c.waiting = s.state ? waitingNow(s.state, c.now) : [];
       c.marks = s.state ? marks({ ...s.state, requests: c.waiting }) : new Map();
       const path = []; for (let e = document.activeElement; e && e !== document.body; e = e.parentElement) path.push(e);
       const out = root.querySelector('.output'), follow = !out || out.scrollHeight - out.scrollTop - out.clientHeight < 60;
+      if (sentId && ![...s.pending.values()].some((p) => p.id === sentId)) { sentId = null; if (ui.said === SENT) ui.said = ''; } // the phone has answered
       if (s.state) { news(); if (ui.sheet?.kind === 'waits') ui.kept = [...ui.kept, ...c.waiting.filter((r) => !ui.kept.some((k) => k.id === r.id))]; }
       const pairing = !c.phone && (ui.screen === 'setup' || (ui.screen === 'settings' && ui.id === 'phones'));
       if (pairing) noteCode(c);
@@ -106,8 +115,8 @@ function start(root, ccu) {
     });
   }
 
-  // A press that was on its way when the page moved would land on something else. So for a moment
-  // the pointer can't press anything. The keyboard can, because its focus doesn't move.
+  // A press that was on its way when the page moved, or changed, would land on something else. So for a
+  // moment the pointer can't press anything on it. The menu stays where it is, so it goes on working. The keyboard can, because its focus doesn't move.
   const CONTROLS = ':is(button:not(#stop), a, select, input, summary)';
   function places() {
     const page = root.querySelector('.pg');
@@ -122,9 +131,9 @@ function start(root, ccu) {
       return before ? Math.abs(before.x - r.x) > 4 || Math.abs(before.y - r.y) > 4 : old.some((o) => o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top);
     });
   }
-  function hold(ms) {
-    root.classList.add('held');
-    clearTimeout(held); held = setTimeout(() => root.classList.remove('held'), ms);
+  function hold(ms, what = 'held') {
+    root.classList.add(what);
+    clearTimeout(holds[what]); holds[what] = setTimeout(() => root.classList.remove(what), ms);
   }
 
   /** Pictures of the screen, Grok bot's too, must not show a pairing code or a key. So the window is kept out of them first, and only then drawn with it. */
@@ -175,12 +184,12 @@ function start(root, ccu) {
 
   /** Page, what is open in it, and a part of that: #agents/codex/more, #activity/<run>, #settings/phones. */
   function route(start) {
-    if (!start) s.leave();
+    if (!start) { s.leave(); hold(500); }
     let hash = location.hash.slice(1);
     if (!c.phone && Object.hasOwn(ALIAS, hash)) hash = ALIAS[hash];
     const [page, id = null, part = null] = hash.split('/').map(decode), at = Object.hasOwn(pages, page) && (page !== 'agents' || c.phone || id) ? page : first, inner = at === page ? id : null;
     const depth = (x) => Object.keys(pages).indexOf(x.screen) * (c.phone ? 10 : 0) + (x.id ? 1 : 0) + (x.part ? 1 : 0), was = depth(ui), now = depth({ screen: at, id: inner, part });
-    Object.assign(ui, { screen: at, id: inner, part: inner && part, way: start ? 'sway' : now > was ? 'fw' : now < was ? 'bk' : 'sway', sheet: null, patch: null, shut: null, picked: null, folder: null, fresh: new Set(), pair: at === 'setup' ? ui.pair : null, codes: 0 });
+    Object.assign(ui, { screen: at, id: inner, part: inner && part, way: start ? 'sway' : now > was ? 'fw' : now < was ? 'bk' : 'sway', sheet: null, patch: null, shut: null, updated: null, picked: null, folder: null, fresh: new Set(), pair: at === 'setup' ? ui.pair : null, codes: 0 });
     document.title = `${title(c).name} - ccu`;
     load();
     draw(true);
@@ -204,9 +213,9 @@ function start(root, ccu) {
   }
 
   s.watch(() => { begin(); draw(); });
-  s.sent = () => { if (!c.phone && ui.screen !== 'setup') c.say('Sent to your phone. Approve it there.'); };
+  s.sent = (id) => { if (!c.phone && ui.screen !== 'setup') { sentId = id; c.say(SENT); } };
   s.listen();
-  ccu.onEvent((e) => { if (e?.type === 'changed' && !(ui.screen === 'activity' && ui.id)) load(); else if (e?.type === 'page' && e.name === 'waits') { if (c.waiting.length) c.open({ kind: 'waits' }); else location.hash = '#home'; } else if (e?.type === 'page' && /^[a-z]+$/.test(e.name)) location.hash = `#${e.name}`; });
+  ccu.onEvent((e) => { if (e?.type === 'changed' && !(ui.screen === 'activity' && ui.id)) load(); else if (e?.type === 'page' && e.name === 'waits') { if (ui.sheet?.kind === 'waits') return; if (c.waiting.length) c.open({ kind: 'waits', from: ui.sheet }); else if (!ui.sheet) location.hash = '#home'; } else if (e?.type === 'page' && /^[a-z]+$/.test(e.name)) location.hash = `#${e.name}`; });
   addEventListener('hashchange', () => route(false));
   // A row with a switch is easier to hit than the switch alone.
   if (c.phone) root.addEventListener('click', (e) => {
@@ -284,8 +293,10 @@ async function readInstall(c) {
   if (r.ok) c.set({ install: r.body });
 }
 async function install(c) {
+  const { need, offer } = c.ui.install || {};
   c.set({ installing: true });
   const r = await c.s.call('POST', '/host/install');
+  if (r.ok && need === 'update') c.ui.updated = offer;
   await readInstall(c);
   c.set({ installing: r.ok ? null : r.body.error || "ccu couldn't be installed." });
   await c.s.refresh();
@@ -308,19 +319,28 @@ function bars(c) {
   const out = [], s = c.st, unlocking = c.pending('lock');
   if (c.offline) { const d = down(c); out.push(bar('down', 'bad', 'bad', d.title, [text(d.about), ` This is how things were at ${clock(c.s.seen, c.now)}.`, d.problem], d.acts)); }
   out.push(problem(c));
-  if (!c.phone && !c.offline && c.ui.install?.need === 'update') out.push(bar('update', '', 'settings', `ccu can be updated to ${c.ui.install.offer}`, ['Agents stop while it updates.', failed(c)], btn(c.ui.installing === true ? 'Updating' : 'Update', () => install(c), { disabled: c.ui.installing === true })));
-  if (s.locked) out.push(bar('locked', 'bad', 'stop', 'Everything is stopped', 'Nobody can message or use anything until you unlock ccu with your phone.', btn(unlocking ? 'Waiting for your phone' : 'Ask my phone', () => c.s.change('lock', { op: 'unlock' }), { cls: 'y', disabled: c.offline || Boolean(unlocking) })));
+  const busy = c.ui.installing === true, done = c.ui.updated;
+  if (!c.phone && !c.offline && (done || c.ui.install?.need === 'update')) out.push(bar('update', '', 'settings', done ? `ccu was updated to ${done}` : `ccu can be updated to ${c.ui.install.offer}`, [done ? 'Done. You can go on.' : 'Agents stop while it updates.', failed(c)], btn(done ? 'Updated' : busy ? 'Updating' : 'Update', () => install(c), { disabled: Boolean(done) || busy })));
+  // Only a phone can unlock, so without one the way on is to pair it. The setup has that right under this.
+  if (s.locked && !s.phones.length) out.push(bar('locked', 'bad', 'stop', 'Everything is stopped', 'Only a phone can unlock ccu, and none is paired yet.', c.ui.screen !== 'setup' && h('a', { class: 'btn y', href: '#setup' }, 'Pair your phone')));
+  else if (s.locked) out.push(bar('locked', 'bad', 'stop', 'Everything is stopped', 'Nobody can message or use anything until you unlock ccu with your phone.', btn(unlocking ? 'Waiting for your phone' : 'Ask my phone', () => c.s.change('lock', { op: 'unlock' }), { cls: 'y', disabled: c.offline || Boolean(unlocking) })));
   out.push(access(c));
   return out;
 }
 
-/** Grok's open access, on every page that doesn't show it anyway, with the way to close it. What was closed here keeps its place until the page changes. */
+const openWords = (c, key) => (key === 'remote' ? 'Grok bot can reach your computer' : c.st.screen?.level === 'control' ? `Grok bot can click and type on ${c.phone ? 'your' : 'this'} computer` : 'Grok bot can see your screen');
+/** Grok's open access, on every page that doesn't show it anyway, with the way to close it. What was closed here keeps its place until the page changes.
+ * If ccu had to close it, that is said until the owner went to see why. */
 function access(c) {
-  const { remote, screen } = c.st, at = c.ui.screen === 'agents' && c.ui.id === 'grok', on = screen?.on ? 'screen' : remote?.on ? 'remote' : null, key = at ? null : on || c.ui.shut?.key;
+  const { remote, screen } = c.st, at = c.ui.screen === 'agents' && c.ui.id === 'grok', on = screen?.on ? 'screen' : remote?.on ? 'remote' : null, why = !on && !c.ui.shut && remote?.problem !== c.ui.seen && remote?.problem;
+  if (c.ui.shut && c.st[c.ui.shut.key]?.on) c.ui.shut = null; // it was let in again since
+  if (at && remote?.problem) c.ui.seen = remote.problem;
+  const key = at ? null : on || c.ui.shut?.key || (why && 'remote');
   if (!key) return null;
-  const words = !on ? h('span', { class: 'says', 'data-room': c.ui.shut.was }, h('span', {}, key === 'screen' ? 'Screen access is closed' : 'Grok bot is shut out')) : key === 'remote' ? 'Grok bot can reach your computer' : screen.level === 'control' ? `Grok bot can click and type on ${c.phone ? 'your' : 'this'} computer` : 'Grok bot can see your screen';
+  if (why) return bar('open-remote', '', 'net', 'Grok bot is shut out', text(why), h('a', { class: 'btn', href: '#agents/grok' }, 'See'));
+  const words = !on ? h('span', { class: 'says', 'data-room': c.ui.shut.was }, h('span', {}, key === 'screen' ? 'Screen access is closed' : 'Grok bot is shut out')) : openWords(c, key);
   return bar(`open-${key}`, on === 'screen' ? 'warn' : '', key === 'screen' ? 'bad' : 'net', words, on ? [timeLeft(c.st[key].until, c.now), remote?.problem && ['. ', text(remote.problem)]] : 'You closed it.',
-    btn(on ? 'Close now' : 'Closed', async () => { const r = await c.s.ask(key, 'POST', `/v1/${key}`, { on: false }); if (r?.ok) c.set({ shut: { key, was: words } }); }, { disabled: !on || c.offline || c.s.busy.has(key) }), true);
+    btn(on ? 'Close now' : 'Closed', () => c.shut(key), { disabled: !on || c.offline || c.s.busy.has(key) }), true);
 }
 
 /** The name of a page, one line about it, and the page it belongs to. */

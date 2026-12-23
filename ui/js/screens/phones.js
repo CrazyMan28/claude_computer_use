@@ -59,7 +59,7 @@ function square(c, link, label) {
 /** The square always has the same size, whatever it shows. The setup uses this too. */
 export function pairing(c) {
   const p = c.ui.pair, get = c.ui.getApp, late = c.ui.codes >= MOST && !fresh(c), no = p && !p.host && !p.failed && p.again, busy = asks(c);
-  if (c.st.remote?.on) return h('div', { class: 'pairing shut', key: 'shut' }, h('p', {}, 'Grok bot can reach your computer now. Close that before you pair a phone.'), btn('Close it now', () => c.s.ask('remote', 'POST', '/v1/remote', { on: false }), { cls: 'w', disabled: c.offline || c.s.busy.has('remote') }));
+  if (c.st.remote?.on) return h('div', { class: 'pairing shut', key: 'shut' }, h('p', {}, 'Grok bot can reach your computer now. Close that before you pair a phone.'), btn('Close it now', () => c.shut('remote'), { cls: 'w', disabled: c.offline || c.s.busy.has('remote') }));
   return h('div', { class: 'pairing', key: 'pairing' },
     h('div', { class: 'qrs' }, get ? square(c, APP, 'Link to the ccu app') : busy ? h('div', { class: 'qr none' }, h('p', {}, 'Approve it on a phone you already paired')) : late || p?.failed ? h('div', { class: 'qr none' }, btn('Show a new code', () => { c.s.notes.delete('pair'); begin(c); })) : no ? h('div', { class: 'qr none' }, h('p', {}, 'Open Tailscale on this computer and sign in')) : square(c, codeShows(c) && c.safe && pairLink(p), 'Pairing code'),
       h('p', { class: 'sb' }, get ? 'This one is for the camera of your phone' : no ? 'The code shows up here by itself' : 'Scan it with the ccu app')),

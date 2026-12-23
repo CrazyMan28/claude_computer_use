@@ -50,6 +50,9 @@ export const waitWords = (c) => (c.phone ? 'Waiting for your fingerprint' : 'Wai
 /** What a row is set to. All of them are equally wide, so the words next to them never wrap in another place. */
 export const val = (mode, wait) => (wait ? h('span', { class: 'val wait' }, icon('spin'), 'Waiting') : h('span', { class: `val ${mode}` }, glyph(mode), mode === 'mix' ? 'Mixed' : WORD[mode]));
 
+/** The second half of a double press. It would undo what the first one just did. */
+const again = (c, key) => { const was = c.ui.tapped, at = Date.now(); c.ui.tapped = { key, at }; return was?.key === key && at - was.at < 500; };
+
 /** On only when the server says so. Pressing one that waits takes it back, or opens the request on the phone that approves.
  * One that is on stays on for the eye while it waits to go off. */
 export function toggle(c, { key, label, on, flip, off }) {
@@ -58,9 +61,11 @@ export function toggle(c, { key, label, on, flip, off }) {
     class: `sw${v.waiting && !v.on ? ' wt' : ''}`, role: 'switch', 'aria-label': label, 'aria-checked': String(v.on), key: `sw-${key}`,
     'aria-busy': c.s.busy.has(key) ? 'true' : null, title: wait ? taken(c) : null,
     // A busy switch stays focusable, so the keyboard doesn't lose its place.
-    disabled: wait ? c.offline : v.disabled && !c.s.busy.has(key), on: { click: () => (wait ? c.waits(key, p) : flip(!v.on)) },
+    disabled: wait ? c.offline : v.disabled && !c.s.busy.has(key), on: { click: () => { if (!again(c, key)) { if (wait) c.waits(key, p); else flip(!v.on); } } },
   });
 }
+/** A row with a switch. While that waits to go on, the line under the title says so. */
+export const switchRow = (c, { sub, room, ...r }, t, ...more) => row({ ...r, sub: !t.on && c.pending(t.key) ? waitWords(c) : sub, room: [sub, room, waitWords(c)].flat(9) }, ...more, toggle(c, t));
 
 /** Off, ask or allow, each with what it means. The filled one is what the server says, the dashed one what waits for the phone.
  * Pressing the filled one takes back what waits. The pressed one says at once that it is being saved. */
@@ -97,8 +102,7 @@ export const field = ({ id, label, hint, tag = 'input', ...props }) => h('label'
 let outside = false;
 export const sheet = (c, { id, title, wide }, ...kids) => h('dialog', { class: `sheet${wide ? ' wide' : ''}`, 'aria-labelledby': `${id}-title`, key: `sheet-${id}`, mount: (el) => el.showModal(),
   on: { cancel: (e) => { e.preventDefault(); c.close(); }, pointerdown: (e) => { outside = e.target === e.currentTarget; }, click: (e) => { if (outside && e.target === e.currentTarget) c.close(); } } },
-h('div', { class: 'in' }, h('div', { class: 'hd' }, h('h2', { id: `${id}-title` }, title), h('button', { class: 'x', 'aria-label': 'Close', on: { click: () => c.close() } }, icon('close'))), kids),
-h('div', { class: 'toasts', key: 'toasts' }, h('p', { class: 'toast', role: 'status' }, visible(c.ui.said))));
+h('div', { class: 'in' }, h('div', { class: 'hd' }, h('h2', { id: `${id}-title` }, title), h('div', { class: 'toasts', key: 'toasts' }, h('p', { class: 'toast', role: 'status' }, visible(c.ui.said))), h('button', { class: 'x', 'aria-label': 'Close', on: { click: () => c.close() } }, icon('close'))), kids));
 
 /** What went wrong or ended for one control, in the sheet it was asked from. */
 export function said(c, key) {

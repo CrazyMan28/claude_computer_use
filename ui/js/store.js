@@ -78,7 +78,7 @@ export function createStore(ccu) {
       const r = await s.call(method, path, body), waits = r.ok && r.body.status === 'awaiting_approval' && r.body.id;
       if (waits) {
         s.pending.set(key, { id: waits, partly }); s.asked.set(waits, Date.now());
-        if (!job.next) s.sent?.();
+        if (!job.next) s.sent?.(waits);
         if (s.platform === 'phone' && !job.next) ccu.openApproval?.(waits); // whoever asked is holding the phone that approves
       } else if (r.ok) s.pending.delete(key); // done at once, and a looser one that waited ends with it
       else note(key, r.body.error || (r.status ? `ccu refused (${r.status})` : "Can't reach ccu. Nothing changed."));

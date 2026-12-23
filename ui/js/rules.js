@@ -198,6 +198,7 @@ export function sentence(s, who, now) {
   const name = whoName(s, who), at = connection(s, who, now);
   if (s.locked) return 'Everything is stopped, so nobody can message anyone now.';
   if (s.hub && !s.hub.enabled) return 'Messages between agents are off, so nobody can message anyone now.';
+  if (s.hub?.running === false) return "Messages between agents are on, but that isn't running, so nobody can message anyone now.";
   if (!at.live) return `${name} ${own(AWAY, at.words) || "isn't connected"}, so it can't message anyone now.`;
   const to = (mode) => rulesOf(s, who).messages.filter((x) => x.mode === mode && !x.why).map((x) => x.to), free = to('allow'), ask = to('ask');
   const words = [free.length && `may message ${list(free)} without asking you`, ask.length && `asks you before each message to ${list(ask)}`].filter(Boolean);
@@ -243,8 +244,7 @@ function controls(s, o) {
     case 'talk_set': return [[`talk:${o.sender}>${o.receiver}`, o.mode]];
     case 'window_rules': return ['read', 'change', 'run'].filter((k) => k in o).map((k) => [`window:${o.app}:${k}`, isMode(o[k])]);
     case 'limits': return ['runs', 'minutes', 'messages'].filter((k) => k in o).map((k) => [`limit:${k}`, o[k]]);
-    // One that is new also finishes that step of the setup.
-    case 'agent_set': return own(s.hub?.agents, o.name) ? [['enabled' in o ? `agent:${o.name}` : `name:${o.name}`]] : [[`agent-new:${o.kind}`], ['team']];
+    case 'agent_set': return own(s.hub?.agents, o.name) ? [['enabled' in o ? `agent:${o.name}` : `name:${o.name}`]] : [[`agent-new:${o.kind}`]];
     case 'project_set': return own(s.hub?.projects, o.name) ? [['enabled' in o ? `project:${o.name}` : `folder:${o.name}`]] : [['project-new']];
     case 'client_add': return [[`connect:${o.name}`]];
     case 'client_rules': return [
@@ -254,6 +254,18 @@ function controls(s, o) {
     ];
     default: { const key = own(OWNER, o.op); return key ? [[key]] : []; }
   }
+}
+
+/** Whether Claude Code would have somebody to message, and a folder for it, once this is approved: the second step of the setup. */
+function makesTeam(s, ops) {
+  const agents = { ...s.hub?.agents }, pairs = { ...s.hub?.pairs }, folders = { ...s.hub?.projects };
+  for (const o of ops) {
+    if (o.op === 'agent_set') agents[o.name] = { ...own(agents, o.name), ...o };
+    else if (o.op === 'pair_set') pairs[`${o.caller}>${o.target}`] = o.mode;
+    else if (o.op === 'project_set') folders[o.name] = { ...own(folders, o.name), ...o };
+  }
+  return ops.some((o) => ['agent_set', 'pair_set', 'project_set'].includes(o.op)) && Object.values(folders).some((f) => f?.enabled)
+    && Object.entries(agents).some(([n, a]) => ['claude', 'codex'].includes(a?.kind) && a.enabled && isMode(own(pairs, `claude-code>${n}`)) !== 'off');
 }
 
 /** Control -> the request it waits for. Read from the server, so a reload loses nothing. */
@@ -269,6 +281,7 @@ export function marks(s) {
       for (const p of named) if (named.length === 1 || (p.mark && preview(r)?.message.includes(p.mark))) mark(r, `phone:${p.id}`);
     } else if (r.kind === 'change') {
       if (r.target === 'unlock') mark(r, 'lock');
+      if (makesTeam(s, opsOf(r))) mark(r, 'team');
       const mine = new Map(opsOf(r).flatMap((o) => controls(s, o)));
       for (const [key, mode] of mine) mark(r, key, mode);
       // It is the one choice over everything if it leaves everything the same.

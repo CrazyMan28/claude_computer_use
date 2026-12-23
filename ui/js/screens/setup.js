@@ -14,9 +14,10 @@ const PARTS = ['phone', 'agent', 'account'];
 const step = (key, title, about, ...more) => h('section', { class: 'step', key, 'aria-labelledby': 'step' }, h('h1', { id: 'step' }, title), about && h('p', { class: 'lead' }, about), more);
 
 export default function setup(c) {
+  const now = added(c);
   // Stopped: the page looks like any other then, with the way out at its top. Only a phone can unlock, so one can still be paired.
-  if (c.st.locked) return missing(c.st).includes('phone') ? h('section', { class: 'grp', key: 'phone' }, h('h2', {}, 'Pair your phone'), pairing(c)) : h('p', { class: 'lead', key: 'stopped' }, 'The setup goes on once you unlock ccu.');
-  const now = added(c), [next] = missing(c.st), at = next === 'signin' ? 2 : next ? PARTS.indexOf(next) : 3, waits = next === 'agent' && c.pending('team');
+  if (c.st.locked) return missing(c.st).includes('phone') ? h('section', { class: 'grp', key: 'phone' }, h('h2', {}, 'Pair your phone'), pairing(c)) : [h('p', { class: 'lead', key: 'stopped' }, 'The setup goes on once you unlock ccu.'), now && paired(c, now)];
+  const [next] = missing(c.st), at = next === 'signin' ? 2 : next ? PARTS.indexOf(next) : 3, waits = next === 'agent' && c.pending('team');
   return h('div', { class: 'wizard' },
     h('div', { class: 'prog', role: 'progressbar', 'aria-label': 'Setup', 'aria-valuemin': 0, 'aria-valuemax': 3, 'aria-valuenow': at }, PARTS.map((x, i) => h('i', { key: x, class: i < at ? 'd' : null }))),
     waits ? approve(c, waits) : { phone, agent: team, account, signin }[next]?.(c) || ready(c), now && paired(c, now));

@@ -144,7 +144,7 @@ test('adding an agent is one list of changes: the hub, the agent, and who may me
 test('waiting changes mark the controls they belong to, even after a reload', () => {
   const m = r.marks(state({ requests: [
     { id: 'r1', kind: 'change', target: 'pair_set', op: { op: 'pair_set', caller: 'claude-code', target: 'claude', mode: 'ask' } },
-    { id: 'r2', kind: 'change', target: 'changes', changes: [{ op: 'hub', enabled: true }, { op: 'agent_set', name: 'codex-9', kind: 'codex' }, { op: 'project_set', name: 'new' }] },
+    { id: 'r2', kind: 'change', target: 'changes', changes: [{ op: 'hub', enabled: true }, { op: 'agent_set', name: 'codex-9', kind: 'codex', enabled: true }, { op: 'pair_set', caller: 'claude-code', target: 'codex-9', mode: 'ask' }, { op: 'project_set', name: 'new', enabled: true }] },
     { id: 'r3', kind: 'change', target: 'client_rules', op: { op: 'client_rules', name: 'codex', tiers: { read: 'allow' }, tools: { type_text: 'default' }, enabled: true } },
     { id: 'r4', kind: 'remote_on' }, { id: 'r5', kind: 'screen_on' }, { id: 'r6', kind: 'change', target: 'unlock' },
     { id: 'r7', kind: 'change', target: 'client_add', op: { op: 'client_add', name: 'codex' } }, { id: 'r8', kind: 'agent_start', op: 'hub' }, { id: 'r9', kind: 'change', op: { op: 'constructor' } },

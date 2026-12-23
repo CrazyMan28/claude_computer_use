@@ -234,6 +234,17 @@ def test_refused_while_other_accounts_can_read_our_keys(rig, monkeypatch):
         rig.turn_on("desktop", 60)
 
 
+def test_a_warning_ends_with_the_access_it_was_about_but_the_reason_ccu_closed_it_stays(rig):
+    on(rig)
+    rig.warn("flood")
+    rig.close()
+    assert not rig.state()["on"] and rig.state()["problem"] is None
+    on(rig)
+    rig.alarm("replay")
+    rig.close()
+    assert rig.state()["problem"].startswith("Closed for safety: ")
+
+
 def test_a_warning_shows_without_closing(rig):
     on(rig)
     rig.warn("flood")

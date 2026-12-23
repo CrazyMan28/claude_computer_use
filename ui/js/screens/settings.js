@@ -3,7 +3,7 @@
 import { h } from '../dom.js';
 import { missing, toolView, toSignIn } from '../rules.js';
 import { enc, hm, nameOf, visible } from '../view.js';
-import { btn, copyable, group, note, row, says, seg, sheet, said, text, toggle, val } from '../parts.js';
+import { btn, copyable, group, note, row, says, seg, sheet, said, switchRow, text, toggle, val } from '../parts.js';
 import { addFolder, editFolder } from '../sheets.js';
 import { OLD } from './agent.js';
 import phones from './phones.js';
@@ -31,8 +31,8 @@ function folders(c) {
   const all = Object.entries(c.st.hub.projects);
   return h('div', { class: 'rows' }, all.map(([name, p]) => {
     const key = `project:${name}`;
-    return row({ key: name, title: text(name), sub: h('code', {}, text(p.path)) }, btn(says('', c.pending(`folder:${name}`) ? 'Waiting' : 'Edit', 'Waiting'), () => editFolder(c, name), { id: `folder-${name}`, 'aria-label': `Edit ${visible(name)}`, disabled: c.offline }),
-      toggle(c, { key, label: `Agents may work in ${visible(name)}`, on: p.enabled, flip: (on) => c.s.change(key, { op: 'project_set', name, enabled: on }) }));
+    return switchRow(c, { key: name, title: text(name), sub: h('code', {}, text(p.path)), room: visible(p.path) }, { key, label: `Agents may work in ${visible(name)}`, on: p.enabled, flip: (on) => c.s.change(key, { op: 'project_set', name, enabled: on }) },
+      btn(says('', c.pending(`folder:${name}`) ? 'Waiting' : 'Edit', 'Waiting'), () => editFolder(c, name), { id: `folder-${name}`, 'aria-label': `Edit ${visible(name)}`, disabled: c.offline }));
   }), row({ key: 'add', id: 'add-folder', title: 'Add a folder', sub: all.length ? null : 'Agents have nowhere to work until you add one', off: c.offline, on: () => addFolder(c) }, c.pending('project-new') && val('off', true)));
 }
 
@@ -42,7 +42,7 @@ export function hubRow(c) {
   const v = c.st.hub;
   if (!v) return h('p', { class: 'note in' }, OLD);
   const words = !v.enabled ? 'Off. Nobody can message anyone' : v.running === false ? "On, but it isn't running" : v.problem ? "On, but it doesn't work right now" : 'On, following the rules of each agent';
-  return [row({ key: 'hub', title: 'Messages between agents', sub: words }, toggle(c, { key: 'hub', label: 'Messages between agents', on: v.enabled, flip: (on) => c.s.change('hub', { op: 'hub', enabled: on }) })),
+  return [switchRow(c, { key: 'hub', title: 'Messages between agents', sub: words }, { key: 'hub', label: 'Messages between agents', on: v.enabled, flip: (on) => c.s.change('hub', { op: 'hub', enabled: on }) }),
     v.problem && h('p', { class: 'note bad in', key: 'why', role: 'status' }, text(v.problem))];
 }
 
@@ -62,7 +62,11 @@ function limits(c) {
 /** Windows asks for its own permission. Then a window opens to sign in. */
 export const isolating = (c) => c.ui.isolating && typeof c.ui.isolating !== 'object';
 export const isolateButton = (c, words = 'Set it up', agent) => btn(isolating(c) && c.ui.isolating === (agent || true) ? 'Waiting for the window that opened' : words, () => c.isolate(agent), { cls: 'y', key: agent || 'all', disabled: c.offline || isolating(c) });
-export const isolateProblem = (c) => typeof c.ui.isolating?.problem === 'string' && note('isolate', 'bad', text(c.ui.isolating.problem));
+/** What went wrong, until it is solved another way. `only` is the agent it is asked for; without it, the agent is named. */
+export function isolateProblem(c, only) {
+  const { problem, agent } = c.ui.isolating || {}, over = agent === true ? c.st.hub?.isolated : !toSignIn(c.st).includes(agent);
+  return typeof problem === 'string' && !over && (!only || only === agent) && note('isolate', 'bad', !only && agent !== true && `${agentName(c, agent)}: `, text(problem));
+}
 export const agentName = (c, a) => (a === 'claude' ? 'Claude Code' : nameOf(c.st, a));
 
 function protection(c) {
@@ -71,7 +75,7 @@ function protection(c) {
   return [h('div', { class: 'rows', key: 'rows' },
     row({ key: 'own', title: 'An account of their own', sub: v.isolated ? "On. Claude Code and Codex can't reach your files" : `${WINDOWS ? 'Windows' : 'Your computer'} asks you once. ${v.reduced_protection ? 'Reduced protection is on instead' : "Agents can't start before this"}` }, !v.isolated && isolateButton(c)),
     v.isolated && todo.map((a) => row({ key: a, title: `Sign in to ${agentName(c, a)}`, sub: 'It uses this account, not the one you use' }, isolateButton(c, 'Sign in', a))),
-    (!v.isolated || v.reduced_protection) && row({ key: 'reduced', title: 'Reduced protection', sub: v.isolated ? "You don't need this any more" : "Agents would work as you, and could read or change all your files and ccu's settings" }, toggle(c, { key: 'reduced', label: 'Reduced protection', on: v.reduced_protection, flip: (on) => c.s.change('reduced', { op: 'reduced_protection', on }) }))),
+    (!v.isolated || v.reduced_protection) && switchRow(c, { key: 'reduced', title: 'Reduced protection', sub: v.isolated ? "You don't need this any more" : "Agents would work as you, and could read or change all your files and ccu's settings" }, { key: 'reduced', label: 'Reduced protection', on: v.reduced_protection, flip: (on) => c.s.change('reduced', { op: 'reduced_protection', on }) })),
   isolateProblem(c), h('p', { class: 'ab', key: 'forge' }, 'Forge always works as you, in your real folders.')];
 }
 export const WINDOWS = /^Win/.test(navigator.platform);

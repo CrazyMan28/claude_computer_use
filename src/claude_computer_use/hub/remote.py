@@ -236,6 +236,8 @@ class Remote:
             was, self._until, self._pairing_until = self._until, 0.0, 0.0
             child, self._child = self._child, None
             self._signins.clear()
+            if was:
+                self.problem = ""  # a warning was about this access. Whoever closes it for a reason says so after this
         self.core.withdraw(self._asked)
         if self.screen is not None:
             self.screen.off()

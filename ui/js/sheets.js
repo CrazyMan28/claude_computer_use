@@ -2,8 +2,8 @@
 
 import { h } from './dom.js';
 import { addAgent, apart, blocked, callers, draftAgent, KINDS, kindsToAdd, modesFor, moreRules, newAgent, pairMode, rulesOf, tierMode, toolMode, toolsByTier, toRule, toSignIn, hookView } from './rules.js';
-import { Cap, enc, HOOK, hm, isOwn, kindWords, nameOf, own, preview, requestTitle, saysAll, shown, TIER, timeLeft, toolWords, visible, whoName, WORD, wrote } from './view.js';
-import { btn, choices, code, copyable, field, group, note, row, said, seg, sheet, sure, text, toggle, val } from './parts.js';
+import { Cap, enc, HOOK, hm, isOwn, kindWords, nameOf, opsOf, own, preview, requestTitle, saysAll, shown, TIER, timeLeft, toolWords, visible, whoName, WORD, wrote } from './view.js';
+import { btn, choices, code, copyable, field, group, note, row, said, seg, sheet, sure, switchRow, text, val } from './parts.js';
 import { diffSheet, savedSheet } from './screens/run.js';
 import { commandSheet, installSheet, isolateButton, isolateProblem } from './screens/settings.js';
 
@@ -23,7 +23,7 @@ function rule(c, { who, key, view }) {
   const single = tier && toolsByTier(c.st)[tier].length > 0, set = single && apart(c.st, who, tier).length;
   return sheet(c, { id: 'rule', title: `${name}: ${x.title.charAt(0).toLowerCase()}${x.title.slice(1)}` }, h('p', {}, `${x.about}.`.replace('..', '.')),
     choices(c, { key, label: x.title, mode: x.mode, modes: x.modes, means: x.says, pick: (mode) => then(c, () => c.s.change(key, x.op(mode)), `r-${key}`) }),
-    said(c, key), x.why && h('p', { class: 'note', key: 'why' }, x.why), x.needs && (c.phone ? h('p', { class: 'ab', key: 'where' }, `On your computer, open ccu, then ${whoName(c.st, x.needs.app)}, and turn on ${HOOK[x.needs.id]}.`) : turnOn(c, x.needs)),
+    said(c, key), x.why && h('p', { class: 'note', key: 'why' }, x.why), x.needs && (c.phone && !c.pending(`hook:${x.needs.app}/${x.needs.id}`) ? h('p', { class: 'ab', key: 'where' }, `On your computer, open ccu, then ${whoName(c.st, x.needs.app)}, and turn on ${HOOK[x.needs.id]}.`) : turnOn(c, x.needs)),
     !x.modes.includes('allow') && h('p', { class: 'note', key: 'never' }, who === 'grok' ? "Allow isn't offered, because it comes in from the internet." : "Allow isn't offered, because ccu started it and the window is yours."),
     single && !c.phone && h('div', { class: 'rows' }, row({ key: 'tools', title: 'Set tools one by one', sub: set ? `${set} set separately` : 'All follow the choice above', on: () => go(c, { view: 'tools' }) })));
 }
@@ -31,7 +31,8 @@ function rule(c, { who, key, view }) {
 /** The way on from a rule that doesn't count because its hook is off. */
 function turnOn(c, { app, id }) {
   const h0 = c.st.hooks.find((x) => x.app === app), v = hookView(h0, id), name = whoName(c.st, app);
-  return h0.found !== false && !c.pending(`hook:${app}/${id}`) && btn(`Turn on ${v.name} in ${name}`, () => showHook(c, app, v, name), { cls: 'w wide', key: 'hook', disabled: c.offline });
+  if (c.pending(`hook:${app}/${id}`)) return h('p', { class: 'wn', key: 'hook' }, 'You asked to turn it on. That waits for your phone.');
+  return h0.found !== false && btn(`Turn on ${v.name} in ${name}`, () => showHook(c, app, v, name), { cls: 'w wide', key: 'hook', disabled: c.offline });
 }
 
 function tools(c, who, name, tier) {
@@ -39,7 +40,7 @@ function tools(c, who, name, tier) {
   return sheet(c, { id: 'tools', title: `${name}: ${TIER[tier].name.toLowerCase()}` }, h('p', {}, `The group is set to ${WORD[all]}. A tool can have a rule of its own.`),
     h('ul', { class: 'tl' }, toolsByTier(c.st)[tier].map((x) => {
       const key = `tool:${who}:${x}`, mode = toolMode(client, x), words = toolWords(x), wait = c.pending(key);
-      return h('li', { key: x }, h('span', { class: 'tx' }, words && Cap(words), code(x), wait ? h('span', { class: 'wn', role: 'status' }, `${wait.mode === 'default' ? 'The group' : WORD[wait.mode]} is waiting for your phone`) : said(c, key)), h('select', {
+      return h('li', { key: x }, h('span', { class: 'tx' }, words && Cap(words), wait ? h('span', { class: 'wn', role: 'status' }, `${wait.mode === 'default' ? 'The group' : WORD[wait.mode]} is waiting for your phone`) : [code(x), said(c, key)]), h('select', {
         'aria-label': words ? Cap(words) : visible(x), value: mode, disabled: c.offline,
         // Put the server's answer back at once: the new one shows when the server confirms it.
         on: { change: (e) => { const m = e.target.value; e.target.value = mode; c.s.change(key, { op: 'client_rules', name: who, tools: { [x]: toRule(m) } }); } },
@@ -64,12 +65,13 @@ function open(c, { what }) {
 /** Where Grok finds ccu, and the ten minutes in which a new sign-in counts. The code itself is typed in a native screen on the phone. */
 function signin(c) {
   const v = c.st.remote, may = v?.pairing_until > c.now;
-  if (!v?.on) return sheet(c, { id: 'signin', title: 'Grok bot signs in' }, h('p', {}, 'Let Grok bot in first. Then this shows the address Grok needs.'));
+  const out = v?.connected && sure(c, { words: 'Sign out', label: 'Sign Grok bot out', lost: 'It has to sign in again with a code before it can come back.', no: 'Keep it signed in', cls: 'r wide', run: () => c.s.ask('signout', 'POST', '/v1/remote/disconnect', {}) });
+  if (!v?.on) return sheet(c, { id: 'signin', title: v?.connected ? 'Grok bot is signed in' : 'Grok bot signs in' }, h('p', {}, v?.connected ? "It is shut out now, so it can't come in. It can again once you let it in, without a new code." : 'Let Grok bot in first. Then this shows the address Grok needs.'), out, said(c, 'signout'));
   return sheet(c, { id: 'signin', title: v.connected ? 'Grok bot is signed in' : 'Grok bot signs in' },
     h('p', {}, v.connected ? 'You added this address in Grok:' : 'In Grok, add a connector with this address. Grok then shows a code to type on your phone.'), v.url && copyable(c, v.url, 'address'),
     may ? [h('p', { class: 'wn', key: 'may' }, `It can sign in now, ${timeLeft(v.pairing_until, c.now)}.`), c.phone && btn("Enter Grok bot's code", () => c.ccu.openSignIn(), { cls: 'y wide' })]
       : btn(v.connected ? 'Let it sign in again, for 10 minutes' : 'Let it sign in, for 10 minutes', () => c.s.ask('pairing', 'POST', '/v1/remote/pairing', {}), { cls: 'wide', disabled: c.offline || c.s.busy.has('pairing') }),
-    v.connected && sure(c, { words: 'Sign out', label: 'Sign Grok bot out', lost: 'It has to sign in again with a code before it can come back.', no: 'Keep it signed in', cls: 'r wide', run: () => c.s.ask('signout', 'POST', '/v1/remote/disconnect', {}) }),
+    out,
     said(c, 'pairing'), said(c, 'signout'));
 }
 
@@ -119,8 +121,8 @@ function agent(c, { id, label }) {
   if (!a) return null;
   const who = a.kind === 'claude' ? 'claude' : id, sign = !c.phone && a.kind !== 'forge' && toSignIn(c.st).includes(who);
   return sheet(c, { id: 'agent', title: name, wide: true },
-    h('div', { class: 'rows' }, sign && row({ key: 'sign', title: 'Needs you to sign in', sub: 'A window opens for it. It uses an account of its own' }, isolateButton(c, 'Sign in', who)), row({ key: 'on', title: 'Can be messaged', sub: a.enabled ? 'On' : 'Off, so nobody can message it' }, toggle(c, { key, label: `${name} can be messaged`, on: a.enabled, flip: (on) => c.s.change(key, { op: 'agent_set', name: id, enabled: on }) }))),
-    said(c, key), sign && isolateProblem(c), a.blocked && note('blocked', 'bad', text(a.blocked)),
+    h('div', { class: 'rows' }, sign && row({ key: 'sign', title: 'Needs you to sign in', sub: 'A window opens for it. It uses an account of its own' }, isolateButton(c, 'Sign in', who)), switchRow(c, { key: 'on', title: 'Can be messaged', sub: a.enabled ? 'On' : 'Off, so nobody can message it' }, { key, label: `${name} can be messaged`, on: a.enabled, flip: (on) => c.s.change(key, { op: 'agent_set', name: id, enabled: on }) })),
+    said(c, key), sign && isolateProblem(c, who), a.blocked && note('blocked', 'bad', text(a.blocked)),
     group('from', 'Who may message it', null, callers(c.st).map((w) => { const k = `pair:${w}>${id}`; return row({ key: w, title: whoName(c.st, w) === name ? `Another ${name}` : whoName(c.st, w), on: () => c.open({ kind: 'rule', who: w, key: k, from: { kind: 'agent', id } }) }, val(pairMode(c.st, w, id), c.pending(k))); })),
     can.length > 0 && h('div', { class: 'grp', key: 'can' }, h('h3', {}, 'What it can do'), h('ul', { class: 'plain' }, can.map((x, i) => h('li', { key: i }, text(x))))),
     h('form', { class: 'line', key: 'name', on: { submit: async (e) => { e.preventDefault(); if (typedName.trim()) { const at = c.mine(), r = await c.s.change(`name:${id}`, { op: 'agent_set', name: id, label: typedName.trim() }); if (r?.ok) { at.set({ label: undefined }); c.say('Saved'); } } } } },
@@ -158,6 +160,7 @@ export async function addFolder(c) {
 export const editFolder = (c, name) => { const p = c.st.hub.projects[name]; c.open({ kind: 'folder', form: { old: name, name, path: p.path || '', tests: (p.tests || []).join('\n') } }); };
 function folder(c, { form: f }) {
   const key = f.old ? `folder:${f.old}` : 'project-new', set = (more) => go(c, { form: { ...c.ui.sheet.form, ...more } }), taken = !f.old && Boolean(own(c.st.hub.projects, f.name.trim())), p = c.pending(key);
+  const asked = p && f.old && opsOf(c.waiting.find((r) => r.id === p.id) || {}).find((o) => o.op === 'project_set')?.tests;
   return sheet(c, { id: 'folder', title: f.old ? visible(f.old) : 'Add this folder?', wide: true },
     h('form', { class: 'form', key: 'form', on: { submit: (e) => {
       e.preventDefault();
@@ -167,7 +170,7 @@ function folder(c, { form: f }) {
     h('div', { class: 'rows' }, row({ key: 'path', title: 'Folder', sub: code(f.path) }, btn('Change', async () => { const x = await pickFolder(c); if (x) set({ path: x.path, problem: x.problem, ...(f.old ? {} : { name: unused(c, x.name) }) }); }))),
     f.problem && note('problem', 'bad', text(f.problem), ". Agents work on a copy that Git makes, so it has to be a Git project with a commit."),
     !f.old && field({ id: 'name', label: 'Name', hint: 'Lowercase letters, digits, - and _', value: f.name, on: { input: (e) => set({ name: e.target.value }) } }), taken && note('taken', 'bad', 'There is already a folder with this name. Give this one another name.'),
-    field({ id: 'tests', label: 'Commands agents may run here without asking', hint: 'One per line, for example: npm test. Leave it empty to be asked.', tag: 'textarea', rows: 3, value: f.tests, on: { input: (e) => set({ tests: e.target.value }) } }),
+    field({ id: 'tests', label: 'Commands agents may run here without asking', hint: 'One per line, for example: npm test. Leave it empty to be asked.', tag: 'textarea', rows: 3, value: f.tests, on: { input: (e) => set({ tests: e.target.value }) } }), Array.isArray(asked) && h('p', { class: 'wn', key: 'asked' }, 'You asked for these. They wait for your phone: ', code(asked.join(', '))),
     btn(p ? 'Waiting. Press to take it back' : f.old ? 'Save' : 'Ask my phone', null, { type: 'submit', on: {}, cls: 'w wide', disabled: c.offline || c.s.busy.has(key) || (!p && (Boolean(f.problem) || taken || !f.name.trim())) }), said(c, key)),
     f.old && sure(c, { words: `Remove ${visible(f.old)}`, label: `Remove ${visible(f.old)}`, lost: `Agents can't work in ${visible(f.old)} any more. The folder itself stays.`, cls: 'r wide', run: () => c.s.change(`rm:${key}`, { op: 'project_remove', name: f.old }) }));
 }

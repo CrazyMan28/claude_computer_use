@@ -462,6 +462,7 @@ test('pausing keeps everything, and disconnecting asks once more and says what g
   const on = sw(page, 'Claude Code may use ccu');
   await on.click();
   await expect(page.locator('main')).toContainText('Paused. Its key and its rules are kept');
+  await beat(page);
   await on.click();
   await expect(on).toHaveClass(/wt/);
   await open(page, 'agents/codex/more');
@@ -829,7 +830,7 @@ test('finished work: see the changes, save them, and how to use the file', async
   await expect(button(page, 'See the changes')).toBeFocused();
   await dev(page, () => { ccuDev.saves = false; });
   await button(page, 'Save as a file').click();
-  await expect.poll(() => sent(page, '/host/patch/save')).toHaveLength(1); // or the next line would change the answer to this one
+  await expect(button(page, 'Save as a file')).toBeEnabled(); // it was answered, or the next line would change that answer
   await expect(sheet(page)).toHaveCount(0);
   await dev(page, () => { ccuDev.saves = true; });
   await button(page, 'Save as a file').click();
@@ -1146,6 +1147,7 @@ test('a press right after the page moved is ignored, by pointer only', async ({ 
   await page.waitForTimeout(600);
   await press(page, hub);
   await expect.poll(() => count(page)).toBe(1);
+  await beat(page);
   await change(page, (s) => { s.locked = false; });
   await expect(page.getByText('Everything is stopped', { exact: true })).toHaveCount(0);
   await hub.focus();

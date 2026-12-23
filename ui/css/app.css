@@ -37,7 +37,7 @@ html.dk { scrollbar-gutter: stable; }
 .skip { position: absolute; left: 8px; top: -80px; z-index: 20; padding: 10px 16px; border-radius: 9px; background: var(--ink); color: #1b1a18; }
 .skip:focus { top: 8px; }
 /* The page just moved, or something opened over it, so a press that was on its way would land on something else. */
-.held :is(main, .side, .dock) :is(button:not(#stop), a, select, input), .held .sheet { pointer-events: none; }
+.held main :is(button:not(#stop), a, select, input, summary), .held-menu :is(.side, .dock) :is(button:not(#stop), a), .held .sheet { pointer-events: none; }
 
 /* ---- frame */
 #app { display: flex; min-height: 100vh; min-height: 100dvh; }
@@ -190,7 +190,8 @@ ul.plain { padding-left: 19px; color: var(--dim); list-style: disc; }
 .tl li { display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 6px 0; }
 .tl li + li { border-top: 1px solid var(--line); }
 .tl .tx { flex: 1 1 0; line-height: 1.35; }
-.tl code { display: block; font-size: 12.5px; color: var(--faint); }
+.tl :is(code, .wn) { display: block; font-size: 12.5px; line-height: 17px; }
+.tl code { color: var(--faint); }
 .tl select { flex: none; height: 38px; padding: 0 8px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line2); }
 .fact { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .addr { flex: 1 1 200px; padding: 10px 13px; border-radius: 11px; background: var(--side); }
@@ -331,7 +332,11 @@ p.box { font: 400 16.5px/1.5 var(--serif); }
 .dk .toasts { left: 214px; }
 .toast { max-width: 560px; padding: 11px 18px; border-radius: 13px; background: var(--ink); color: #1b1a18; font-weight: 500; font-size: 14.5px; pointer-events: auto; animation: rise .3s var(--ease); }
 .toast:empty { display: none; }
-.sheet .toasts { position: absolute; left: 0; bottom: 14px; }
+/* In a sheet it lies on the title for a moment, the one place that never has a control. */
+.sheet .hd { position: sticky; top: 0; z-index: 3; margin: -20px -22px 0; padding: 20px 22px 0; background: var(--over); }
+.sheet .toasts { position: absolute; inset: 14px 66px auto 12px; padding: 0; align-items: stretch; }
+.sheet .toast { min-height: 44px; display: grid; align-items: center; padding: 6px 14px; }
+.sheet .toast:empty { display: none; }
 .toast.long { display: flex; align-items: center; gap: 14px; padding: 9px 10px 9px 18px; }
 .toast .btn { color: #1b1a18; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .35); }
 .toast mark { color: #5c3d00; }
@@ -366,6 +371,7 @@ p.box { font: 400 16.5px/1.5 var(--serif); }
 .ph .sheet[open] { transform: none; transition: transform .36s var(--ease); }
 @starting-style { .ph .sheet[open] { opacity: 1; transform: translateY(100%); } }
 .ph .in { padding: 16px 18px max(22px, env(safe-area-inset-bottom)); }
+.ph .sheet .hd { margin: -16px -18px 0; padding: 16px 18px 0; }
 .ph .in > .hd { order: -2; } .ph .in > .note[role] { order: -1; }
 .ph .toasts { bottom: calc(var(--dock, 0px) + 14px); }
 
