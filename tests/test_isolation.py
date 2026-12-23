@@ -362,7 +362,7 @@ function Remove-NetFirewallRule {{ }}
 function Get-CimInstance {{ 'profile' }}
 function Remove-CimInstance {{ [CmdletBinding()] param([Parameter(ValueFromPipeline)]$x) if ($global:busy-- -gt 0) {{ throw 'The process cannot access the file because it is being used by another process.' }} say 'remove profile' }}
 function Restart-Service {{ param($Name, [switch]$Force) say "restart $Name"; if (-not $global:held) {{ $global:free = $true }} }}
-function reg.exe {{ say "reg $args"; if ($global:free) {{ $global:busy = 0 }} else {{ [Console]::Error.WriteLine('ERROR: Access is denied.') }} }}
+function reg.exe {{ say "reg $args"; if ($global:free -and ++$global:tries -gt 2) {{ $global:busy = 0 }} else {{ [Console]::Error.WriteLine('ERROR: Access is denied.') }} }}
 function Remove-ItemProperty {{ }}
 function Get-LocalGroupMember {{ param($SID) if ($SID -like '*-545') {{ 'member' }} }}
 function Test-Path {{ $true }}
@@ -415,6 +415,7 @@ def test_undo_restarts_the_profile_service_when_that_keeps_the_accounts_files_op
     after = did[did.index("restart ProfSvc"):]
     assert after.index(r"reg unload HKU\S-1_Classes") < after.index(r"reg unload HKU\S-1") < after.index("remove profile")
     assert did.count("restart ProfSvc") == 1  # one restart lets go of both accounts
+    assert after.count(r"reg unload HKU\S-1_Classes") > 1  # refused at first, right after the restart
 
 
 @pytest.mark.skipif(not WIN, reason="PowerShell")
