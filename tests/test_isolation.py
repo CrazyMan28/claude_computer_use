@@ -35,7 +35,7 @@ def marker(**kw):
 
 
 def test_not_isolated_by_default():
-    assert isolation.isolated() is False and "ccu isolate" in isolation.problem()
+    assert isolation.isolated() is False and isolation.problem().endswith("Run ccu isolate")  # it asks Windows itself
 
 
 def owned_by_me(path):
@@ -179,10 +179,15 @@ def test_setup_says_how_to_sign_in_when_isolated(monkeypatch):
     monkeypatch.setattr(setup_tools, "_run", lambda *a, **k: "1.2.3")
     edit("agent_set", "codex-1", kind="codex", enabled=True)
     items = setup_tools.Setup()._claude() + setup_tools.Setup()._codex()
-    mine = [i for i in items if i["id"] in ("claude", "codex:codex-1")]
+    mine = {i["id"]: i for i in items if i["id"] in ("claude", "codex:codex-1")}
     assert len(mine) == 2
-    for i in mine:
-        assert i["signed_in"] is None and not i["actions"] and "ccu isolate --sign-in" in i["detail"]
+    for name, i in (("claude", mine["claude"]), ("codex-1", mine["codex:codex-1"])):
+        assert i["signed_in"] is False and not i["actions"]
+        assert i["detail"] == f"Not signed in. To sign in, run: ccu isolate --sign-in {name}"
+    isolation.ROOT.mkdir(exist_ok=True)
+    isolation.note_signed_in("claude", "claude")
+    claude = setup_tools.Setup()._claude()[0]
+    assert claude["signed_in"] is True and claude["detail"] == "Runs under an account of its own"
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows permissions")

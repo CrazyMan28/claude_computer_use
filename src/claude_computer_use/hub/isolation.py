@@ -52,14 +52,14 @@ def problem() -> Optional[str]:
 def _look() -> Optional[str]:
     mark = ROOT / "isolated.json"
     if not mark.exists():
-        return "Needs a separate account first. Run ccu isolate as administrator"
+        return "Needs a separate account first. Run ccu isolate"
     if not _admin_owned(mark):
         return "The separate account setup wasn't made by an administrator. Run ccu isolate again"
     try:
         version = json.loads(mark.read_text(encoding="utf-8"))["version"]
     except (OSError, ValueError, KeyError, TypeError):
         version = None
-    return None if version == __version__ else "ccu was updated. Run ccu isolate again as administrator"
+    return None if version == __version__ else "ccu was updated. Run ccu isolate again"
 
 
 def isolated() -> bool:

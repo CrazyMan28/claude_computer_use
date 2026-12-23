@@ -1075,41 +1075,13 @@ def cmd_lock(args) -> int:
 
 def _team(kinds: list[str], folder: str) -> int:
     """Everything it takes until Claude Code may message these agents, in one approval."""
-    import re
+    from claude_computer_use.hub import steps
+    from claude_computer_use.security.core import CoreError
 
-    from claude_computer_use.hub import agents, workspace
-    from claude_computer_use.security import changes, policy
-    from claude_computer_use.setup_tools import INSTALLS
-
-    if not kinds or set(kinds) - {"claude", "codex"}:
-        raise SystemExit("ccu: with --folder, name one or both of: claude, codex")
-    for kind in kinds:
-        if not agents.command(kind):
-            raise SystemExit(f"ccu: {changes.APPS[kind]} is not installed. Install it, then run this again: "
-                             f"{subprocess.list2cmdline(INSTALLS[kind])}")
-    path = Path(folder).resolve()
-    if why := workspace.folder_problem(str(path)):
-        raise SystemExit(f"ccu: {path}: {why}" + (
-            ". Agents work on a copy that Git makes, so it has to be a Git project with a commit" if path.is_dir() else ""))
-    hub, ops = policy.load_policy()["hub"], []
-    if not hub["enabled"]:
-        ops.append({"op": "hub", "enabled": True})
-    for kind in dict.fromkeys(kinds):
-        mine = sorted((n for n, a in hub["agents"].items() if a.get("kind") == kind),
-                      key=lambda n: not hub["agents"][n].get("enabled"))
-        names = ([] if kind == "codex" else [kind]) + [f"{kind}-{i}" for i in range(1 if kind == "codex" else 2, 99)]
-        name = mine[0] if mine else next(n for n in names if n not in hub["agents"])
-        if not mine:
-            ops.append({"op": "agent_set", "name": name, "kind": kind, "label": changes.APPS[kind], "enabled": True})
-        elif not hub["agents"][name].get("enabled"):
-            ops.append({"op": "agent_set", "name": name, "enabled": True})
-        if hub["pairs"].get(f"{changes.LOCAL_CLIENT}>{name}", "off") == "off":
-            ops.append({"op": "pair_set", "caller": changes.LOCAL_CLIENT, "target": name, "mode": "ask"})
-    there = next((n for n, p in hub["projects"].items() if Path(p["path"]) == path), None)
-    if there is None or not hub["projects"][there].get("enabled"):
-        base = re.sub(r"[^a-z0-9]+", "-", path.name.lower()).strip("-")[:28] or "project"
-        name = there or next(n for n in (base, *(f"{base}-{i}" for i in range(2, 999))) if n not in hub["projects"])
-        ops.append({"op": "project_set", "name": name, "enabled": True, **({} if there else {"path": str(path)})})
+    try:
+        ops = steps.team(kinds, str(Path(folder).resolve()))
+    except CoreError as exc:
+        raise SystemExit(f"ccu: {exc}") from None
     if not ops:
         print("That is already set up.")
         return 0

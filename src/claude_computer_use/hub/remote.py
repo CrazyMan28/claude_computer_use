@@ -122,7 +122,7 @@ class Remote:
     def _blocked(self) -> Optional[str]:
         pol = policy.load_policy()
         if not self.isolated():
-            return isolation.problem() or "Needs a separate account first. Run ccu isolate as administrator"
+            return isolation.problem() or "Needs a separate account first. Run ccu isolate"
         if why := files.exposed():
             return why
         if pol.get("kill_switch"):

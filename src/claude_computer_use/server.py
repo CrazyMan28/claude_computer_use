@@ -44,7 +44,7 @@ from mcp.server.transport_security import TransportSecuritySettings  # noqa: E40
 from claude_computer_use import __version__, auth, proof, screen, session, tools_browser, tools_desktop, worker  # noqa: E402
 from claude_computer_use.browser_bridge import bridge  # noqa: E402
 from claude_computer_use.config import load_config, role_token  # noqa: E402
-from claude_computer_use.hub import access, connect, service as hub  # noqa: E402
+from claude_computer_use.hub import access, connect, service as hub, steps  # noqa: E402
 from claude_computer_use.security import api, device_api, devices, listeners, policy  # noqa: E402
 from claude_computer_use.setup_tools import Setup  # noqa: E402
 from claude_computer_use.security.core import APPROVED, CoreError, ToolDenied, get_core  # noqa: E402
@@ -350,6 +350,19 @@ async def remove_phone(device_id: str):
 async def connect_app(request: Request):
     body = await api.json_body(request)
     return connect.connect(_whole_core(), "desktop", body.get("name"), body.get("on", True))
+
+
+@app.post("/v1/folder")
+async def check_folder(request: Request):
+    body = await api.json_body(request)
+    return await asyncio.to_thread(steps.folder, body.get("path"))
+
+
+@app.post("/v1/team")
+async def first_agents(request: Request):
+    body = await api.json_body(request)
+    ops = await asyncio.to_thread(steps.team, body.get("kinds"), body.get("folder"))
+    return _whole_core().change("desktop", {"changes": ops}) if ops else {"status": "done"}
 
 
 _setup = Setup(lambda: bridge.connected)

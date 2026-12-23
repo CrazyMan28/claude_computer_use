@@ -207,6 +207,58 @@ def test_only_agents_ccu_knows_can_be_added_with_a_folder(core, tmp_path):  # no
         run("agent", "add", "cursor", "--folder", str(project(tmp_path)))
 
 
+# ---- the same, asked for in the app
+
+@pytest.fixture
+def desk(core):  # noqa: F811
+    from starlette.testclient import TestClient
+
+    import signed
+    from claude_computer_use import server
+
+    web = TestClient(server.app, headers={"host": "127.0.0.1:8830"})
+    web.auth = signed.As("desktop")
+    return web
+
+
+def test_the_app_can_check_a_folder_when_it_is_chosen(desk, tmp_path):
+    folder = project(tmp_path)
+    assert desk.post("/v1/folder", json={"path": str(folder)}).json() == {
+        "path": str(folder.resolve()), "name": "my-site", "problem": None}
+    edit("project_set", "my-site", path=str(tmp_path), enabled=True)
+    assert desk.post("/v1/folder", json={"path": str(folder)}).json()["name"] == "my-site-2"  # that name is taken
+    assert desk.post("/v1/folder", json={"path": str(tmp_path)}).json()["name"] == "my-site"  # it has one already
+    gone = desk.post("/v1/folder", json={"path": str(tmp_path / "gone")}).json()
+    assert gone["problem"] == "There is no folder there"
+    for bad in ({}, {"path": 5}, {"path": ""}, {"path": "music"}, {"path": "a\0b"}):
+        assert desk.post("/v1/folder", json=bad).status_code == 400, bad
+
+
+def test_the_app_asks_for_the_first_agents_in_one_approval(core, desk, tmp_path):  # noqa: F811
+    phone, folder = Phone(), project(tmp_path)
+    phone.pair(core.registry)
+    body = {"kinds": ["codex"], "folder": str(folder)}
+    asked = desk.post("/v1/team", json=body).json()
+    assert asked["status"] == "awaiting_approval" and [w["id"] for w in core.waiting()] == [asked["id"]]
+    phone.approve(core, asked["id"])
+    hub = policy.load_policy()["hub"]
+    assert hub["pairs"] == {"claude-code>codex-1": "ask"} and list(hub["projects"]) == ["my-site"]
+    assert desk.post("/v1/team", json=body).json() == {"status": "done"} and core.waiting() == []
+
+
+def test_what_can_not_work_is_refused_in_the_app_too(core, desk, tmp_path, monkeypatch):  # noqa: F811
+    Phone().pair(core.registry)
+    (tmp_path / "plain").mkdir()
+    ask = lambda kinds, folder: desk.post("/v1/team", json={"kinds": kinds, "folder": str(folder)})  # noqa: E731
+    assert "not a Git project" in ask(["codex"], tmp_path / "plain").json()["error"]
+    for kinds in ([], ["cursor"], "codex", [["codex"]], None):
+        assert ask(kinds, project(tmp_path, f"p{kinds}".replace("'", ""))).status_code == 400, kinds
+    monkeypatch.setattr(agents, "command", lambda kind: None)
+    r = ask(["codex"], project(tmp_path))
+    assert r.status_code == 400 and "Codex is not installed" in r.json()["error"]
+    assert core.waiting() == []
+
+
 # ---- the phone
 
 def test_the_code_is_shown_in_the_app_and_never_in_the_terminal(core, monkeypatch, capsys):  # noqa: F811

@@ -76,6 +76,10 @@ Desktop only: `GET /v1/runs/{id}/patch`, the run's changes as `text/plain`, byte
 `git apply` (untrusted; 400 says why if there is no patch); `POST /v1/connect {name: codex or forge, on?: true or false}`,
 below; `POST /v1/requests/{id}/deny`; `POST /v1/pair/start` -> `{code, expires, computer,
 host (null if Tailscale is off), port, fingerprint}`; `POST /v1/devices/{id}/remove`;
+`POST /v1/folder {path}` -> `{path, name, problem}`: what a folder would be called as a project, and why agents couldn't
+work in it, or null; `POST /v1/team {kinds: [claude, codex], folder}`: everything it takes until Claude Code may message
+those agents there, as one `change` (`{status:"done"}` if it may already, 400 if an agent isn't installed or the folder
+won't do);
 `GET /v1/setup` -> `{items:[{id, name, type: cli or app, found, version, signed_in (true, false or null),
 detail, actions:[{id, label, command}]}]}`; `POST /v1/setup/{action id}` -> `{status:"started"}`,
 progress shows up in the next `GET /v1/setup` as `busy` and `last_result`;
