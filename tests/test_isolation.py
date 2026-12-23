@@ -339,6 +339,7 @@ def test_both_services_read_their_settings_from_the_closed_folder():
 FAKES = r"""
 $global:left = {left}
 $global:busy = {busy}
+$global:held = ${held}
 function say($x) {{ Add-Content -LiteralPath '{log}' $x }}
 function Get-LocalUser {{ [pscustomobject]@{{ Description = 'Made by ccu isolate. Runs with few rights.'; SID = [pscustomobject]@{{ Value = 'S-1' }} }} }}
 function Disable-LocalUser {{ say 'disable' }}
@@ -360,6 +361,7 @@ function Get-NetFirewallRule {{ }}
 function Remove-NetFirewallRule {{ }}
 function Get-CimInstance {{ 'profile' }}
 function Remove-CimInstance {{ [CmdletBinding()] param([Parameter(ValueFromPipeline)]$x) if ($global:busy-- -gt 0) {{ throw 'The process cannot access the file because it is being used by another process.' }} say 'remove profile' }}
+function reg.exe {{ say "reg $args"; if (-not $global:held) {{ $global:busy = 0 }} else {{ [Console]::Error.WriteLine('ERROR: Access is denied.') }} }}
 function Remove-ItemProperty {{ }}
 function Get-LocalGroupMember {{ param($SID) if ($SID -like '*-545') {{ 'member' }} }}
 function Test-Path {{ $true }}
@@ -369,11 +371,11 @@ exit $LASTEXITCODE
 """
 
 
-def pretend(tmp_path, step, left, busy=0):
+def pretend(tmp_path, step, left, busy=0, held=True):
     """The real script, with every command that would change this computer replaced."""
     log, run = tmp_path / "log.txt", tmp_path / "run.ps1"
     log.write_text("")
-    run.write_text(FAKES.format(left=left, busy=busy, log=log, script=isolation.SCRIPT, step=step), encoding="utf-8")
+    run.write_text(FAKES.format(left=left, busy=busy, held=held, log=log, script=isolation.SCRIPT, step=step), encoding="utf-8")
     r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(run)], text=True,
                        input=json.dumps({"root": "x", "python": "x", "args": "x", "passwords": {"ccu-agents": "pw"}}),
                        capture_output=True, timeout=60, env=isolation.ps_env())
@@ -403,6 +405,13 @@ def test_undo_waits_until_windows_lets_go_of_the_accounts_profile(tmp_path):
     r, did = pretend(tmp_path, "undo", left=0, busy=3)
     assert r.returncode == 0, r.stdout + r.stderr
     assert did.index("remove profile") < did.index("remove user")
+
+
+@pytest.mark.skipif(not WIN, reason="PowerShell")
+def test_undo_unloads_the_settings_that_windows_keeps_open_after_the_last_program_ended(tmp_path):
+    r, did = pretend(tmp_path, "undo", left=0, busy=9999, held=False)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert did.index(r"reg unload HKU\S-1_Classes") < did.index(r"reg unload HKU\S-1") < did.index("remove profile")
 
 
 @pytest.mark.skipif(not WIN, reason="PowerShell")

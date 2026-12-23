@@ -28,9 +28,15 @@ function Close-Ours([string]$name) {
     }
     throw "Something that runs as $name is still running and could not be ended. Restart the computer and try again"
 }
-# Windows lets go of an account's files a while after its last program ended.
+# Windows keeps the settings of an account that ran a task loaded, also long after its last program ended,
+# and then its folder can't go. It refuses to unload what a program still has open.
+function Close-Settings([string]$sid) {
+    $ErrorActionPreference = 'Continue' # what reg.exe says must not end this script
+    foreach ($key in "HKU\${sid}_Classes", "HKU\$sid") { reg.exe unload $key 2>&1 | Out-Null }
+}
 function Remove-Profile([string]$name, [string]$sid) {
     for ($i = 0; $i -lt 60; $i++) {
+        Close-Settings $sid
         try { Get-CimInstance Win32_UserProfile -Filter "SID='$sid'" | Remove-CimInstance -ErrorAction Stop; return }
         catch { $why = $_.Exception.Message; Start-Sleep -Milliseconds 500 }
     }
