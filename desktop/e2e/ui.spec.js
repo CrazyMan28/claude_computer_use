@@ -614,7 +614,10 @@ test('tools: what needs something comes first, and only the command shown runs',
   await button(sheet(page), 'Install now').click();
   await expect(page.locator('.row', { hasText: 'Git' })).toContainText('Working on it');
   expect((await posts(page)).map(([p]) => p)).toEqual(['/v1/setup/install_git']);
+  // What to run is in the sheet, so its row doesn't lead up to it.
+  await expect(page.locator('.row', { hasText: 'Forge' })).not.toContainText('then run');
   await button(page, 'How to connect Forge').click();
+  await expect(sheet(page)).toContainText('open Settings, Phone access, copy the link, then run:');
   await button(sheet(page), 'Copy the command').click();
   await expect.poll(() => dev(page, () => ccuDev.copied)).toEqual(['ccu pair-forge <link>']);
 });

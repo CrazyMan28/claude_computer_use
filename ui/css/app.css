@@ -70,6 +70,7 @@ main { flex: 1 1 0; display: flex; flex-direction: column; overflow-x: clip; }
 .cl { display: flex; flex-direction: column; gap: 28px; }
 .one { max-width: 700px; display: flex; flex-direction: column; gap: 22px; }
 .one.cl { gap: 28px; }
+.pg:has(> .one) > .bar { max-width: 700px; }
 /* While everything is stopped, no rule counts. */
 .halt :is(.val, .big, .sw) { opacity: .82; filter: grayscale(1); }
 

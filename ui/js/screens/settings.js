@@ -88,7 +88,7 @@ function tools(c) {
 }
 const resultOf = (i) => i.last_result && (typeof i.last_result === 'object' ? i.last_result.text || i.last_result.detail || i.last_result.error : i.last_result);
 function tool(c, i, t) {
-  const actions = Array.isArray(i.actions) ? i.actions : [], busy = i.busy || (c.s.setup.busy && actions.some((a) => a.id === c.s.setup.busy)), words = [t.facts.map((x, k) => (k ? x[0].toLowerCase() + x.slice(1) : x)).join(', '), t.state !== 'in' && t.words && ['. ', text(t.words)], resultOf(i) && ['. ', text(resultOf(i))]];
+  const actions = Array.isArray(i.actions) ? i.actions : [], busy = i.busy || (c.s.setup.busy && actions.some((a) => a.id === c.s.setup.busy)), words = [t.facts.map((x, k) => (k ? x[0].toLowerCase() + x.slice(1) : x)).join(', '), t.state !== 'in' && t.words && !t.command && ['. ', text(t.words)], resultOf(i) && ['. ', text(resultOf(i))]];
   return row({ key: i.id, title: text(i.name), sub: busy ? 'Working on it' : words }, h('div', { class: 'acts' },
     t.command && btn('How', () => c.open({ kind: 'command', words: t.words, command: t.command, title: visible(i.name) }), { 'aria-label': `How to connect ${visible(i.name)}` }),
     actions.map((a) => btn(text(a.label), () => c.open({ kind: 'install', name: visible(i.name), action: a }), { key: a.id, 'aria-label': `${visible(a.label)}: ${visible(i.name)}`, disabled: c.offline || Boolean(busy) || c.s.busy.has(`setup:${a.id}`) }))));

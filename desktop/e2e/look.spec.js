@@ -107,6 +107,11 @@ test('high contrast: buttons and choices keep an edge, and lines are drawn in th
   const [line, ink] = await dev(page, () => [getComputedStyle(document.querySelector('.lines path.allow')).stroke, getComputedStyle(document.querySelector('h1')).color]);
   expect(line).toBe(ink);
 });
+test('lists end where the bar above them ends', async ({ page }) => {
+  const end = async (at) => { const b = await page.locator(at).first().boundingBox(); return Math.round(b.x + b.width); };
+  for (const at of ['activity', 'settings', 'settings/tools', 'settings/folders']) { await open(page, at); expect(await end('main .pg .rows'), at).toBe(await end('.bar')); }
+  for (const at of ['home', 'agents/claude-code', 'agents/claude-code/more']) { await open(page, at); expect(await end('.net, .cl:last-child .rows'), at).toBe(await end('.bar')); }
+});
 test('a picked choice has an edge that can be seen', async ({ page }) => {
   // How strongly the line around it stands out from what is behind it. 3 to 1 is the least.
   const edges = () => page.evaluate(() => {
