@@ -95,15 +95,20 @@ Works in Chrome, Edge and Brave (load it the same way in their extensions pages)
 
 ## The hub: agents that work together
 
-Open the **ccu** app. The checklist at the top of **Setup** walks through it:
+Say **"set up ccu"** to Claude Code, or open the **ccu** app. On a new computer it asks one thing at a time:
 
 1. **Pair your phone.** [Install the ccu Android app](#install-the-android-app), then scan the QR code with it. Both need [Tailscale](https://tailscale.com). From then on, anything that gives an agent more access needs your fingerprint. Turning things off never does.
-2. **Add agents.** ccu finds Claude Code, the Claude app, Codex, the Codex app and Forge, and can install what's missing. Every Codex account you add signs in separately.
-3. **Add projects.** Agents work on a copy and never change your folder. The folder has to be a Git project with at least one commit. You look at the changes and save them as a patch.
-4. **Choose who may start whom**, each as off, ask me, or allow.
-5. **Give agents their own account.** Run `ccu isolate`. Windows asks you once, and in the window that opens you sign in to each agent. Agents and Grok's server then can't read your files or ccu's keys. Without it you can turn on **Reduced protection** instead, but Grok stays off.
-6. **Let them talk, if you like.** Under **Permissions**, choose which agents may message which. They find each other through ccu and get answers by themselves.
-7. **Add hooks for your own windows, if you like.** Under **Hooks**, ccu can show messages in the Claude Code and Codex windows you have open, and check what they may do. It shows the exact text first, and adds it only after your fingerprint.
+2. **Say who Claude Code may message**, Codex or another Claude Code, and in which folder. You approve all of it once. They work on a copy and never change your folder, which has to be a Git project with at least one commit. You look at the changes and save them as a patch.
+3. **Give them an account of their own.** Windows asks you once, and in the window that opens you sign in to each agent. Agents and Grok's server then can't read your files or ccu's keys. `ccu isolate` does the same. Without it you can turn on **Reduced protection** instead, but Grok stays off.
+
+After that, everything has its place:
+
+- **Home** shows who may message whom. What waits for your phone is at the top.
+- **Each agent has a page.** One choice, off, ask me or allow, sets everything it may do. Below it you can set each thing by itself, and add another account, such as a second Codex.
+- **Hooks for your own windows** are on the pages of Claude Code and Codex. ccu can show messages in the windows you have open, and check what they may do. It shows the exact text first, and adds it only after your fingerprint.
+- **Activity** has what ran, what was asked and what came of it. **Settings** has phones, folders, limits, protection and the tools ccu found.
+
+On the phone there are two pages: **Approvals** and **Agents**.
 
 Each run has a time limit and a limit on how many can run at once. **Stop everything** stops all agents, locks ccu and signs Grok out.
 
@@ -140,9 +145,9 @@ Keep a copy of the `.ccu-android-signing` folder somewhere safe. Android refuses
 
 Grok reaches ccu through Tailscale Funnel, which puts one small server on the internet. It is off until you turn it on, and always turns itself off again:
 
-1. In **Connections**, open internet access and pick how long (at most 8 hours). Approve it on your phone.
+1. On the page of **Grok bot**, turn on internet access and pick how long (at most 8 hours). Approve it on your phone.
 2. Copy the address into Grok as a custom connector.
-3. Grok's page shows a code. In the phone app, choose **Enter Grok's code**, type it, check where the sign-in came from, and approve.
+3. Grok's page shows a code. In the phone app, open **Grok bot**, then **Sign in**, and type it. Check where the sign-in came from, and approve.
 
 Grok gets only the hub tools, and asks you before each agent it starts. Separately, you can let it see or control your screen for up to 15 minutes, with a bar across the top of the screen the whole time. Read [SECURITY.md](SECURITY.md) first.
 
@@ -157,9 +162,8 @@ ccu pair-phone                               # scan the QR code in the ccu app, 
 ccu client add grok                          # approve on your phone, then its token is shown once
 ```
 
-From the app you approve or deny each call, set allow/ask/deny per tool or per
-risk tier, turn an agent off, or stop everything (`ccu lock` does the same on the
-PC). Every call is logged (`ccu audit`). Details: [SECURITY.md](SECURITY.md).
+From the phone you approve or deny each call, set what an agent may do, or stop
+everything (`ccu lock` does the same on the PC). Every call is logged (`ccu audit`). Details: [SECURITY.md](SECURITY.md).
 
 ## Running next to Cindro (or other computer-use servers)
 

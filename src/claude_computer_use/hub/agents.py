@@ -267,7 +267,7 @@ class Codex(Adapter):
             t = p.get("turn") or {}
             if t.get("status") == "failed":
                 why = str((t.get("error") or {}).get("message", "the turn failed"))
-                self.fail("this Codex account is not signed in. Sign in under Setup" if "401" in why
+                self.fail("this Codex account is not signed in. Sign in to it in ccu, under Settings" if "401" in why
                           else f"Codex said: {_short(why)}")
             else:
                 self.turn_done()

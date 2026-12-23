@@ -54,7 +54,7 @@ test('every page works against the real server', async () => {
     const { items } = (await call('GET', '/v1/setup')).body;
     expect(items.map((i) => i.name)).toContain('Claude Code');
     await go(page, 'settings/tools', 'Tools on this computer');
-    for (const i of items) await expect(page.locator('main').getByText(i.name, { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+    for (const i of items) await expect(page.locator('main')).toContainText(i.name, { timeout: 20_000 });
 
     // The setup's own calls. Nothing here has an agent yet, and the folder is only looked at.
     expect((await call('POST', '/v1/folder', { path: dir })).status).toBe(403);
@@ -143,7 +143,7 @@ test('hooks, messages and rules for your own windows, as the pages expect them',
     const row = page.locator('[id="r-window:codex:run"]');
     await row.click();
     await choice(sheet, 'Off').click();
-    await sheet.getByRole('button', { name: 'Close' }).click();
+    await expect(sheet).toHaveCount(0); // done, so it closes by itself
     await expect(row).toContainText('Off');
     expect((await call('GET', '/v1/state')).body.hub.windows.codex.run).toBe('deny');
     expect((await call('POST', '/v1/change', { op: 'talk_set', sender: '@grok', receiver: '@codex', mode: 'allow' })).status).toBe(400);
