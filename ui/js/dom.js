@@ -50,6 +50,15 @@ function create(v) {
 
 const same = (a, b) => (typeof a !== 'object' || typeof b !== 'object' ? typeof a !== 'object' && typeof b !== 'object' : a.tag === b.tag && a.key === b.key);
 
+/** Closing a dialog gives the focus back to the button that opened it. It stays a moment longer, so it can slide away. */
+const leaving = new Set();
+function leave(el) {
+  if (el.tagName !== 'DIALOG') return el.remove();
+  el.close(); el.inert = true; leaving.add(el);
+  el.querySelectorAll('[id]').forEach((x) => x.removeAttribute('id')); // the next one may have the same
+  setTimeout(() => { leaving.delete(el); el.remove(); }, 260);
+}
+
 export function patch(parent, list) {
   const kids = clean(list);
   const old = parent.ccuKids || [];
@@ -59,15 +68,15 @@ export function patch(parent, list) {
     const was = at < 0 ? null : free.splice(at, 1)[0];
     next.push({ v, was, el: was?.el });
   }
-  // Closing a dialog first gives the focus back to the button that opened it.
-  free.forEach((o) => { if (o.el.tagName === 'DIALOG') o.el.close(); o.el.remove(); });
-  let spot = parent.firstChild;
+  free.forEach((o) => leave(o.el));
+  const after = (el) => { while (el && leaving.has(el)) el = el.nextSibling; return el; };
+  let spot = after(parent.firstChild);
   for (const n of next) {
     if (n.was) {
       if (typeof n.v !== 'object') { if (n.el.data !== String(n.v)) n.el.data = String(n.v); }
       else { patch(n.el, n.v.kids); setProps(n.el, n.v.props, n.was.v.props); }
     } else { n.el = create(n.v); if (n.v.props?.mount) mounted.push(n); }
-    if (n.el === spot) spot = spot.nextSibling; else parent.insertBefore(n.el, spot);
+    if (n.el === spot) spot = after(spot.nextSibling); else parent.insertBefore(n.el, spot);
   }
   parent.ccuKids = next.map(({ v, el }) => ({ v, el }));
   mounted.forEach((n) => queueMicrotask(() => n.el.isConnected && n.v.props.mount(n.el)));

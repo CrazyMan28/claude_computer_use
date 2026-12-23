@@ -61,6 +61,9 @@ export function createClient({ config, onEvent = () => {}, wait = backoff }) {
   /** A finished run's changes as {status, data}, untouched: git needs the exact bytes. */
   const patch = (run) => (typeof run === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(run) ? send('GET', `/v1/runs/${run}/patch`, null, true) : refused());
 
+  /** What ccu says about a folder that the owner picked. The page can't ask this itself. */
+  const folder = (path) => send('POST', '/v1/folder', { path });
+
   async function send(method, path, body, bytes) {
     const line = new Line();
     try {
@@ -108,7 +111,7 @@ export function createClient({ config, onEvent = () => {}, wait = backoff }) {
   }
 
   return {
-    call, patch,
+    call, patch, folder,
     start() { if (stopped) { stopped = false; connect(); } },
     retryNow() { if (!stopped && !stream) { clearTimeout(timer); tries = 0; connect(); } },
     stop() { stopped = true; clearTimeout(timer); stream?.destroy(); stream = null; },

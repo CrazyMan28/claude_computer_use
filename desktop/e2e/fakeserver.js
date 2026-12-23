@@ -28,6 +28,7 @@ export async function fakeServer(listen = true) {
       changed();
       return { status: 'awaiting_approval', id: 'req_2' };
     },
+    'POST /v1/folder': (body) => ({ path: body.path, name: body.path.split('\\').at(-1), problem: null }),
     'POST /v1/stop'() { state.locked = true; state.requests = []; changed(); return { status: 'done' }; },
   };
   const srv = http.createServer(async (q, r) => {
@@ -37,7 +38,7 @@ export async function fakeServer(listen = true) {
     seen.push({ method: q.method, url: q.url, headers: q.headers, body });
     if (q.url === '/v1/events') { r.writeHead(200, { 'content-type': 'text/event-stream', [PROOF]: answer(token, q.headers[NONCE], 200, '') }); r.write('event: ready\ndata: {}\n\n'); streams.add(r); return; }
     if (q.url === '/v1/runs/run_1/patch') return say(token, r, patch, 200, { 'content-type': 'text/plain' });
-    say(token, r, JSON.stringify(answers[`${q.method} ${q.url}`]?.() || { status: 'done' }), 200, { 'content-type': 'application/json' });
+    say(token, r, JSON.stringify(answers[`${q.method} ${q.url}`]?.(body && JSON.parse(body)) || { status: 'done' }), 200, { 'content-type': 'application/json' });
   });
   await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
   const { port } = srv.address(), home = mkdtempSync(join(tmpdir(), 'ccu-app-')), data = mkdtempSync(join(tmpdir(), 'ccu-data-'));

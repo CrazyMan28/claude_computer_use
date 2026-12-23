@@ -4,14 +4,16 @@ import { join } from 'node:path';
 import { fakeServer } from './fakeserver.js';
 
 test.describe.configure({ mode: 'serial' });
-const open = (s, more) => _electron.launch({ args: ['.', `--user-data-dir=${s.data}`], env: { ...process.env, CCU_HOME: s.home, PATH: '', USERPROFILE: s.home, HOME: s.home, ...more } });
+const open = (s, more, words = []) => _electron.launch({ args: ['.', `--user-data-dir=${s.data}`, ...words], env: { ...process.env, CCU_HOME: s.home, PATH: '', USERPROFILE: s.home, HOME: s.home, ...more } });
 
 test('the desktop app shows the server, keeps the key, and stays shut in', async () => {
   const s = await fakeServer(), app = await open(s);
   try {
     const page = await app.firstWindow();
-    await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
-    await expect(page.getByRole('region', { name: '1 waiting on your phone' })).toContainText('Grok bot wants to message Claude Code');
+    await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
+    await page.getByRole('button', { name: 'Show what is waiting' }).click();
+    await expect(page.getByRole('dialog')).toContainText('Grok bot wants to message Claude Code');
+    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
     // The frame around the page is dark too, and the window can't be made too narrow for it.
     expect(await app.evaluate(({ BrowserWindow, nativeTheme }) => { const [w] = BrowserWindow.getAllWindows(); return [w.getBackgroundColor().toLowerCase(), w.getMinimumSize()[0], nativeTheme.themeSource]; })).toEqual(['#1f1e1c', 640, 'dark']);
     expect(page.url()).toMatch(/^app:\/\/ccu\//);
@@ -104,9 +106,10 @@ test("a run's changes are saved byte for byte where the owner says, and only pla
       return clipboard.writeText === copy;
     }, file)).toBe(true);
     await page.getByRole('navigation').getByRole('link', { name: 'Activity' }).click();
-    await page.getByRole('link', { name: 'Open: Codex (work) on home lab' }).click();
+    await page.getByRole('link', { name: /Codex \(work\) on home lab/ }).click();
     await page.getByRole('button', { name: 'See the changes' }).click();
     await expect(page.getByRole('region', { name: 'Changes' })).toContainText('diff --git a/x b/x');
+    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
     const save = page.getByRole('button', { name: 'Save the changes' });
     await save.click();
     await expect.poll(() => app.evaluate(() => globalThis.asked.length)).toBe(1);
@@ -133,11 +136,12 @@ test('a hook goes from its button to the server, and waits there for the phone',
   const app = await open(s);
   try {
     const page = await app.firstWindow();
-    await page.getByRole('navigation').getByRole('link', { name: 'Hooks' }).click();
-    await page.getByRole('button', { name: 'Install Incoming messages in Codex' }).click();
+    await page.getByRole('navigation').getByRole('link', { name: 'Codex' }).click();
+    const hook = page.getByRole('switch', { name: 'Incoming messages in Codex' });
+    await hook.click();
     await expect(page.getByRole('dialog')).toContainText('ccu hook messages');
-    await page.getByRole('dialog').getByRole('button', { name: 'Install' }).click();
-    await expect(page.getByRole('region', { name: 'Codex' })).toContainText('Waiting for your phone');
+    await page.getByRole('dialog').getByRole('button', { name: 'Ask my phone' }).click();
+    await expect(hook).toHaveClass(/wt/);
     expect(s.seen.filter((q) => q.method === 'POST').map((q) => [q.url, JSON.parse(q.body)])).toEqual([['/v1/hooks', { app: 'codex', hook: 'messages', on: true }]]);
     // Only the two hooks ccu has, and only for the two apps that have hooks.
     const call = (...x) => page.evaluate((y) => ccu.call(...y).then((r) => r.status), x);
@@ -146,11 +150,52 @@ test('a hook goes from its button to the server, and waits there for the phone',
   } finally { await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {}); s.close(); }
 });
 
+test('a folder comes from the computer\'s own window, and only that one is asked about', async () => {
+  const s = await fakeServer(), app = await open(s);
+  try {
+    const page = await app.firstWindow();
+    await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
+    await app.evaluate(({ dialog }) => { globalThis.pick = { canceled: true, filePaths: [] }; globalThis.how = []; dialog.showOpenDialog = async (_w, o) => { globalThis.how.push(o.properties); return globalThis.pick; }; });
+    const ask = (body) => page.evaluate((b) => ccu.call('POST', '/host/folder', b), body);
+    expect(await ask({ path: 'C:\\secret' })).toEqual({ status: 200, body: {} });
+    await app.evaluate(() => { globalThis.pick = { canceled: false, filePaths: ['C:\\code\\website'] }; });
+    expect(await ask({ path: 'C:\\secret' })).toEqual({ status: 200, body: { path: 'C:\\code\\website', name: 'website', problem: null } });
+    expect(s.seen.filter((q) => q.url === '/v1/folder').map((q) => JSON.parse(q.body))).toEqual([{ path: 'C:\\code\\website' }]);
+    expect(await app.evaluate(() => globalThis.how)).toEqual([['openDirectory'], ['openDirectory']]);
+    expect(await page.evaluate(() => ccu.call('POST', '/v1/folder', { path: 'C:\\secret' }).then((r) => r.status))).toBe(403);
+  } finally { await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {}); s.close(); }
+});
+
+test('the ccu command opens the app at a page, also when the app is open already', async () => {
+  const s = await fakeServer(), app = await open(s, {}, ['--page=settings']);
+  try {
+    const page = await app.firstWindow(), title = page.locator('main h1');
+    await expect(title).toHaveText('Settings');
+    const again = (...argv) => app.evaluate(({ app: a }, x) => { a.emit('second-instance', {}, x); }, argv);
+    await again('ccu.exe', '--page=phones');
+    await expect(title).toHaveText('Phones');
+    await again('ccu.exe', '--page=https://example.com');
+    await again('ccu.exe');
+    await expect(title).toHaveText('Phones');
+  } finally { await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {}); s.close(); }
+});
+
+test('separate accounts: an odd name is refused, and a missing ccu is said', async () => {
+  const s = await fakeServer(), app = await open(s);
+  try {
+    const page = await app.firstWindow(), ask = (body) => page.evaluate((b) => ccu.call('POST', '/host/isolate', b), body);
+    for (const agent of ['--undo', '', 'a b', 5, null, ['x']]) expect((await ask({ agent })).status, String(agent)).toBe(400);
+    const r = await ask({ agent: 'codex-1' });
+    if (process.platform === 'win32') expect(r).toMatchObject({ status: 500, body: { error: expect.stringContaining("isn't installed") } });
+    else expect(r).toEqual({ status: 200, body: { command: 'ccu isolate --sign-in codex-1' } });
+  } finally { await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {}); s.close(); }
+});
+
 test('the window is kept out of pictures of the screen only while the page asks for it', async () => {
   const s = await fakeServer(), app = await open(s);
   try {
     const page = await app.firstWindow();
-    await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
     // Linux can't do this, so what counts here is what the window is told.
     await app.evaluate(({ BrowserWindow }) => { globalThis.told = []; BrowserWindow.getAllWindows()[0].setContentProtection = (on) => { globalThis.told.push(on); }; });
     const told = () => app.evaluate(() => globalThis.told), ask = (body) => page.evaluate((b) => ccu.call('POST', '/host/private', b).then((r) => r.status), body);
@@ -170,7 +215,7 @@ test('Ctrl with plus, minus and zero changes the size of everything, and the app
   const size = () => app.evaluate(({ BrowserWindow }) => Math.round(BrowserWindow.getAllWindows()[0].webContents.getZoomFactor() * 100));
   try {
     const page = await app.firstWindow(), press = (keyCode, n = 1) => app.evaluate(({ BrowserWindow }, [k, times]) => { for (let i = 0; i < times; i++) BrowserWindow.getAllWindows()[0].webContents.sendInputEvent({ type: 'keyDown', keyCode: k, modifiers: ['control'] }); }, [keyCode, n]);
-    await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
     expect(await size()).toBe(100);
     await press('=');
     await expect.poll(size).toBe(110);
@@ -187,7 +232,7 @@ test('Ctrl with plus, minus and zero changes the size of everything, and the app
     await app.evaluate(({ app: a }) => a.quit()).catch(() => {});
     await app.close().catch(() => {});
     app = await open(s);
-    await expect((await app.firstWindow()).getByRole('heading', { name: 'Connections' })).toBeVisible();
+    await expect((await app.firstWindow()).getByRole('heading', { name: 'Home' })).toBeVisible();
     await expect.poll(size).toBe(80);
   } finally { await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {}); s.close(); }
 });

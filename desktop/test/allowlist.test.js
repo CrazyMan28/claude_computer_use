@@ -16,8 +16,12 @@ const yes = [
   ['POST', '/v1/change', { op: 'talk_set', sender: '@grok', receiver: '@codex', mode: 'ask' }], ['POST', '/v1/change', { op: 'window_rules', app: 'codex', run: 'deny' }],
   ['GET', '/v1/hooks/claude-code/check'], ['GET', '/v1/hooks/codex/messages'],
   ['POST', '/v1/hooks', { app: 'codex', hook: 'check', on: true }], ['POST', '/v1/hooks', { app: 'claude-code', hook: 'messages', on: false }],
+  ['POST', '/v1/team', { kinds: ['codex'], folder: 'C:\\code\\website' }], ['POST', '/v1/team', { kinds: ['codex', 'claude'], folder: '/home/me/x' }],
 ];
 const no = [
+  ['POST', '/v1/team'], ['POST', '/v1/team', {}], ['POST', '/v1/team', { kinds: [], folder: '/x' }], ['POST', '/v1/team', { kinds: ['forge'], folder: '/x' }], ['POST', '/v1/team', { kinds: 'codex', folder: '/x' }],
+  ['POST', '/v1/team', { kinds: ['codex'], folder: '' }], ['POST', '/v1/team', { kinds: ['codex'], folder: 5 }], ['POST', '/v1/team', { kinds: ['codex'], folder: '/x', mode: 'allow' }], ['POST', '/v1/team', { kinds: ['codex', 'codex', 'codex'], folder: '/x' }],
+  ['POST', '/v1/folder', { path: '/x' }], // only the app itself asks that, about what the owner picked
   ['POST', '/v1/requests/req_x/resolve', {}], ['POST', '/v1/pair', {}], ['POST', '/v1/login', {}], ['POST', '/v1/login/challenge', {}],
   ['POST', '/v1/signin/lookup', {}], ['GET', '/v1/events'], ['GET', '/health'], ['GET', '/mcp'], ['POST', '/v1/state'], ['DELETE', '/v1/state'],
   ['GET', '/v1/state?x=1'], ['GET', '/v1/audit?limit=1&x=2'], ['GET', '/v1/audit?limit=99999'], ['GET', '/v1/state/'], ['GET', '//evil.test/v1/state'],

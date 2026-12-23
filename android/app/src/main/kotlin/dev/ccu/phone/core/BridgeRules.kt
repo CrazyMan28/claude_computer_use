@@ -22,13 +22,22 @@ object BridgeRules {
     ).map(::Regex)
 
     /**
-     * The changes that the page's own switches make on a phone, one at a time. The computer has more, and the
-     * desktop app (desktop/src/allowlist.js) may ask for those.
+     * The changes that the page's own switches make on a phone. The computer has more, and the desktop app
+     * (desktop/src/allowlist.js) may ask for those. Whatever is looser than before still needs the owner's
+     * fingerprint in the native screen, also when several come in one list.
      */
-    private val CHANGES = setOf("hub", "pair_set", "client_rules", "unlock")
+    private val CHANGES = setOf("hub", "pair_set", "talk_set", "client_rules", "unlock")
+    private const val MOST = 20 // as many as the server takes at once
 
     fun allows(method: String, path: String, body: Any? = null): Boolean =
         "$method $path".let { call -> ROUTES.any { it.matches(call) } } && (path != "/v1/change" || isChange(body))
 
-    private fun isChange(body: Any?) = body is Map<*, *> && body["op"] in CHANGES && "changes" !in body
+    private fun isChange(body: Any?): Boolean {
+        if (body !is Map<*, *>) return false
+        if ("changes" !in body) return isOne(body)
+        val list = body["changes"] as? List<*> ?: return false
+        return body.size == 1 && list.size in 1..MOST && list.all(::isOne)
+    }
+
+    private fun isOne(change: Any?) = change is Map<*, *> && change["op"] in CHANGES && "changes" !in change
 }

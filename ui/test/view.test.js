@@ -197,7 +197,7 @@ test('real run statuses: asked for is live, denied never started, waiting is abo
 
 test('a command inside a sentence can be pulled out to copy', () => {
   assert.deepEqual(v.commandIn('Not connected. Open Chrome, or run: ccu pair'), { text: 'Not connected. Open Chrome, or run:', command: 'ccu pair' });
-  assert.deepEqual(v.commandIn('To sign in, run as administrator: ccu isolate --sign-in claude'), { text: 'To sign in, run as administrator:', command: 'ccu isolate --sign-in claude' });
+  assert.deepEqual(v.commandIn('Not signed in. To sign in, run: ccu isolate --sign-in claude'), { text: 'Not signed in. To sign in, run:', command: 'ccu isolate --sign-in claude' });
   assert.deepEqual(v.commandIn('Connected'), { text: 'Connected', command: null });
   assert.deepEqual(v.commandIn('please run: del C:\\'), { text: 'please run: del C:\\', command: null });
   for (const known of ['ccu pair-forge <link>', 'ccu isolate', 'ccu isolate --sign-in codex-1']) assert.equal(v.commandIn(`To go on, run: ${known}`).command, known);

@@ -36,6 +36,7 @@ export function normalize(raw) {
     requests: list(s.requests), clients: obj(s.clients) || {}, tools: obj(s.tools) || {}, phones: list(s.phones),
     hub: hub && { ...hub, agents: obj(hub.agents) || {}, projects: obj(hub.projects) || {}, pairs: obj(hub.pairs) || {}, limits: obj(hub.limits) || {}, talk: obj(hub.talk), windows: obj(hub.windows) },
     runs: list(s.runs), windows: list(s.windows), remote: obj(s.remote), screen: obj(s.screen), connect: list(s.connect),
+    steps: list(s.steps),
     hooks: Array.isArray(s.hooks) ? list(s.hooks).map((x) => ({ ...x, ours: hooks(x.ours), others: hooks(x.others) })) : null,
   };
 }
@@ -82,14 +83,14 @@ export function partyTo(s, sender, receiver) {
 
 export const WORD = { off: 'Off', ask: 'Ask me', allow: 'Allow' };
 export const TIER = {
-  read: { name: 'Look', short: 'Look', about: 'Sees the screen, windows and pages. Changes nothing.' },
-  control: { name: 'Click and type', short: 'Click', about: 'Moves the mouse, types, switches windows and tabs.' },
-  dangerous: { name: 'Run and change', short: 'Run', about: 'Runs programs, uses the clipboard, writes files.' },
+  read: { name: 'See your screen', about: 'Screenshots, windows and web pages. Changes nothing.' },
+  control: { name: 'Click and type', about: 'With your mouse and keyboard, in any window.' },
+  dangerous: { name: 'Run and change things', about: 'Programs, the clipboard and files.' },
 };
 export const OWN_WINDOW = {
   read: { name: 'Read files', about: 'Opens and searches files.' },
   change: { name: 'Change files', about: 'Edits, adds and deletes files.' },
-  run: { name: 'Run commands and everything else', about: "Also skills, agents that the window starts, and ccu's own screen tools that aren't allowed without asking." },
+  run: { name: 'Run commands and everything else', about: "Also skills, agents that the window starts, and ccu's own screen tools." },
 };
 export const HOOK = { check: 'Permission check', messages: 'Incoming messages' };
 
@@ -256,7 +257,7 @@ export function applyCommand(file) {
 }
 
 /** The server ends some explanations with a command to run. Only these can be copied, whoever answers. */
-const COMMAND = /^(.*\brun(?: as administrator)?:) (ccu (?:pair|pair-forge <link>|isolate(?: --sign-in [a-z0-9][a-z0-9_-]{0,31})?))$/s;
+const COMMAND = /^(.*\brun:) (ccu (?:pair|pair-forge <link>|isolate(?: --sign-in [a-z0-9][a-z0-9_-]{0,31})?))$/s;
 export function commandIn(detail) {
   const m = COMMAND.exec(String(detail ?? ''));
   return m ? { text: m[1], command: m[2] } : { text: String(detail ?? ''), command: null };

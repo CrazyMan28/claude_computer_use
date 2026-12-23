@@ -34,7 +34,7 @@ class UiBridgeTest {
     }
 
     @Test fun `a page can't ask for a change that has no switch on the phone`() {
-        for (body in listOf(mapOf("op" to "client_add", "name" to "x"), mapOf("changes" to listOf(mapOf("op" to "hub", "enabled" to true))), null))
+        for (body in listOf(mapOf("op" to "client_add", "name" to "x"), mapOf("changes" to listOf(mapOf("op" to "hub", "enabled" to true), mapOf("op" to "client_add", "name" to "x"))), null))
             assertEquals(403L, call("POST", "/v1/change", body)["status"])
         assertTrue(calls.isEmpty())
     }

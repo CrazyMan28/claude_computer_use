@@ -40,7 +40,7 @@ try {
     return (await (await fetch(`http://127.0.0.1:${port}/health`)).json()).version === version;
   }, 420);
   console.log(`PASS ccu ${version} runs (${Math.round((Date.now() - t) / 1000)} s)`);
-  await page.getByRole('heading', { name: 'On this computer' }).waitFor({ timeout: 60_000 });
+  await page.getByRole('heading', { name: 'Pair your phone' }).waitFor({ timeout: 60_000 });
   console.log('PASS the app is connected to it');
   if (!execFileSync(ccu, ['--version'], { env }).toString().includes(version)) throw new Error('another version was installed');
   // ccu answers a little before its installer is done.

@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { choice } from './page.js';
 
 const repo = resolve(import.meta.dirname, '../..');
 const python = join(repo, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
@@ -26,7 +27,7 @@ async function withServer(fn) {
     app = await _electron.launch({ args: ['.', `--user-data-dir=${join(dir, 'app')}`], env });
     const page = await app.firstWindow(), errors = [];
     page.on('pageerror', (e) => errors.push(String(e))); page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-    await expect(page.locator('.pic')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Pair your phone' })).toBeVisible(); // no phone yet, so it starts with the setup
     await fn({ page, dir, call: (...x) => page.evaluate((y) => window.ccu.call(...y), x) });
     expect(errors).toEqual([]);
   } catch (e) { e.message += `\nserver said:\n${log.slice(-1500)}`; throw e; } finally {
@@ -39,22 +40,25 @@ async function withServer(fn) {
   }
 }
 
-const go = (page, name) => page.getByRole('navigation').getByRole('link', { name }).click();
+const go = async (page, at, title) => { await page.evaluate((x) => { location.hash = x; }, at); await expect(page.locator('main h1')).toHaveText(title); };
 
 test('every page works against the real server', async () => {
   test.setTimeout(60_000);
   await withServer(async ({ page, dir, call }) => {
-    for (const name of ['Permissions', 'Hooks', 'Phones', 'Activity', 'Connections', 'Setup']) {
-      await go(page, name);
-      await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
-      await expect(page.getByText(/couldn't|went wrong/i)).toHaveCount(0);
+    const pages = { home: 'Home', activity: 'Activity', 'activity/finished': 'Finished work', settings: 'Settings', phones: 'Phones', 'settings/folders': 'Folders agents may work in', 'settings/limits': 'Messages and limits', 'settings/protection': 'Protection', 'settings/tools': 'Tools on this computer', 'agents/grok': 'Grok bot', 'agents/claude-code/more': 'More rules', 'agents/codex': 'Codex' };
+    for (const [at, title] of Object.entries(pages)) {
+      await go(page, at, title);
+      await expect(page.getByText(/couldn't|went wrong|no longer there/i)).toHaveCount(0);
     }
     // What is installed differs from one computer to the next, so the server is asked what it found on this one.
-    const { items } = (await call('GET', '/v1/setup')).body, here = page.getByRole('region', { name: 'On this computer' });
-    const listed = page.getByRole('region', { name: /^(On this computer|Needs attention)$/ });
+    const { items } = (await call('GET', '/v1/setup')).body;
     expect(items.map((i) => i.name)).toContain('Claude Code');
-    await expect.poll(async () => { const said = (await listed.allTextContents()).join(' '); return items.filter((i) => !said.includes(i.name)); }, { timeout: 20_000 }).toEqual([]);
-    for (const i of items.filter((x) => !x.found)) await expect(here.getByText(i.name, { exact: true })).toHaveCount(0);
+    await go(page, 'settings/tools', 'Tools on this computer');
+    for (const i of items) await expect(page.locator('main').getByText(i.name, { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+
+    // The setup's own calls. Nothing here has an agent yet, and the folder is only looked at.
+    expect((await call('POST', '/v1/folder', { path: dir })).status).toBe(403);
+    expect((await call('POST', '/v1/team', { kinds: ['codex'], folder: dir })).status).toBe(400);
 
     // Refusals come from the real server, in its own words.
     expect((await call('POST', '/v1/remote', { on: true, minutes: 30 })).status).toBe(400);
@@ -74,25 +78,25 @@ test('agents are added, renamed and removed on the real server, and rights need 
   await withServer(async ({ page, call }) => {
     // Adding one that is off allows nothing new, so it needs no phone. That makes it testable here.
     expect((await call('POST', '/v1/change', { op: 'agent_set', name: 'codex-1', kind: 'codex', label: 'Codex', enabled: false })).body.status).toBe('done');
-    await go(page, 'Permissions');
-    const rules = page.getByRole('region', { name: 'Who may message whom' }), rule = 'Your Claude Code to Codex';
-    await rules.getByRole('button', { name: `${rule}: Off`, exact: true }).click();
-    await rules.getByRole('group', { name: rule, exact: true }).getByRole('button', { name: 'Ask me' }).click();
-    await expect(rules.getByText(/Pair your phone first/)).toBeVisible();
-    await go(page, 'Setup');
-    await page.getByText('Details, rename or remove').click();
-    await page.getByRole('button', { name: 'Rename Codex' }).click();
-    await page.getByLabel('Name', { exact: true }).fill('Codex (work)');
-    await page.getByRole('button', { name: 'Save name' }).click();
-    await expect(page.getByRole('switch', { name: 'Codex (work) can be messaged' })).toBeVisible();
+    await go(page, 'agents/claude-code', 'Claude Code');
+    await page.locator('[id="r-pair:claude-code>codex-1"]').click();
+    const sheet = page.getByRole('dialog');
+    await choice(sheet, 'Ask me').click();
+    await expect(page.getByText(/Pair your phone first/)).toBeVisible();
+    await sheet.getByRole('button', { name: 'Close' }).click();
+    await go(page, 'agents/codex', 'Codex');
+    await page.locator('#mine-codex-1').click();
+    await sheet.getByLabel('Name', { exact: true }).fill('Codex (work)');
+    await sheet.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.locator('#mine-codex-1')).toContainText('Codex (work)');
     // The id Setup gives this account's sign-in has a colon in it. Only look: pressing it opens a real sign-in.
     const { body } = await call('GET', '/v1/setup');
     const found = body.items.find((i) => i.id === 'codex')?.found === true; // the server lists accounts only where Codex is installed
     expect(body.items.some((i) => i.id === 'codex:codex-1')).toBe(found);
-    await page.getByRole('button', { name: 'Remove Codex (work)', exact: true }).click(); // asks once more
-    await expect(page.getByRole('button', { name: 'Keep it' })).toBeFocused();
-    await page.getByRole('button', { name: 'Remove Codex (work) now' }).click();
-    await expect(page.getByText('No agents yet')).toBeVisible();
+    await sheet.getByRole('button', { name: 'Remove Codex (work)', exact: true }).click(); // asks once more
+    await expect(sheet.getByRole('button', { name: 'Keep it' })).toBeFocused();
+    await sheet.getByRole('button', { name: 'Remove Codex (work) now' }).click();
+    await expect(page.locator('#mine-codex-1')).toHaveCount(0);
     expect((await call('GET', '/v1/state')).body.hub.agents).toEqual({});
   });
 });
@@ -128,16 +132,19 @@ test('hooks, messages and rules for your own windows, as the pages expect them',
     expect(body.hub.talk).toEqual({});
     expect(body.hub.limits.messages).toBeGreaterThan(0);
 
-    await go(page, 'Permissions');
-    const into = page.getByRole('region', { name: 'Into windows you have open' }), rule = 'Grok bot to your Claude Code window';
-    await into.getByRole('button', { name: `${rule}: Off`, exact: true }).click();
-    await into.getByRole('group', { name: rule, exact: true }).getByRole('button', { name: 'Ask me' }).click();
-    await expect(into.getByText(/Pair your phone first/)).toBeVisible();
+    await go(page, 'agents/grok', 'Grok bot');
+    const sheet = page.getByRole('dialog');
+    await page.locator('[id="r-talk:@grok>@claude-code"]').click();
+    await choice(sheet, 'Ask me').click();
+    await expect(page.getByText(/Pair your phone first/)).toBeVisible();
+    await sheet.getByRole('button', { name: 'Close' }).click();
     // Stricter is done at once, and the page shows what the server then says.
-    const own = page.getByRole('region', { name: 'Files and commands in your own windows' });
-    await own.getByRole('button', { name: /^Codex, Run commands and everything else: / }).click();
-    await own.getByRole('group', { name: 'Codex, Run commands and everything else', exact: true }).getByRole('button', { name: 'Off' }).click();
-    await expect(own.getByRole('button', { name: 'Codex, Run commands and everything else: Off', exact: true })).toBeVisible();
+    await go(page, 'agents/codex/more', 'More rules');
+    const row = page.locator('[id="r-window:codex:run"]');
+    await row.click();
+    await choice(sheet, 'Off').click();
+    await sheet.getByRole('button', { name: 'Close' }).click();
+    await expect(row).toContainText('Off');
     expect((await call('GET', '/v1/state')).body.hub.windows.codex.run).toBe('deny');
     expect((await call('POST', '/v1/change', { op: 'talk_set', sender: '@grok', receiver: '@codex', mode: 'allow' })).status).toBe(400);
   });

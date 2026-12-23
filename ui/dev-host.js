@@ -1,5 +1,5 @@
 // A pretend host with made-up data, for tests and design work only.
-// index.html never loads this. Try dev.html?platform=phone&s=hostile#modes
+// index.html never loads this. Try dev.html?platform=phone&s=hostile#agents
 // Keep the shapes, ids and names exactly like the real server's: callers are the names
 // things connect with (claude-code), targets are the agents ccu starts (claude).
 (() => {
@@ -90,7 +90,7 @@
   if (s === 'huboff') state.hub.enabled = false;
   if (s === 'locked') Object.assign(state, { locked: true, requests: [], remote: closed, runs: state.runs.map((r) => ({ ...r, status: r.status === 'working' ? 'stopped' : r.status })) });
   if (s === 'signin') { state.requests = [request('req_sign', 'grok_sign_in', 'internet', 'Grok', { message: 'Someone on the internet wants to connect as Grok. Type the code from the page Grok opened. If you did not start this just now, deny it.' }, 231)]; state.remote.connected = false; }
-  if (s === 'blocked') { state.remote.blocked = 'Needs a separate account first. Run ccu isolate as administrator'; state.screen.blocked = 'Open internet access first'; state.hub.isolated = false; }
+  if (s === 'blocked') { state.remote.blocked = 'Needs a separate account first. Run ccu isolate'; state.screen.blocked = 'Open internet access first'; state.hub.isolated = false; }
   if (s === 'connect') Object.assign(state.remote, { connected: false, pairing_until: now + 500 });
   if (s === 'flood') state.remote.problem = "Many wrong requests are coming from the internet. Nothing got in. Close internet access if you don't need it now";
   if (s === 'problem') state.remote.problem = 'Closed for safety: An old Grok sign-in token was used again';
@@ -126,6 +126,12 @@
     Object.assign(setup.items[2], { name: evil, detail: `${evil} run: ccu ${evil}`, last_result: evil, actions: [{ id: 'x', label: evil, command: evil }] });
   }
 
+  /** What the server works out from the rest, in its order. */
+  const steps = () => {
+    const h = state.hub, on = h ? Object.keys(h.agents).filter((n) => h.agents[n].enabled && h.agents[n].kind !== 'forge') : [], todo = [...new Set(on.map((n) => (h.agents[n].kind === 'claude' ? 'claude' : n)))].filter((n) => !dev.signedIn.includes(n));
+    const agent = Boolean(h?.enabled) && on.length > 0 && Object.values(h.projects).some((x) => x.enabled), ran = Boolean(h?.isolated || h?.reduced_protection);
+    return [{ id: 'phone', done: state.phones.length > 0 }, { id: 'agent', done: agent }, { id: 'account', done: ran }, { id: 'signin', done: !h?.isolated || !todo.length, agents: h?.isolated ? todo : [] }];
+  };
   const listeners = [], outcomes = {}, apply = {};
   const emit = (e) => listeners.forEach((fn) => fn(e)), changed = () => setTimeout(() => emit({ type: 'changed' }), 10);
   const rank = { deny: 0, off: 0, ask: 1, allow: 2 };
@@ -148,7 +154,7 @@
       case 'reduced_protection': return [op.on, () => { h.reduced_protection = op.on; }];
       case 'project_set': return [op.enabled !== false, () => { h.projects[op.name] = { ...h.projects[op.name], ...(op.path && { path: op.path }), ...(op.tests && { tests: op.tests }), ...('enabled' in op && { enabled: op.enabled }) }; }];
       case 'project_remove': return [false, () => { delete h.projects[op.name]; }];
-      case 'client_remove': return [false, () => { delete state.clients[op.name]; }];
+      case 'client_remove': return [false, () => { delete state.clients[op.name]; for (const k in h.pairs) if (k.split('>')[0] === op.name) delete h.pairs[k]; }];
       case 'client_add': return [true, () => { state.clients[op.name] = { ...copy(state.clients['claude-code']), loopback_only: false }; }];
       case 'client_rules': {
         const loosens = op.enabled || Object.entries(op.tiers || {}).some(([t, r]) => rank[r] > rank[c.tiers[t]]) || Object.values(op.tools || {}).some((r) => rank[r] > 0);
@@ -194,6 +200,7 @@
 
   const dev = window.ccuDev = {
     opened: [], copied: [], saves: true, signIns: 0, paired: 0, calls: [], down: s === 'down' ? 'not_running' : null, install: q.get('install'), slowInstall: false, installError: null, installed: null,
+    signedIn: s === 'first' || s === 'empty' ? [] : ['claude', 'codex-1', 'codex-2', 'codex-3', 'codex-4', 'codex-5', 'codex-6'], folder: { path: 'C:\\code\\website', name: 'website', problem: null }, isolateError: null, slowIsolate: false, isolated: null, tailscale: true,
     /** Works before the page has asked, too. */
     finishInstall() { dev.slowInstall = false; dev.installed?.(); },
     get state() { return state; }, get audit() { return audit; },
@@ -201,6 +208,7 @@
     write(text, status) { output.push({ n: output.length + 1, kind: 'text', text }); if (status) { state.runs[0].status = status; changed(); } },
     settle(outcome) { finish(state.requests.at(-1).id, outcome); },
     change(fn) { fn(state); changed(); },
+    event: (e) => emit(e),
     drop(reason) { dev.down = reason; emit({ type: 'connection', connected: false, reason }); },
     back() { dev.down = null; emit({ type: 'connection', connected: true, reason: null }); },
   };
@@ -213,8 +221,17 @@
     return { status: 200, body: { status: 'done' } };
   }
 
+  async function isolates({ agent }) {
+    if (dev.slowIsolate) await new Promise((r) => { dev.isolated = r; });
+    if (dev.isolateError) return { status: 500, body: { error: dev.isolateError } };
+    if (agent) dev.signedIn.push(agent); else state.hub.isolated = true;
+    return done();
+  }
+
   function answer(method, path, body = {}) {
     if (path === '/host/install' && platform === 'desktop') return installs(method);
+    if (path === '/host/folder' && platform === 'desktop') return { status: 200, body: dev.folder || {} };
+    if (path === '/host/isolate' && platform === 'desktop') return isolates(body);
     if (path === '/host/start') { dev.down = null; return { status: 200, body: { status: 'done' } }; }
     if (path === '/host/login-item') return platform === 'phone' ? { status: 404, body: { error: 'not here' } } : { status: 200, body: { on: Boolean(body?.on) } };
     if (path === '/host/private' && platform === 'desktop') return { status: 200, body: { on: body.on } };
@@ -226,7 +243,7 @@
     const url = new URL(path, 'http://x'), p = url.pathname, id = p.split('/')[3];
     if (method === 'GET') {
       if (/^\/v1\/hooks\//.test(p)) { const [, , , app, name] = p.split('/'), h = state.hooks.find((x) => x.app === app); return h.problem ? { status: 400, body: { error: h.problem } } : { status: 200, body: { file: h.file, entry: h.ours.find((o) => o.id === name).events.map((e) => `"${e}": [{ "hooks": [{ "type": "command", "command": "ccu hook ${name}" }] }]`).join('\n') } }; }
-      if (p === '/v1/state') return { status: 200, body: { ...copy(state), now: Date.now() / 1000 } };
+      if (p === '/v1/state') return { status: 200, body: { ...copy(state), ...(!['old', 'before'].includes(s) && { steps: steps() }), now: Date.now() / 1000 } };
       if (p === '/v1/audit') return { status: 200, body: { entries: copy(audit) } };
       if (p === '/v1/setup') return { status: 200, body: copy(setup) };
       if (/^\/v1\/requests\//.test(p)) return outcomes[id] ? { status: 200, body: { status: outcomes[id] } } : state.requests.some((r) => r.id === id) ? { status: 200, body: { status: 'awaiting_approval' } } : { status: 404, body: { error: 'unknown request' } };
@@ -238,6 +255,10 @@
       const how = () => plans.forEach(([, fn]) => fn());
       if (plans.some(([loosens]) => loosens)) return asked(body.changes || [body], how);
       how(); end(body.changes || [body]); return done();
+    }
+    if (p === '/v1/team') {
+      const ops = [{ op: 'hub', enabled: true }, ...body.kinds.flatMap((kind) => { const name = kind === 'codex' ? 'codex-1' : kind; return [{ op: 'agent_set', name, kind, label: names[kind], enabled: true }, { op: 'pair_set', caller: 'claude-code', target: name, mode: 'ask' }]; }), { op: 'project_set', name: dev.folder.name, enabled: true, path: body.folder }];
+      return asked(ops, () => ops.forEach((o) => plan(o)[1]()));
     }
     if (p === '/v1/connect') {
       const c = state.connect.find((x) => x.name === body.name);
@@ -267,7 +288,7 @@
       const phone = state.phones.find((x) => x.id === id);
       return ask('remove_phone', phone.name, () => { state.phones = state.phones.filter((x) => x !== phone); }, { message: `Remove the phone ${phone.name} (check code ${phone.mark}, added 2026-01-02 03:04).` });
     }
-    if (p === '/v1/pair/start') return { status: 200, body: { code: 'K7PM-X2QD', expires: Date.now() / 1000 + 299, computer: 'pc_7fK2', host: '100.101.102.103', port: 8834, fingerprint: '0123456789abcdef'.repeat(4) } };
+    if (p === '/v1/pair/start') return { status: 200, body: { code: 'K7PM-X2QD', expires: Date.now() / 1000 + 299, computer: 'pc_7fK2', host: dev.tailscale ? '100.101.102.103' : null, port: 8834, fingerprint: '0123456789abcdef'.repeat(4) } };
     if (/^\/v1\/setup\//.test(p)) { const i = setup.items.find((x) => x.actions.some((a) => a.id === decodeURIComponent(id))); i.busy = true; setTimeout(() => { Object.assign(i, { busy: false, found: true, last_result: 'Finished' }); }, 4000); return { status: 200, body: { status: 'started' } }; }
     return { status: 404, body: { error: 'not found' } };
   }

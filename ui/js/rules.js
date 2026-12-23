@@ -1,7 +1,7 @@
 // Who may do what, read from the state. The server decides; this only finds the
 // rule, the choices that exist for it, and the request that waits to change it.
 
-import { commandIn, hm, HOOK, nameOf, obj, opsOf, own, preview, toSeconds, visible } from './view.js';
+import { commandIn, hm, HOOK, nameOf, obj, opsOf, own, OWN_WINDOW, partyTo, preview, TIER, toName, toSeconds, visible, whoName } from './view.js';
 
 export const MODES = ['off', 'ask', 'allow'];
 const isMode = (m) => (m === 'ask' || m === 'allow' ? m : 'off');
@@ -20,9 +20,10 @@ export const idle = (s, target) => (!s.hub.enabled ? "It doesn't count while mes
 
 /** The known ones first, then others with a key, then whoever still has a rule from before. */
 export function callers(s) {
-  const known = ['codex', 'forge'].filter((n) => s.connect.some((c) => c.name === n) || own(s.clients, n));
+  const here = (n) => s.hooks?.some((h) => h.app === n && (h.found || h.ours.some((o) => o.installed)));
+  const known = ['claude-code', 'codex', 'forge'].filter((n) => s.connect.some((c) => c.name === n) || own(s.clients, n) || here(n));
   const left = Object.keys(s.hub?.pairs || {}).filter((p) => isMode(s.hub.pairs[p]) !== 'off').map((p) => p.split('>')[0]);
-  return [...new Set(['grok', ...(own(s.clients, 'claude-code') ? ['claude-code'] : []), ...known, ...Object.keys(s.clients), ...left])];
+  return [...new Set(['grok', ...known, ...Object.keys(s.clients), ...left])];
 }
 
 const KIND_OF = { 'claude-code': 'claude', codex: 'codex', forge: 'forge' };
@@ -109,6 +110,84 @@ export function switchView({ on, pending, blocked, offline, busy }) {
   return { on: Boolean(on), waiting, disabled: Boolean(offline || busy || ((waiting || blocked) && !on)) };
 }
 
+// ---- every rule of one connection, ready to show and to change
+
+/** `says` has the choices that exist, each with what it means. `why` is why the rule doesn't count right now,
+ * and `room` the longest that can say, for rules that a hook on the same page can switch off. */
+const rule = (key, title, about, mode, says, op, why = '', to = '', room = '') => ({ key, title, about, mode, says, modes: Object.keys(says), op, why, to, room });
+const each = (modes, says) => Object.fromEntries(modes.map((m) => [m, says[m]]));
+const MESSAGE = { off: "It can't send any", ask: 'You approve each message on your phone', allow: 'It goes ahead without asking you' };
+const USE = { off: "It can't do this", ask: 'You approve each time on your phone', allow: 'It goes ahead without asking you' };
+/** Its own questions still come up in the window, so ccu's yes is not the last word there. */
+const FILES = { ...USE, allow: 'ccu lets it go ahead' };
+
+function pairRule(s, a, b) {
+  const to = toName(s, a, b);
+  return rule(`pair:${a}>${b}`, `Message ${to}`, s.hub.agents[b]?.kind === 'forge' ? 'Forge works in your real folder' : 'ccu starts it on a copy of your folder',
+    pairMode(s, a, b), each(modesFor(a), MESSAGE), (mode) => ({ op: 'pair_set', caller: a, target: b, mode }), idle(s, b), to);
+}
+
+const HOOK_WHY = {
+  no: (hook, app) => `It doesn't count, because ${hook} is off in ${app}.`, bad: (hook, app) => `It may not count, because ${hook} in ${app} needs repair.`,
+  off: (_, app) => `It doesn't count, because hooks are switched off in the settings of ${app}.`, trust: (hook, app) => `It may not count yet. Type /hooks in ${app} and trust ${hook}.`,
+  unknown: (_, app) => `ccu can't read the settings of ${app}, so it can't tell whether this counts.`,
+};
+const hookRoom = (s, app, id) => HOOK_WHY.no(HOOK[id], whoName(s, app));
+const hookWhy = (s, app, id) => own(HOOK_WHY, hookState(s, app, id))?.(HOOK[id], whoName(s, app)) || '';
+
+function talkRule(s, a, b) {
+  const to = partyTo(s, a, b), window = b.startsWith('@'), modes = talkModes(a, b);
+  return rule(`talk:${a}>${b}`, `Message ${to}`, window ? 'It shows up in the window you have open' : 'While both are working', talkMode(s, a, b), each(modes, MESSAGE),
+    (mode) => ({ op: 'talk_set', sender: a, receiver: b, mode }), !s.hub.enabled ? idle(s, '') : window ? hookWhy(s, b.slice(1), 'messages') : '', to, window ? hookRoom(s, b.slice(1), 'messages') : '');
+}
+const tierRule = (s, who, t) => rule(`tier:${who}:${t}`, TIER[t].name, TIER[t].about, tierMode(s.clients[who], t), USE, (mode) => ({ op: 'client_rules', name: who, tiers: { [t]: toRule(mode) } }));
+const windowRule = (s, app, k) => rule(`window:${app}:${k}`, OWN_WINDOW[k].name, OWN_WINDOW[k].about, windowMode(s, app, k), FILES, (mode) => ({ op: 'window_rules', app, [k]: toRule(mode) }), hookWhy(s, app, 'check'), '', hookRoom(s, app, 'check'));
+
+const OPEN = ['claude-code', 'codex']; // the apps whose open windows can send and get messages
+export function rulesOf(s, who) {
+  const windows = s.hub?.talk && ['grok', ...OPEN].includes(who) ? OPEN.map((b) => talkRule(s, `@${who}`, `@${b}`)) : [];
+  return { computer: own(s.clients, who) ? TIERS.map((t) => tierRule(s, who, t)) : [], messages: [...targets(s).map((b) => pairRule(s, who, b)), ...windows] };
+}
+
+/** What most people never change: its own tools in windows the owner opens, and messages of the agents ccu started. */
+export function moreRules(s, who) {
+  const mine = s.hub?.talk ? agentsOf(s, who).filter((a) => talkAgents(s).includes(a)) : [];
+  return { windows: windowApps(s).includes(who) ? Object.keys(OWN_WINDOW).map((k) => windowRule(s, who, k)) : [],
+    background: mine.flatMap((a) => [...talkAgents(s), ...OPEN.map((x) => `@${x}`)].map((b) => talkRule(s, a, b))) };
+}
+
+/** The tools of one connection whose own rule isn't `mode`. */
+const odd = (client, mode) => Object.keys(obj(client.tools) || {}).filter((t) => !['default', mode].includes(toolMode(client, t)));
+
+/** What everything one connection may do is set to: a mode, `mix`, or null where one choice for all of it makes no sense. */
+export function level(s, who, at = (x) => x.mode) {
+  const client = own(s.clients, who), app = s.connect.find((x) => x.name === who);
+  if (who === 'grok' || !client || app?.connected === false) return null;
+  const { computer, messages } = rulesOf(s, who), modes = new Set([...computer, ...messages].map(at)), [mode] = modes;
+  return modes.size > 1 || odd(client, mode).some((t) => at({ key: `tool:${who}:${t}`, mode: '' }) !== 'default') ? 'mix' : mode;
+}
+
+const MOST = 20; // changes in one approval. The rest stays as it is, and then the choice still says "mixed".
+/** The changes that set all of it to one mode. What gets stricter doesn't have to wait for the phone, so it goes first.
+ * A rule that `waits` for something else is said again: that ends the request. */
+export function levelOps(s, who, mode, waits = () => false) {
+  const { computer, messages } = rulesOf(s, who), client = s.clients[who], rank = (m) => MODES.indexOf(m), looser = (m) => rank(m) < rank(mode);
+  const part = (mine) => {
+    const tiers = computer.filter((x) => mine(x.mode) && (x.mode !== mode || waits(x.key))).map((x) => [x.key.split(':').at(-1), toRule(mode)]), tools = odd(client, mode).filter((t) => mine(toolMode(client, t))).map((t) => [t, 'default']);
+    const rules = { ...(tiers.length && { tiers: Object.fromEntries(tiers) }), ...(tools.length && { tools: Object.fromEntries(tools) }) };
+    return [...(Object.keys(rules).length ? [{ op: 'client_rules', name: who, ...rules }] : []), ...messages.filter((x) => mine(x.mode) && (x.mode !== mode || waits(x.key))).map((x) => x.op(mode))].slice(0, MOST);
+  };
+  return { now: part((m) => !looser(m)), ask: part(looser) };
+}
+
+const list = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : l[0]);
+/** Whom one connection may message, as one sentence. */
+export function sentence(s, who) {
+  const name = whoName(s, who), to = (mode) => rulesOf(s, who).messages.filter((x) => x.mode === mode).map((x) => x.to), free = to('allow'), ask = to('ask');
+  const words = [free.length && `may message ${list(free)} without asking you`, ask.length && `asks you before each message to ${list(ask)}`].filter(Boolean);
+  return `${name} ${words.length ? words.join(', and ') : "can't message anyone"}.`;
+}
+
 // ---- adding agents
 
 export const KINDS = { claude: 'Claude Code', codex: 'Codex', forge: 'Forge' };
@@ -173,7 +252,13 @@ export function marks(s) {
       for (const p of named) if (named.length === 1 || (p.mark && preview(r)?.message.includes(p.mark))) mark(r, `phone:${p.id}`);
     } else if (r.kind === 'change') {
       if (r.target === 'unlock') mark(r, 'lock');
-      for (const o of opsOf(r)) for (const [key, mode] of controls(s, o)) mark(r, key, mode);
+      const mine = new Map(opsOf(r).flatMap((o) => controls(s, o)));
+      for (const [key, mode] of mine) mark(r, key, mode);
+      // It is the one choice over everything if it leaves everything the same.
+      for (const who of Object.keys(s.clients)) {
+        const now = level(s, who), then = now && level(s, who, (x) => (mine.has(x.key) ? mine.get(x.key) : x.mode));
+        if (then !== now && then !== 'mix') mark(r, `level:${who}`, then);
+      }
     }
   }
   return out;
@@ -184,30 +269,23 @@ export function settingOf(s, key) {
   const [kind] = key.split(':'), rest = key.slice(kind.length + 1), cut = rest.lastIndexOf(':'), a = rest.slice(0, cut), b = rest.slice(cut + 1), client = own(s.clients, rest);
   const value = own({
     pair: () => own(s.hub?.pairs, rest), talk: () => own(s.hub?.talk, rest), window: () => windowMode(s, a, b), tier: () => own(s.clients, a)?.tiers?.[b], tool: () => own(s.clients, a)?.tools?.[b],
-    client: () => client?.enabled, connect: () => s.connect.find((x) => x.name === rest)?.connected, agent: () => own(s.hub?.agents, rest)?.enabled, project: () => own(s.hub?.projects, rest), limit: () => own(s.hub?.limits, rest),
+    client: () => client?.enabled, level: () => level(s, rest), connect: () => s.connect.find((x) => x.name === rest)?.connected, agent: () => own(s.hub?.agents, rest)?.enabled, project: () => own(s.hub?.projects, rest), limit: () => own(s.hub?.limits, rest),
     hub: () => s.hub?.enabled, reduced: () => s.hub?.reduced_protection, lock: () => s.locked, remote: () => s.remote?.on, screen: () => s.screen?.on, hook: () => { const [app, id] = rest.split('/'); return hookState(s, app, id); },
   }, kind)?.();
   return JSON.stringify([value ?? null, s.phones.length > 0]);
 }
 
-// ---- first steps and what Setup found
+// ---- what is missing, and what is on this computer
 
-export function steps(s) {
-  const h = s.hub;
-  if (!h) return [];
-  const on = (a) => own(h.agents, a)?.enabled === true;
-  return [
-    { id: 'phone', title: 'Pair your phone', about: 'It approves what agents ask for, with your fingerprint.', done: s.phones.length > 0 },
-    { id: 'account', title: 'Give agents their own account', about: 'It keeps Claude Code and Codex out of your own files. Do this again after ccu is updated.', done: h.isolated === true || h.reduced_protection === true },
-    { id: 'agents', title: 'Add an agent', about: 'Claude Code, Codex or Forge.', done: targets(s).some(on) },
-    { id: 'project', title: 'Add a project', about: 'A folder agents may work on. Claude Code and Codex get their own copy of it.', done: Object.values(h.projects).some((p) => p?.enabled === true) },
-    { id: 'pairs', title: 'Choose who may message whom', about: 'Nobody can start an agent until you say so.', done: Object.entries(h.pairs).some(([p, m]) => m !== 'off' && on(p.split('>')[1])) },
-  ];
-}
+/** What the server says is still missing, of what the setup knows how to do. */
+const STEPS = ['phone', 'agent', 'account', 'signin'];
+export const missing = (s) => STEPS.filter((id) => s.steps.some((x) => x.id === id && x.done === false));
+/** The agents that still have to sign in under their own account. */
+export const toSignIn = (s) => (s.steps.find((x) => x.id === 'signin')?.agents || []).filter((a) => typeof a === 'string');
 
 const ADDS = { claude: 'claude', codex: 'codex', forge_app: 'forge' }; // what Setup calls it -> the kind of agent it can be
 
-/** One thing Setup found, ready to show. `add` is the kind of agent it could become. */
+/** One thing that was looked for, ready to show. `add` is the kind of agent it could become. */
 export function toolView(s, i) {
   const app = i.type === 'app', apart = !i.found && /^Not connected\b/.test(i.detail || '');
   const facts = [
