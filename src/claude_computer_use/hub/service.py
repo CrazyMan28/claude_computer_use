@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import Field
 
 from claude_computer_use import config as cfgmod
-from claude_computer_use.hub import connect, forge, hooks
+from claude_computer_use.hub import connect, forge, hooks, steps
 from claude_computer_use.hub.broker import Broker, HubError
 from claude_computer_use.hub.contain import Contained, clean_env
 from claude_computer_use.hub.workspace import WorkspaceError, make_bundle
@@ -57,6 +57,7 @@ def get_broker() -> Broker:
         _broker.talk.reachable = hooks.shows_messages
         core.on_stop(lambda: release_input())
         core.state_parts["hub"] = lambda: hub_state(core)
+        core.state_parts["steps"] = lambda: steps.steps(core)
         core.state_parts["connect"] = lambda: connect.state(core)
         core.state_parts["runs"] = lambda: get_broker().list(None)["runs"]
         core.state_parts["windows"] = lambda: get_broker().windows.state()

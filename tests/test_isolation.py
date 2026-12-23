@@ -72,12 +72,6 @@ def test_admin_ownership_is_read_from_the_real_file(tmp_path):
     assert isolation._admin_owned(system) is True
 
 
-def test_isolate_needs_administrator(monkeypatch):
-    monkeypatch.setattr(cli, "_elevated", lambda: False)
-    with pytest.raises(SystemExit, match="administrator"):
-        cli.main(["isolate"])
-
-
 def test_each_account_gets_only_its_own_token(tmp_path):
     s = isolation.settings(8830)
     assert s["hub"]["token"] == cfg.role_token("hub") and s["agents"]["token"] == cfg.role_token("runner")

@@ -198,6 +198,22 @@ jobs:
           uv run python -c "import json,struct,subprocess,sys; m=json.dumps({'op':'ping'}).encode(); p=subprocess.run([sys.argv[1]],input=struct.pack('<I',len(m))+m,capture_output=True,timeout=60); n=struct.unpack('<I',p.stdout[:4])[0]; r=json.loads(p.stdout[4:4+n]); print(r); assert r['ok']" "$exe"
       - name: Live MCP smoke (screenshot, mouse position) against the installed server
         run: uv run python scripts/smoke_mcp.py
+      # Here everything runs as administrator, so Windows doesn't ask. Nobody can sign in, so it says how to.
+      - name: Agents get accounts of their own, for real
+        shell: pwsh
+        run: |
+          $ccu = Join-Path (uv tool dir --bin).Trim() 'ccu.exe'
+          & $ccu isolate
+          if ($LASTEXITCODE) { exit 1 }
+          Get-LocalUser ccu-hub, ccu-agents | Format-Table Name, Enabled
+          $said = & $ccu doctor | Out-String
+          Write-Host $said
+          if ($said -notmatch 'run under their own accounts') { throw 'the accounts do not count' }
+          uv run python -c "import time; from claude_computer_use import cli; assert any(cli._core('GET', '/v1/state')['hub']['running'] or time.sleep(1) for _ in range(60)), 'their program never called'"
+          if ($LASTEXITCODE) { exit 1 }
+          & $ccu isolate --undo
+          if ($LASTEXITCODE) { exit 1 }
+          if (Get-LocalUser ccu-hub, ccu-agents -ErrorAction SilentlyContinue) { throw 'the accounts are still there' }
       - name: Server log
         if: always()
         shell: pwsh

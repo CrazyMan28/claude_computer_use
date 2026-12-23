@@ -339,9 +339,32 @@ def sign_in(passwords: dict[str, str], agent: str, kind: str) -> None:
         raise OSError(f"{agent} was not signed in. Run the same command to try again")
 
 
+def accounts(agents: dict[str, dict]) -> list[str]:
+    """The agents that sign in here, one for each account. Every Claude Code shares one, and Forge has its own.
+
+    Claude comes first: its code is typed, and a sign-in that is over may still be listening for one line."""
+    kinds = {n: a.get("kind") for n, a in agents.items()}
+    return ["claude"] * ("claude" in kinds.values()) + [n for n, k in kinds.items() if k == "codex"]
+
+
+def signed_in() -> list[str]:
+    """Who signed in under the agents' account. Only that account can look, so this is what was written down."""
+    try:
+        got = json.loads((ROOT / "signed-in.json").read_text(encoding="utf-8"))
+        return [n for n in got if isinstance(n, str)]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def note_signed_in(agent: str, kind: str) -> None:
+    names = sorted({*signed_in(), "claude" if kind == "claude" else agent})
+    (ROOT / "signed-in.json").write_text(json.dumps(names), encoding="utf-8")
+
+
 def undo() -> None:
     global _cached
     (ROOT / "isolated.json").unlink(missing_ok=True)
+    (ROOT / "signed-in.json").unlink(missing_ok=True)
     if WIN:
         _powershell("undo", _script_data({HUB: "", AGENTS: ""}))
     else:

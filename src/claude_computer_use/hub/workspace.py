@@ -79,14 +79,30 @@ def _latest_only(path: str) -> bytes:
         _remove(tmp)
 
 
-def make_bundle(path: str) -> bytes:
-    """The project's committed history. Uncommitted changes are not included."""
+def _check(path: str) -> None:
+    if not Path(path).is_dir():
+        raise WorkspaceError("There is no folder there")
     if not (Path(path) / ".git").exists():
         raise WorkspaceError("That folder is not a Git project")
+    _git("--version")
     try:
         _git("rev-parse", "--verify", "-q", "HEAD^{commit}", cwd=path)
     except WorkspaceError:
         raise WorkspaceError("That project has no commits yet") from None
+
+
+def folder_problem(path: str) -> str | None:
+    """Why no agent could work on a copy of this folder, or None. Better said when it is chosen than at the first message."""
+    try:
+        _check(path)
+    except WorkspaceError as exc:
+        return str(exc)
+    return None
+
+
+def make_bundle(path: str) -> bytes:
+    """The project's committed history. Uncommitted changes are not included."""
+    _check(path)
     shallow = _git("rev-parse", "--is-shallow-repository", cwd=path).strip() == b"true"
     data = _latest_only(path) if shallow else _git("bundle", "create", "-q", "-", "HEAD", cwd=path)
     if len(data) > MAX_BUNDLE:

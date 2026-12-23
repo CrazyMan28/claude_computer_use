@@ -157,6 +157,8 @@ Code window that sits idle can be woken again once it has finished its next turn
                       {"id": "messages", "events": ["SessionStart", "UserPromptSubmit", "Stop"], "installed": false, "outdated": false,
                        "pending": true, "last_ran": null}],
              "others": [{"name": "format.js", "events": ["PostToolUse"]}]}],
+  "steps": [{"id": "phone", "done": true}, {"id": "agent", "done": true}, {"id": "account", "done": false},
+            {"id": "signin", "done": true, "agents": []}],
   "runs": [{"id": "run_x", "caller": "grok", "target": "claude", "project": "music-app", "status": "working",
             "started": 1790000000.0, "ends": 1790001800.0, "last": "Reading tests", "changes": 0, "messages": 2}],
   "remote": {"on": false, "until": null, "url": null, "pairing_until": null, "connected": false,
@@ -165,6 +167,7 @@ Code window that sits idle can be woken again once it has finished its next turn
 }
 ```
 
+`steps` is what it takes until Claude Code can message an agent, in order. `ccu doctor` says the first one that isn't done.
 `now` is this computer's clock; compare `expires`, `until` and `ends` with it, not with your own.
 A waiting `change` has `changes`, the operations asked for (without a token's hash), and `op` too when it is one.
 Its `target` is that name, or `3 changes`. A phone's `mark` tells two with one name apart; removal requests show it.
