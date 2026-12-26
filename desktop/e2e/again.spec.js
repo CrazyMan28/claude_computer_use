@@ -96,7 +96,7 @@ test('who closed the way in is said as it was, also when ccu did it for safety',
     expect(await top(bar)).toBe(was);
   }
   await bar.getByRole('link', { name: 'See' }).click();
-  await expect(page).toHaveURL(/#agents\/grok$/);
+  await expect(main(page).locator('h1')).toHaveText('Grok bot'); // the address changes first, and going back at once would skip the page
   await page.goBack();
   await expect(bar).toHaveCount(0); // it was read
 });
