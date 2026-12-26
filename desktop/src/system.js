@@ -21,6 +21,24 @@ export function startCcu(file) {
   });
 }
 
+/** The page that `ccu` wants open: ccu-desktop --page=phones. A plain word, or nothing. */
+export const pageOf = (argv) => (argv || []).map((a) => /^--page=([a-z]{1,20})$/.exec(a)?.[1]).find(Boolean) ?? null;
+
+/** `ccu isolate`: Windows asks the owner itself, and signing in happens in the window that ccu opens. Fixed arguments,
+ * no shell. Resolves to null or what went wrong. It has no time limit, because a person is at the other end. */
+export function separate(file, agent, before = []) {
+  return new Promise((done) => {
+    const child = spawn(file, [...before, 'isolate', ...(agent ? ['--sign-in', agent] : [])], { shell: false, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    let said = '';
+    child.stderr.on('data', (d) => { said = (said + d).slice(-2000); });
+    child.on('error', () => done("ccu couldn't be started. Run \"ccu doctor\" to see why."));
+    child.on('close', (code) => {
+      const why = /^ccu: (.+)$/m.exec(said)?.[1].trim();
+      done(code === 0 ? null : why ? why[0].toUpperCase() + why.slice(1) : "It didn't finish. The window that opened said why. Try again.");
+    });
+  });
+}
+
 export function desktopEntry(exe) {
   const quoted = exe.replace(/["`$\\]/g, '\\$&').replace(/\\/g, '\\\\').replace(/%/g, '%%');
   return `[Desktop Entry]\nType=Application\nName=ccu\nComment=Control panel for your AI agents\nExec="${quoted}" --hidden\nTerminal=false\n`;

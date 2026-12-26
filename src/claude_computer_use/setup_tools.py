@@ -20,7 +20,7 @@ from typing import Callable, Optional
 from claude_computer_use import config as cfgmod
 from claude_computer_use.hub.agents import Codex
 from claude_computer_use.hub.agents import command as agent_command
-from claude_computer_use.hub import forge, service
+from claude_computer_use.hub import forge, isolation, service
 from claude_computer_use.hub.contain import clean_env
 from claude_computer_use.security import policy
 from claude_computer_use.security.listeners import tailscale_exe
@@ -43,8 +43,14 @@ INSTALLS: dict[str, list[str]] = {
 }
 _LINUX_HELP = {"tailscale": "Install it from tailscale.com/download/linux",
                "git": "Install it with your package manager, for example: sudo apt install git"}
-_OWN_ACCOUNT = "Agents run under their own account. To sign in, run as administrator: ccu isolate --sign-in {}"
 _APP_NAMES = {"claude_app": "Claude app", "codex_app": "Codex app", "forge_app": "Forge", "grok_app": "Grok"}
+
+
+def _own_account(name: str) -> dict:
+    """Whether an agent signed in under the account that ccu made for them. Only `ccu isolate` can do that."""
+    done = name in isolation.signed_in()
+    return {"signed_in": done, "detail": "Runs under an account of its own" if done
+            else f"Not signed in. To sign in, run: ccu isolate --sign-in {name}"}
 
 
 def _run(argv: list[str], env: Optional[dict] = None) -> Optional[str]:
@@ -148,7 +154,7 @@ class Setup:
             return [self._item("claude", "Claude Code", "cli", False, actions=self._install("claude"))]
         if service.isolated():
             return [self._item("claude", "Claude Code", "cli", True, _version(_run([*cmd, "--version"])),
-                               detail=_OWN_ACCOUNT.format("claude"))]
+                               **_own_account("claude"))]
         signed = None
         try:
             signed = bool(json.loads(_run([*cmd, "auth", "status", "--json"]) or "")["loggedIn"])
@@ -168,7 +174,7 @@ class Setup:
                 continue
             if service.isolated():
                 out.append(self._item(f"codex:{name}", a.get("label", name), "cli", True,
-                                      detail=_OWN_ACCOUNT.format(name)))
+                                      **_own_account(name)))
                 continue
             signed = "logged in" in (_run([*cmd, "login", "status"], Codex.env(codex_home(name))) or "").lower()
             out.append(self._item(

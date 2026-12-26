@@ -35,7 +35,7 @@ def marker(**kw):
 
 
 def test_not_isolated_by_default():
-    assert isolation.isolated() is False and "ccu isolate" in isolation.problem()
+    assert isolation.isolated() is False and isolation.problem().endswith("Run ccu isolate")  # it asks Windows itself
 
 
 def owned_by_me(path):
@@ -70,12 +70,6 @@ def test_admin_ownership_is_read_from_the_real_file(tmp_path):
     assert isolation._admin_owned(f) is False
     system = Path(os.environ["SYSTEMROOT"]) / "System32" / "kernel32.dll" if WIN else Path("/etc/passwd")
     assert isolation._admin_owned(system) is True
-
-
-def test_isolate_needs_administrator(monkeypatch):
-    monkeypatch.setattr(cli, "_elevated", lambda: False)
-    with pytest.raises(SystemExit, match="administrator"):
-        cli.main(["isolate"])
 
 
 def test_each_account_gets_only_its_own_token(tmp_path):
@@ -185,10 +179,15 @@ def test_setup_says_how_to_sign_in_when_isolated(monkeypatch):
     monkeypatch.setattr(setup_tools, "_run", lambda *a, **k: "1.2.3")
     edit("agent_set", "codex-1", kind="codex", enabled=True)
     items = setup_tools.Setup()._claude() + setup_tools.Setup()._codex()
-    mine = [i for i in items if i["id"] in ("claude", "codex:codex-1")]
+    mine = {i["id"]: i for i in items if i["id"] in ("claude", "codex:codex-1")}
     assert len(mine) == 2
-    for i in mine:
-        assert i["signed_in"] is None and not i["actions"] and "ccu isolate --sign-in" in i["detail"]
+    for name, i in (("claude", mine["claude"]), ("codex-1", mine["codex:codex-1"])):
+        assert i["signed_in"] is False and not i["actions"]
+        assert i["detail"] == f"Not signed in. To sign in, run: ccu isolate --sign-in {name}"
+    isolation.ROOT.mkdir(exist_ok=True)
+    isolation.note_signed_in("claude", "claude")
+    claude = setup_tools.Setup()._claude()[0]
+    assert claude["signed_in"] is True and claude["detail"] == "Runs under an account of its own"
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows permissions")
@@ -339,6 +338,8 @@ def test_both_services_read_their_settings_from_the_closed_folder():
 
 FAKES = r"""
 $global:left = {left}
+$global:busy = {busy}
+$global:held = ${held}
 function say($x) {{ Add-Content -LiteralPath '{log}' $x }}
 function Get-LocalUser {{ [pscustomobject]@{{ Description = 'Made by ccu isolate. Runs with few rights.'; SID = [pscustomobject]@{{ Value = 'S-1' }} }} }}
 function Disable-LocalUser {{ say 'disable' }}
@@ -359,7 +360,9 @@ function Start-ScheduledTask {{ param($TaskPath, $TaskName) say "start $TaskName
 function Get-NetFirewallRule {{ }}
 function Remove-NetFirewallRule {{ }}
 function Get-CimInstance {{ 'profile' }}
-function Remove-CimInstance {{ say 'remove profile' }}
+function Remove-CimInstance {{ [CmdletBinding()] param([Parameter(ValueFromPipeline)]$x) if ($global:busy-- -gt 0) {{ throw 'The process cannot access the file because it is being used by another process.' }} say 'remove profile' }}
+function Restart-Service {{ param($Name, [switch]$Force) say "restart $Name"; if (-not $global:held) {{ $global:free = $true }} }}
+function reg.exe {{ say "reg $args"; if ($global:free -and ++$global:tries -gt 2) {{ $global:busy = 0 }} else {{ [Console]::Error.WriteLine('ERROR: Access is denied.') }} }}
 function Remove-ItemProperty {{ }}
 function Get-LocalGroupMember {{ param($SID) if ($SID -like '*-545') {{ 'member' }} }}
 function Test-Path {{ $true }}
@@ -369,11 +372,11 @@ exit $LASTEXITCODE
 """
 
 
-def pretend(tmp_path, step, left):
+def pretend(tmp_path, step, left, busy=0, held=True):
     """The real script, with every command that would change this computer replaced."""
     log, run = tmp_path / "log.txt", tmp_path / "run.ps1"
     log.write_text("")
-    run.write_text(FAKES.format(left=left, log=log, script=isolation.SCRIPT, step=step), encoding="utf-8")
+    run.write_text(FAKES.format(left=left, busy=busy, held=held, log=log, script=isolation.SCRIPT, step=step), encoding="utf-8")
     r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(run)], text=True,
                        input=json.dumps({"root": "x", "python": "x", "args": "x", "passwords": {"ccu-agents": "pw"}}),
                        capture_output=True, timeout=60, env=isolation.ps_env())
@@ -396,6 +399,37 @@ def test_nothing_is_changed_while_a_program_of_the_account_will_not_end(tmp_path
     r, did = pretend(tmp_path, step, left=9999)
     assert r.returncode == 1 and "still running" in r.stdout
     assert not {"remove profile", "remove user", "password"} & set(did)
+
+
+@pytest.mark.skipif(not WIN, reason="PowerShell")
+def test_undo_waits_until_windows_lets_go_of_the_accounts_profile(tmp_path):
+    r, did = pretend(tmp_path, "undo", left=0, busy=3)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert did.index("remove profile") < did.index("remove user")
+
+
+@pytest.mark.skipif(not WIN, reason="PowerShell")
+def test_undo_restarts_the_profile_service_when_that_keeps_the_accounts_files_open(tmp_path):
+    r, did = pretend(tmp_path, "undo", left=0, busy=9999, held=False)
+    assert r.returncode == 0, r.stdout + r.stderr
+    after = did[did.index("restart ProfSvc"):]
+    assert after.index(r"reg unload HKU\S-1_Classes") < after.index(r"reg unload HKU\S-1") < after.index("remove profile")
+    assert did.count("restart ProfSvc") == 1  # one restart lets go of both accounts
+    assert after.count(r"reg unload HKU\S-1_Classes") > 1  # refused at first, right after the restart
+
+
+@pytest.mark.skipif(not WIN, reason="PowerShell")
+def test_undo_leaves_the_profile_service_alone_when_windows_lets_go_by_itself(tmp_path):
+    r, did = pretend(tmp_path, "undo", left=0, busy=2)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not [x for x in did if x.startswith(("restart", "reg"))]
+
+
+@pytest.mark.skipif(not WIN, reason="PowerShell")
+def test_undo_keeps_the_account_and_says_what_to_do_when_its_profile_stays_in_use(tmp_path):
+    r, did = pretend(tmp_path, "undo", left=0, busy=9999)
+    assert r.returncode == 1 and "Restart the computer and try again" in r.stdout
+    assert "remove user" not in did  # or its folder would belong to nobody
 
 
 def test_undo_deletes_no_folder_when_the_accounts_could_not_be_ended(monkeypatch):

@@ -234,6 +234,17 @@ def test_refused_while_other_accounts_can_read_our_keys(rig, monkeypatch):
         rig.turn_on("desktop", 60)
 
 
+def test_a_warning_ends_with_the_access_it_was_about_but_the_reason_ccu_closed_it_stays(rig):
+    on(rig)
+    rig.warn("flood")
+    rig.close()
+    assert not rig.state()["on"] and rig.state()["problem"] is None
+    on(rig)
+    rig.alarm("replay")
+    rig.close()
+    assert rig.state()["problem"].startswith("Closed for safety: ")
+
+
 def test_a_warning_shows_without_closing(rig):
     on(rig)
     rig.warn("flood")
@@ -391,7 +402,7 @@ def test_grok_gets_hub_tools_with_its_own_name_and_never_more(rig, monkeypatch):
         with pytest.raises(coremod.CoreError):
             rig.call(g, tool, {})
     rig.turn_off("phone")
-    with pytest.raises(coremod.CoreError, match="off|closed"):
+    with pytest.raises(coremod.CoreError, match="let in"):
         rig.call(g, "agent_list", {})
 
 
@@ -706,7 +717,7 @@ def test_no_phone_pairing_while_grok_can_reach_us(rig, monkeypatch):
     monkeypatch.setattr(access, "get_remote", lambda: rig)
     access.check_pairing()
     on(rig)
-    with pytest.raises(coremod.CoreError, match="Internet access is open"):
+    with pytest.raises(coremod.CoreError, match="Grok bot can reach your computer now"):
         access.check_pairing()
 
 

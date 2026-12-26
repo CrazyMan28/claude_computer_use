@@ -29,6 +29,16 @@ import time
 
 import pytest
 
+
+@pytest.fixture(autouse=True)
+def _never_the_real_computer(monkeypatch):
+    """No test opens the ccu app that is installed here, or has Windows ask for an administrator."""
+    from claude_computer_use import cli
+
+    monkeypatch.setattr(cli, "_app", lambda: None)
+    monkeypatch.setattr(cli, "_runas", lambda *a: pytest.fail("asked Windows for an administrator"))
+
+
 UID = os.getuid()
 RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{UID}")
 

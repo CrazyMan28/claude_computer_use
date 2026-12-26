@@ -27,21 +27,36 @@ class BridgeRulesTest {
             assertFalse("$m $p", BridgeRules.allows(m, p))
     }
 
-    @Test fun `the page can ask for the changes that its switches make, one at a time`() {
+    @Test fun `the page can ask for the changes that its switches make`() {
         for (body in listOf(mapOf("op" to "hub", "enabled" to true), mapOf("op" to "unlock"),
             mapOf("op" to "pair_set", "caller" to "grok", "target" to "codex-1", "mode" to "ask"),
+            mapOf("op" to "talk_set", "sender" to "@codex", "receiver" to "@claude-code", "mode" to "off"),
+            mapOf("op" to "window_rules", "app" to "codex", "run" to "ask"), // the row "More settings" under an agent
             mapOf("op" to "client_rules", "name" to "grok", "tiers" to mapOf("read" to "deny"))))
             assertTrue("$body", BridgeRules.allows("POST", "/v1/change", body))
     }
 
+    @Test fun `one choice for everything sends several of them, and each one counts`() {
+        val hub = mapOf("op" to "hub", "enabled" to true)
+        fun may(vararg changes: Any?) = BridgeRules.allows("POST", "/v1/change", mapOf("changes" to changes.toList()))
+        assertTrue(may(hub))
+        assertTrue(may(*Array(20) { hub }))
+        assertFalse(may(*Array(21) { hub }))
+        assertFalse(may())
+        for (bad in listOf(mapOf("op" to "client_add", "name" to "x"), "hub", null, listOf(hub), emptyMap<String, Any?>(), mapOf("changes" to listOf(hub))))
+            assertFalse("$bad", may(hub, bad, hub))
+        for (body in listOf(mapOf("changes" to hub), mapOf("changes" to "hub"), mapOf("changes" to null), mapOf("changes" to listOf(hub), "note" to "x")))
+            assertFalse("$body", BridgeRules.allows("POST", "/v1/change", body))
+    }
+
     @Test fun `every other kind of change is refused`() {
         // What the computer knows beyond that, and what nobody knows.
-        for (op in listOf("client_add", "client_remove", "agent_set", "agent_remove", "project_set", "project_remove", "talk_set",
-            "window_rules", "limits", "reduced_protection", "lock", "", "HUB", "hub ", "constructor"))
+        for (op in listOf("client_add", "client_remove", "agent_set", "agent_remove", "project_set", "project_remove",
+            "limits", "reduced_protection", "lock", "", "HUB", "hub ", "constructor"))
             assertFalse(op, BridgeRules.allows("POST", "/v1/change", mapOf("op" to op, "name" to "x")))
         val hub = mapOf("op" to "hub", "enabled" to true)
         for (body in listOf(null, emptyMap<String, Any?>(), listOf(hub), "hub", mapOf("op" to null), mapOf("op" to listOf("hub")),
-            mapOf("changes" to listOf(hub)), hub + ("changes" to listOf(mapOf("op" to "client_add")))))
+            hub + ("changes" to listOf(hub)), hub + ("changes" to listOf(mapOf("op" to "client_add")))))
             assertFalse("$body", BridgeRules.allows("POST", "/v1/change", body))
     }
 

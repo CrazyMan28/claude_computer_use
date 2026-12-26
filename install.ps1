@@ -4,6 +4,7 @@
 #
 # Installs uv (if missing), installs ccu as a uv tool, then runs `ccu setup`:
 # token + autostart + Claude Code MCP registration + Chrome pairing host.
+# Then it installs the desktop app of the same release. The last line says what to do next.
 # Safe to re-run: it upgrades in place, and puts the old version back if the new
 # one can't answer a test call. No admin rights needed.
 #
@@ -70,11 +71,47 @@ function Restore-Ccu($at, $setupArgs) {
     if ($LASTEXITCODE -ne 0) { throw 'the old version was put back, but its setup failed. Run `ccu setup`' }
 }
 
+$CcuApp = "$env:LOCALAPPDATA\Programs\ccu-desktop\ccu.exe"
+
+function Get-CcuAppVersion {
+    if (Test-Path $CcuApp) { (Get-Item $CcuApp).VersionInfo.ProductVersion -replace '^(\d+\.\d+\.\d+).*', '$1' }
+}
+
+# Puts it in place quietly, and opens it again in the background if it was running.
+function Start-CcuAppInstaller($file) {
+    $was = Get-Process ccu -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $CcuApp }
+    $p = Start-Process $file -ArgumentList '/S' -Wait -PassThru
+    if ($p.ExitCode -ne 0) { throw "its installer failed ($($p.ExitCode))" }
+    if ($was) { Start-Process $CcuApp -ArgumentList '--hidden' }
+    Write-Host '  [ok]   desktop app installed (look for "ccu" in the Start menu)'
+}
+
+# The desktop app of the release, if what arrives is exactly what the release lists. ccu works without it.
+function Install-CcuApp($release, $version) {
+    if ($version -and (Get-CcuAppVersion) -eq $version) { Write-Host "  [ok]   desktop app $version found"; return }
+    Write-Host '  ...    downloading the desktop app (about 125 MB)'
+    $dir = Join-Path ([IO.Path]::GetTempPath()) "ccu-app-$([Guid]::NewGuid())"
+    New-Item -ItemType Directory $dir | Out-Null
+    try {
+        $ProgressPreference = 'SilentlyContinue'  # with it, Windows PowerShell takes many times as long
+        foreach ($f in 'SHA256SUMS.txt', 'ccu-setup.exe') { Invoke-WebRequest "$release/$f" -OutFile (Join-Path $dir $f) -UseBasicParsing }
+        $want = Get-Content (Join-Path $dir 'SHA256SUMS.txt') | Where-Object { $_ -match '^([0-9a-f]{64}) [ *]ccu-setup\.exe$' } | ForEach-Object { $Matches[1] }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $file = [IO.File]::OpenRead((Join-Path $dir 'ccu-setup.exe'))
+        try { $got = -join ($sha.ComputeHash($file) | ForEach-Object { $_.ToString('x2') }) } finally { $file.Dispose() }
+        if (-not $want -or $got -ne $want) { throw 'the download is damaged' }
+        Start-CcuAppInstaller (Join-Path $dir 'ccu-setup.exe')
+    } catch {
+        Write-Host "  [warn] the desktop app was not installed: $($_.Exception.Message). Get ccu-setup.exe from https://github.com/CrazyMan28/claude_computer_use/releases/latest" -ForegroundColor Yellow
+    } finally {
+        Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Install-Ccu {
     $ErrorActionPreference = 'Stop'
-    $source = if ($env:CCU_SOURCE) { $env:CCU_SOURCE } else {
-        'https://github.com/CrazyMan28/claude_computer_use/releases/latest/download/ccu.tar.gz'
-    }
+    $release = 'https://github.com/CrazyMan28/claude_computer_use/releases/latest/download'
+    $source = if ($env:CCU_SOURCE) { $env:CCU_SOURCE } else { "$release/ccu.tar.gz" }
 
     Write-Host ''
     Write-Host 'Claude Computer Use (ccu) installer' -ForegroundColor Cyan
@@ -128,17 +165,19 @@ function Install-Ccu {
     }
 
     $ccu = Join-Path $bin 'ccu.exe'
-    Write-Host ''
-    & $ccu doctor
 
-    # 4. the desktop app, when installing from a checkout that has built it
+    # 4. the desktop app: of the release, or of a checkout that has built it. The app that runs this has itself.
+    if (-not $env:CCU_SOURCE -and -not $env:CCU_APP) { Install-CcuApp $release ((& $ccu --version) -replace '^ccu ') }
     $app = if (Test-Path $source -PathType Container) { Get-ChildItem (Join-Path $source 'desktop\dist') -Filter 'ccu-setup-*.exe' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 }
     if ($app) {
         Write-Host '  ...    installing the desktop app'
-        $p = Start-Process $app.FullName -ArgumentList '/S' -Wait -PassThru
-        if ($p.ExitCode -eq 0) { Write-Host '  [ok]   desktop app installed (look for "ccu" in the Start menu)' }
-        else { Write-Host "  [warn] the desktop app did not install ($($p.ExitCode)); run $($app.FullName) yourself" -ForegroundColor Yellow }
+        try { Start-CcuAppInstaller $app.FullName }
+        catch { Write-Host "  [warn] the desktop app was not installed: $($_.Exception.Message). Run $($app.FullName) yourself" -ForegroundColor Yellow }
     }
+
+    # 5. what works, and on the last line what to do next
+    Write-Host ''
+    & $ccu doctor
 }
 
 function Update-Ccu($source, $bin, $setupArgs) {

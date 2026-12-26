@@ -203,7 +203,7 @@ def get_remote() -> Remote:
 
 def check_pairing() -> None:
     if get_remote().on:
-        raise CoreError("Internet access is open. Close it before you pair a phone")
+        raise CoreError("Grok bot can reach your computer now. Close that before you pair a phone")
 
 
 async def supervise() -> None:

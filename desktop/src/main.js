@@ -12,7 +12,7 @@ import { configFile, readConfig } from './config.js';
 import { createInstaller } from './install.js';
 import { createNotifier } from './notifier.js';
 import { patchFile, patchText } from './patch.js';
-import { findCcu, loginItem, startCcu } from './system.js';
+import { findCcu, loginItem, pageOf, separate, startCcu } from './system.js';
 import { uiFile } from './uifile.js';
 
 const HOME = 'app://ccu/index.html';
@@ -30,7 +30,7 @@ else {
 }
 
 function run(normalize, requestTitle, waitingNow) {
-  let win = null, tray = null, painted = null, quitting = false, connected = false, state = null;
+  let win = null, tray = null, painted = null, quitting = false, connected = false, state = null, separating = false;
   const login = loginItem(app, process.env, homedir(), existsSync);
   const client = createClient({ config: () => readConfig(process.env, homedir()), onEvent });
   const installer = createInstaller({
@@ -43,7 +43,7 @@ function run(normalize, requestTitle, waitingNow) {
   function notify({ title, body }) {
     if (!Notification.isSupported()) return;
     const n = new Notification({ title, body, icon: asset('icon.png') });
-    n.on('click', show); // what waits is at the top of every page
+    n.on('click', () => { show(); win?.webContents.send('ccu:event', { type: 'page', name: 'waits' }); });
     n.show();
   }
 
@@ -96,6 +96,23 @@ function run(normalize, requestTitle, waitingNow) {
       clipboard.writeText(t);
       return { status: 200, body: { status: 'done' } };
     },
+    /** The owner picks it in the computer's own window, and ccu says whether agents can work there. */
+    async 'POST /host/folder'() {
+      const got = await dialog.showOpenDialog(win, { title: 'Choose a folder', buttonLabel: 'Choose', properties: ['openDirectory'] });
+      return got.canceled || !got.filePaths[0] ? { status: 200, body: {} } : client.folder(got.filePaths[0]);
+    },
+    /** An account of their own for the agents, or signing one of them in there. It needs the owner's password on Linux, so a terminal. */
+    async 'POST /host/isolate'(body) {
+      const agent = body?.agent;
+      if (agent !== undefined && (typeof agent !== 'string' || !/^[A-Za-z0-9_][A-Za-z0-9_-]{0,79}$/.test(agent))) return { status: 400, body: { error: 'expected the name of an agent' } };
+      if (process.platform !== 'win32') return { status: 200, body: { command: `ccu isolate${agent ? ` --sign-in ${agent}` : ''}` } };
+      if (separating) return { status: 409, body: { error: 'Its window is open already. Look at the taskbar.' } };
+      const file = findCcu(process.env, homedir(), existsSync);
+      separating = true;
+      const problem = file ? await separate(file, agent) : "ccu isn't installed where this app looks for it. Install ccu first, then try again.";
+      separating = false;
+      return problem ? { status: 500, body: { error: problem } } : { status: 200, body: { status: 'done' } };
+    },
     async 'POST /host/patch/read'(body) {
       const r = await client.patch(body?.run);
       return r.data ? { status: 200, body: patchText(r.data) } : r;
@@ -136,7 +153,7 @@ function run(normalize, requestTitle, waitingNow) {
     wc.setZoomFactor(step ? SIZES[Math.min(Math.max(now + step, 0), SIZES.length - 1)] : 1);
   }
 
-  function open(hidden) {
+  function open(hidden, page) {
     win = new BrowserWindow({
       width: 1180, height: 820, minWidth: 640, minHeight: 520, show: false, title: 'ccu', icon: asset('icon.png'), backgroundColor: '#1f1e1c', autoHideMenuBar: true,
       webPreferences: { preload: join(import.meta.dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: false, devTools: !app.isPackaged, spellcheck: false },
@@ -146,7 +163,7 @@ function run(normalize, requestTitle, waitingNow) {
     win.webContents.on('before-input-event', resize);
     win.webContents.on('did-navigate', () => win.setContentProtection(false)); // a page that starts over shows no code
     win.webContents.on('render-process-gone', () => { if (!quitting) setTimeout(() => win.loadURL(HOME), 1000); });
-    win.loadURL(HOME);
+    win.loadURL(page ? `${HOME}#${page}` : HOME);
   }
   function show() {
     if (win.isMinimized()) win.restore();
@@ -178,7 +195,12 @@ function run(normalize, requestTitle, waitingNow) {
     notify(ok ? { title: 'Everything is stopped', body: 'Agents stay stopped until you approve it on your phone.' } : { title: 'Not everything stopped', body: 'Open ccu, or run "ccu lock" on this computer.' });
   }
 
-  app.on('second-instance', () => { if (win) show(); });
+  app.on('second-instance', (_e, argv) => {
+    if (!win) return;
+    const page = pageOf(argv);
+    if (page) win.webContents.send('ccu:event', { type: 'page', name: page });
+    show();
+  });
   app.on('before-quit', (e) => {
     // Windows would stop the installer together with this app, and leave ccu half installed.
     if (installer.busy()) { e.preventDefault(); return notify({ title: 'ccu is still being installed', body: 'Quit this app when that is done.' }); }
@@ -202,7 +224,7 @@ function run(normalize, requestTitle, waitingNow) {
       if (!data) return new Response('Not found', { status: 404 });
       return new Response(data, { headers: { 'content-type': f.type, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' } });
     });
-    open(process.argv.includes('--hidden'));
+    open(process.argv.includes('--hidden'), pageOf(process.argv));
     tray = new Tray(nativeImage.createFromPath(asset('tray-off.png')));
     tray.on('click', show);
     paintTray();

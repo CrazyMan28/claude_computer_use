@@ -1,0 +1,115 @@
+// What the owner needs once: one row for each subject, and each opens a page of its own.
+
+import { h } from '../dom.js';
+import { missing, toolView, toSignIn } from '../rules.js';
+import { enc, hm, nameOf, visible } from '../view.js';
+import { btn, copyable, group, note, row, says, seg, sheet, said, switchRow, text, toggle, val } from '../parts.js';
+import { addFolder, editFolder } from '../sheets.js';
+import { OLD } from './agent.js';
+import phones from './phones.js';
+
+export const PARTS = {
+  phones: { name: 'Phones', about: 'They approve what your agents ask for.', view: phones, now: (c) => c.st.phones.map((p) => visible(p.name)).join(', ') || 'None is paired yet' },
+  folders: { name: 'Folders agents may work in', about: 'Claude Code and Codex get their own copy of the last commit. Forge works in the real folder.', view: folders, now: (c) => Object.entries(c.st.hub?.projects || {}).filter(([, p]) => p.enabled).map(([n]) => visible(n)).join(', ') || 'None yet' },
+  limits: { name: 'Messages and limits', about: 'An agent stops by itself when its time is up.', view: limits, now: (c) => { const v = c.st.hub; return !v ? 'Needs a newer ccu' : !v.enabled ? 'Messages between agents are off' : `${v.limits.runs} at the same time, ${hm(v.limits.minutes * 60)} each`; } },
+  protection: { name: 'Protection', about: 'Keeps the agents ccu starts out of your own files.', view: protection, now: (c) => (c.st.hub?.isolated ? 'Agents have an account of their own' : c.st.hub?.reduced_protection ? 'Reduced. Agents can reach your files' : 'Not set up yet') },
+  tools: { name: 'Tools on this computer', about: 'What ccu found, and what it can install.', view: tools, now: (c) => { const n = wrong(c).length; return !c.s.setup ? 'Looking' : c.s.setup.error ? "Can't be read right now" : n ? `${n} need${n === 1 ? 's' : ''} something` : 'All good'; } },
+  app: { name: 'This app', about: 'Closing the window keeps it running next to the clock.', view: app, now: (c) => ['ccu ', text(c.st.computer.version || 'version unknown')] },
+};
+
+export default function settings(c) {
+  const part = Object.hasOwn(PARTS, c.ui.id ?? '') && PARTS[c.ui.id];
+  if (part) return h('div', { class: 'one' }, part.view(c));
+  return h('div', { class: 'one' }, h('div', { class: 'rows' }, missing(c.st).length > 0 && row({ key: 'setup', title: 'Finish the setup', sub: 'One step at a time', href: '#setup' }),
+    Object.entries(PARTS).map(([id, p]) => row({ key: id, title: p.name, sub: p.now(c), href: `#settings/${id}` }))));
+}
+
+// ---- folders
+
+function folders(c) {
+  if (!c.st.hub) return h('p', { class: 'lead' }, OLD);
+  const all = Object.entries(c.st.hub.projects);
+  return h('div', { class: 'rows' }, all.map(([name, p]) => {
+    const key = `project:${name}`;
+    return switchRow(c, { key: name, title: text(name), sub: h('code', {}, text(p.path)), room: visible(p.path) }, { key, label: `Agents may work in ${visible(name)}`, on: p.enabled, flip: (on) => c.s.change(key, { op: 'project_set', name, enabled: on }) },
+      btn(says('', c.pending(`folder:${name}`) ? 'Waiting' : 'Edit', 'Waiting'), () => editFolder(c, name), { id: `folder-${name}`, 'aria-label': `Edit ${visible(name)}`, disabled: c.offline }));
+  }), row({ key: 'add', id: 'add-folder', title: 'Add a folder', sub: all.length ? null : 'Agents have nowhere to work until you add one', off: c.offline, on: () => addFolder(c) }, c.pending('project-new') && val('off', true)));
+}
+
+// ---- messages and limits
+
+export function hubRow(c) {
+  const v = c.st.hub;
+  if (!v) return h('p', { class: 'note in' }, OLD);
+  const words = !v.enabled ? 'Off. Nobody can message anyone' : v.running === false ? "On, but it isn't running" : v.problem ? "On, but it doesn't work right now" : 'On, following the rules of each agent';
+  return [switchRow(c, { key: 'hub', title: 'Messages between agents', sub: words }, { key: 'hub', label: 'Messages between agents', on: v.enabled, flip: (on) => c.s.change('hub', { op: 'hub', enabled: on }) }),
+    v.problem && h('p', { class: 'note bad in', key: 'why', role: 'status' }, text(v.problem))];
+}
+
+const LIMITS = [['runs', 'Agents at the same time', [1, 2, 4, 6], String], ['minutes', 'Time for each', [15, 30, 60, 120], (n) => hm(n * 60)], ['messages', 'Messages each may send', [5, 20, 50, 100], String]];
+function limits(c) {
+  const v = c.st.hub;
+  return h('div', { class: 'rows' }, hubRow(c), v && LIMITS.filter(([id]) => Number.isFinite(v.limits[id])).map(([id, title, list, say]) => {
+    const now = v.limits[id], key = `limit:${id}`, p = c.pending(key);
+    return row({ key: id, title, cls: 'wrap', sub: id === 'messages' && 'An open window also stops taking messages after this many, until you type in it' },
+      seg({ label: title, value: now, wait: p?.mode, options: [...new Set([...list, now, ...(Number.isFinite(p?.mode) ? [p.mode] : [])])].sort((a, b) => a - b).map((n) => [n, say(n)]), disabled: (n) => c.offline || Boolean(p && n > now && n !== p.mode),
+        pick: (n) => (p && n === p.mode ? c.waits(key, p) : n === now && !p && !c.s.busy.has(key) ? null : c.s.change(key, { op: 'limits', [id]: n })) }));
+  }));
+}
+
+// ---- where agents run
+
+/** Windows asks for its own permission. Then a window opens to sign in. */
+export const isolating = (c) => c.ui.isolating && typeof c.ui.isolating !== 'object';
+export const isolateButton = (c, words = 'Set it up', agent) => btn(isolating(c) && c.ui.isolating === (agent || true) ? 'Waiting for the window that opened' : words, () => c.isolate(agent), { cls: 'y', key: agent || 'all', disabled: c.offline || isolating(c) });
+/** What went wrong, until it is solved another way. `only` is the agent it is asked for; without it, the agent is named. */
+export function isolateProblem(c, only) {
+  const { problem, agent } = c.ui.isolating || {}, over = agent === true ? c.st.hub?.isolated : !toSignIn(c.st).includes(agent);
+  return typeof problem === 'string' && !over && (!only || only === agent) && note('isolate', 'bad', !only && agent !== true && `${agentName(c, agent)}: `, text(problem));
+}
+export const agentName = (c, a) => (a === 'claude' ? 'Claude Code' : nameOf(c.st, a));
+
+function protection(c) {
+  const v = c.st.hub, todo = toSignIn(c.st);
+  if (!v) return h('p', { class: 'lead' }, OLD);
+  return [h('div', { class: 'rows', key: 'rows' },
+    row({ key: 'own', title: 'An account of their own', sub: v.isolated ? "On. Claude Code and Codex can't reach your files" : `${WINDOWS ? 'Windows' : 'Your computer'} asks you once. ${v.reduced_protection ? 'Reduced protection is on instead' : "Agents can't start before this"}` }, !v.isolated && isolateButton(c)),
+    v.isolated && todo.map((a) => row({ key: a, title: `Sign in to ${agentName(c, a)}`, sub: 'It uses this account, not the one you use' }, isolateButton(c, 'Sign in', a))),
+    (!v.isolated || v.reduced_protection) && switchRow(c, { key: 'reduced', title: 'Reduced protection', sub: v.isolated ? "You don't need this any more" : "Agents would work as you, and could read or change all your files and ccu's settings" }, { key: 'reduced', label: 'Reduced protection', on: v.reduced_protection, flip: (on) => c.s.change('reduced', { op: 'reduced_protection', on }) })),
+  isolateProblem(c), h('p', { class: 'ab', key: 'forge' }, 'Forge always works as you, in your real folders.')];
+}
+export const WINDOWS = /^Win/.test(navigator.platform);
+
+// ---- what is on this computer
+
+const views = (c) => (c.s.setup?.items || []).map((i) => [i, toolView(c.st, i)]);
+const wrong = (c) => views(c).filter(([, t]) => t.state !== 'in' && !t.optional);
+function tools(c) {
+  const v = c.s.setup, all = views(c).filter(([, t]) => !t.optional), spare = views(c).filter(([, t]) => t.optional).map(([i]) => visible(i.name));
+  return [v?.error && note('error', 'bad', text(v.error)), !v && h('p', { class: 'lead', role: 'status', key: 'reading' }, 'Looking at what is here'),
+    all.length > 0 && h('div', { class: 'rows', key: 'all' }, all.sort(([, a], [, b]) => (a.state === 'in') - (b.state === 'in')).map(([i, t]) => tool(c, i, t))),
+    spare.length > 0 && h('p', { class: 'ab', key: 'spare' }, `Not on this computer: ${spare.join(', ')}.`)];
+}
+const resultOf = (i) => i.last_result && (typeof i.last_result === 'object' ? i.last_result.text || i.last_result.detail || i.last_result.error : i.last_result);
+function tool(c, i, t) {
+  const actions = Array.isArray(i.actions) ? i.actions : [], busy = i.busy || (c.s.setup.busy && actions.some((a) => a.id === c.s.setup.busy)), words = [t.facts.map((x, k) => (k ? x[0].toLowerCase() + x.slice(1) : x)).join(', '), t.state !== 'in' && t.words && !t.command && ['. ', text(t.words)], resultOf(i) && ['. ', text(resultOf(i))]];
+  return row({ key: i.id, title: text(i.name), sub: busy ? 'Working on it' : words }, h('div', { class: 'acts' },
+    t.command && btn('How', () => c.open({ kind: 'command', words: t.words, command: t.command, title: visible(i.name) }), { 'aria-label': `How to connect ${visible(i.name)}` }),
+    actions.map((a) => btn(text(a.label), () => c.open({ kind: 'install', name: visible(i.name), action: a }), { key: a.id, 'aria-label': `${visible(a.label)}: ${visible(i.name)}`, disabled: c.offline || Boolean(busy) || c.s.busy.has(`setup:${a.id}`) }))));
+}
+/** Only what is shown here runs. */
+export function installSheet(c, { name, action }) {
+  const key = `setup:${action.id}`;
+  return sheet(c, { id: 'install', title: `${visible(action.label)}: ${name}`, wide: true }, h('p', {}, 'ccu runs this command and nothing else:'), h('pre', { tabindex: '0', 'aria-label': 'The command' }, text(action.command || '')),
+    btn(`${visible(action.label)} now`, async () => { const at = c.mine(), r = await c.s.ask(key, 'POST', `/v1/setup/${enc(action.id)}`); if (r?.ok) at.close(); c.s.readSetup(); }, { cls: 'w wide', disabled: c.offline || c.s.busy.has(key) }), said(c, key));
+}
+export const commandSheet = (c, { title, words, command }) => sheet(c, { id: 'command', title, wide: true }, h('p', {}, text(words)), copyable(c, command, 'command'));
+
+// ---- the app itself
+
+function app(c) {
+  return h('div', { class: 'rows' }, c.ui.login !== null && row({ key: 'login', title: 'Open when I sign in to this computer', sub: 'So you hear about requests' }, toggle(c, { key: 'login', label: 'Open when I sign in to this computer', on: c.ui.login, flip: async (on) => {
+    const r = await c.s.ask('login', 'POST', '/host/login-item', { on });
+    if (r?.ok) c.set({ login: Boolean(r.body.on) });
+  } })), row({ key: 'version', title: 'Version', sub: ['ccu ', text(c.st.computer.version || 'version unknown')] }));
+}

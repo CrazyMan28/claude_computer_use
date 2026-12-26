@@ -68,7 +68,7 @@ base64 of DER ECDSA with SHA-256. Check that `computer` equals the paired one.
 | `GET /v1/runs/{id}/output?after=<cursor>` | `{items:[{n, kind, text}], next, done}`. Untrusted text |
 | `POST /v1/runs/{id}/stop` | `{status:"done"}` |
 | `POST /v1/remote {on, minutes}` | Public access for Grok. On needs approval, max 480 minutes |
-| `POST /v1/remote/pairing` | Lets a new Grok sign-in start for 10 minutes. Only while internet access is open |
+| `POST /v1/remote/pairing` | Lets a new Grok sign-in start for 10 minutes. Only while Grok bot is let in |
 | `POST /v1/remote/disconnect` | Signs Grok out everywhere. No approval needed |
 | `POST /v1/screen {on, level, minutes}` | `level` is `look` or `control`. On needs approval, max 15 minutes |
 
@@ -76,6 +76,10 @@ Desktop only: `GET /v1/runs/{id}/patch`, the run's changes as `text/plain`, byte
 `git apply` (untrusted; 400 says why if there is no patch); `POST /v1/connect {name: codex or forge, on?: true or false}`,
 below; `POST /v1/requests/{id}/deny`; `POST /v1/pair/start` -> `{code, expires, computer,
 host (null if Tailscale is off), port, fingerprint}`; `POST /v1/devices/{id}/remove`;
+`POST /v1/folder {path}` -> `{path, name, problem}`: what a folder would be called as a project, and why agents couldn't
+work in it, or null; `POST /v1/team {kinds: [claude, codex], folder}`: everything it takes until Claude Code may message
+those agents there, as one `change` (`{status:"done"}` if it may already, 400 if an agent isn't installed or the folder
+won't do);
 `GET /v1/setup` -> `{items:[{id, name, type: cli or app, found, version, signed_in (true, false or null),
 detail, actions:[{id, label, command}]}]}`; `POST /v1/setup/{action id}` -> `{status:"started"}`,
 progress shows up in the next `GET /v1/setup` as `busy` and `last_result`;
@@ -157,6 +161,8 @@ Code window that sits idle can be woken again once it has finished its next turn
                       {"id": "messages", "events": ["SessionStart", "UserPromptSubmit", "Stop"], "installed": false, "outdated": false,
                        "pending": true, "last_ran": null}],
              "others": [{"name": "format.js", "events": ["PostToolUse"]}]}],
+  "steps": [{"id": "phone", "done": true}, {"id": "agent", "done": true}, {"id": "account", "done": false},
+            {"id": "signin", "done": true, "agents": []}],
   "runs": [{"id": "run_x", "caller": "grok", "target": "claude", "project": "music-app", "status": "working",
             "started": 1790000000.0, "ends": 1790001800.0, "last": "Reading tests", "changes": 0, "messages": 2}],
   "remote": {"on": false, "until": null, "url": null, "pairing_until": null, "connected": false,
@@ -165,6 +171,7 @@ Code window that sits idle can be woken again once it has finished its next turn
 }
 ```
 
+`steps` is what it takes until Claude Code can message an agent, in order. `ccu doctor` says the first one that isn't done.
 `now` is this computer's clock; compare `expires`, `until` and `ends` with it, not with your own.
 A waiting `change` has `changes`, the operations asked for (without a token's hash), and `op` too when it is one.
 Its `target` is that name, or `3 changes`. A phone's `mark` tells two with one name apart; removal requests show it.

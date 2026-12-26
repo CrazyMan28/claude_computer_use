@@ -2,8 +2,8 @@
 #
 #   irm https://raw.githubusercontent.com/CrazyMan28/claude_computer_use/main/uninstall.ps1 | iex
 #
-# Removes the Claude Code MCP entry, autostart, the Chrome pairing host and the
-# extension files, then the uv tool. Set $env:CCU_PURGE = '1' to also delete
+# Removes the Claude Code MCP entry and skill, autostart, the Chrome pairing host,
+# the extension files and the desktop app, then the uv tool. Set $env:CCU_PURGE = '1' to also delete
 # the config/token (~\.ccu) and logs.
 
 function Uninstall-Ccu {
@@ -15,6 +15,11 @@ function Uninstall-Ccu {
         & $ccu.Source @uargs
     } else {
         Write-Host 'ccu not found on PATH; skipping `ccu uninstall`.'
+    }
+    $app = Get-Item "$env:LOCALAPPDATA\Programs\ccu-desktop\Uninstall ccu.exe" -ErrorAction SilentlyContinue
+    if ($app) {
+        Start-Process $app.FullName -ArgumentList '/S' -Wait
+        Write-Host '  [ok]   removed the desktop app'
     }
     if (Get-Command uv -ErrorAction SilentlyContinue) {
         & uv tool uninstall claude-computer-use

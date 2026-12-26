@@ -12,6 +12,10 @@ test('callers: the four known ones in order, then others, then whoever still has
   s.clients.cursor = { enabled: true }; s.hub.pairs['old>claude'] = 'ask'; s.hub.pairs['gone>claude'] = 'off';
   assert.deepEqual(r.callers(s), ['grok', 'claude-code', 'codex', 'forge', 'cursor', 'old']);
   assert.deepEqual(r.callers(normalize({})), ['grok']);
+  // The hooks and rules of an app that is here can be set before it is connected.
+  const app = (id, found, installed) => ({ app: id, found, ours: [{ id: 'check', installed }], others: [] });
+  assert.deepEqual(r.callers(normalize({ hooks: [app('claude-code', true, false), app('codex', false, false)] })), ['grok', 'claude-code']);
+  assert.deepEqual(r.callers(normalize({ hooks: [app('claude-code', false, false), app('codex', false, true)] })), ['grok', 'codex']);
   assert.deepEqual(r.targets(s), ['claude', 'codex-1', 'forge']);
 });
 
@@ -74,7 +78,7 @@ test('tool rules: deny reads as off, and a tool falls back to its group', () => 
 
 test('how each connection is doing, in words as well as a mark', () => {
   const s = state(), at = (id, now = 0) => { const { dot, words, live } = r.connection(s, id, now); return [dot, words, live]; };
-  assert.deepEqual(at('grok'), ['shut', 'Closed', false]);
+  assert.deepEqual(at('grok'), ['shut', "Can't reach your computer", false]);
   s.remote = { on: true, until: 9000, connected: false };
   assert.deepEqual(at('grok'), ['off', 'Open, not signed in', false]);
   s.remote.connected = true;
@@ -140,7 +144,7 @@ test('adding an agent is one list of changes: the hub, the agent, and who may me
 test('waiting changes mark the controls they belong to, even after a reload', () => {
   const m = r.marks(state({ requests: [
     { id: 'r1', kind: 'change', target: 'pair_set', op: { op: 'pair_set', caller: 'claude-code', target: 'claude', mode: 'ask' } },
-    { id: 'r2', kind: 'change', target: 'changes', changes: [{ op: 'hub', enabled: true }, { op: 'agent_set', name: 'codex-9', kind: 'codex' }, { op: 'project_set', name: 'new' }] },
+    { id: 'r2', kind: 'change', target: 'changes', changes: [{ op: 'hub', enabled: true }, { op: 'agent_set', name: 'codex-9', kind: 'codex', enabled: true }, { op: 'pair_set', caller: 'claude-code', target: 'codex-9', mode: 'ask' }, { op: 'project_set', name: 'new', enabled: true }] },
     { id: 'r3', kind: 'change', target: 'client_rules', op: { op: 'client_rules', name: 'codex', tiers: { read: 'allow' }, tools: { type_text: 'default' }, enabled: true } },
     { id: 'r4', kind: 'remote_on' }, { id: 'r5', kind: 'screen_on' }, { id: 'r6', kind: 'change', target: 'unlock' },
     { id: 'r7', kind: 'change', target: 'client_add', op: { op: 'client_add', name: 'codex' } }, { id: 'r8', kind: 'agent_start', op: 'hub' }, { id: 'r9', kind: 'change', op: { op: 'constructor' } },
@@ -148,7 +152,7 @@ test('waiting changes mark the controls they belong to, even after a reload', ()
     { id: 'rb', kind: 'hook_on', target: 'codex/check' }, { id: 'rc', kind: 'hook_off', target: 'claude-code/check' },
   ] }));
   assert.deepEqual(m.get('pair:claude-code>claude'), { id: 'r1', mode: 'ask' });
-  for (const k of ['hub', 'agent:codex-9', 'agent-new', 'project-new']) assert.equal(m.get(k).id, 'r2', k);
+  for (const k of ['hub', 'agent-new:codex', 'team', 'project-new']) assert.equal(m.get(k).id, 'r2', k);
   assert.deepEqual(m.get('tier:codex:read'), { id: 'r3', mode: 'allow' });
   assert.deepEqual(m.get('tool:codex:type_text'), { id: 'r3', mode: 'default' });
   assert.equal(m.get('client:codex').id, 'r3');
@@ -217,18 +221,130 @@ test('a switch never reads as on while it is only asked for', () => {
   assert.equal(r.switchView({ on: true, busy: true }).disabled, true);
 });
 
-test('the first steps, in order, with what is done', () => {
-  const none = r.steps(normalize({ hub: { agents: {}, projects: {}, pairs: {} } }));
-  assert.deepEqual(none.map((x) => [x.id, x.done]), [['phone', false], ['account', false], ['agents', false], ['project', false], ['pairs', false]]);
-  const s = state({ phones: [{ id: 'd' }] });
-  s.hub.isolated = true; s.hub.projects.a = { path: '/a', enabled: true };
-  assert.ok(r.steps(s).every((x) => x.done));
-  s.hub.isolated = false; s.hub.reduced_protection = true;
-  assert.equal(r.steps(s)[1].done, true);
-  // A right for an agent that is off, or a project that is off, gets nobody anywhere.
-  Object.values(s.hub.agents).forEach((a) => { a.enabled = false; });
-  assert.deepEqual(r.steps(s).filter((x) => !x.done).map((x) => x.id), ['agents', 'pairs']);
-  assert.deepEqual(r.steps(normalize({})), []);
+test('what is still missing comes from the server, and an older one says nothing', () => {
+  const s = normalize({ steps: [{ id: 'phone', done: true }, { id: 'agent', done: false }, { id: 'account', done: false }, { id: 'signin', done: true, agents: [] }, 'odd', { id: 'new-one', done: false }] });
+  assert.deepEqual(r.missing(s), ['agent', 'account']);
+  assert.deepEqual(r.missing(normalize({ steps: [{ id: 'signin', done: false, agents: ['claude', 5] }] })), ['signin']);
+  assert.deepEqual(r.toSignIn(normalize({ steps: [{ id: 'signin', done: false, agents: ['claude', 5] }] })), ['claude']);
+  assert.deepEqual(r.missing(normalize({})), []);
+  assert.deepEqual(r.toSignIn(normalize({})), []);
+});
+
+// ---- the rules of one connection, and the one choice over all of them
+
+const full = (more) => { const s = state(); s.clients.codex = { enabled: true, tiers: {}, tools: {} }; s.connect[0].connected = true; more?.(s); return s; };
+
+test('every rule of a connection, with its words and the change that sets it', () => {
+  const s = full(), { computer, messages } = r.rulesOf(s, 'claude-code');
+  assert.deepEqual(computer.map((x) => [x.key, x.title, x.mode]), [['tier:claude-code:read', 'See your screen', 'allow'], ['tier:claude-code:control', 'Click and type', 'ask'], ['tier:claude-code:dangerous', 'Open programs, change files', 'off']]);
+  assert.deepEqual(messages.map((x) => [x.key, x.title, x.mode]), [
+    ['pair:claude-code>claude', 'Message another Claude Code', 'off'], ['pair:claude-code>codex-1', 'Message Codex (work)', 'allow'], ['pair:claude-code>forge', 'Message Forge', 'off'],
+    ['talk:@claude-code>@claude-code', 'Message another Claude Code window', 'off'], ['talk:@claude-code>@codex', 'Message your Codex window', 'off']]);
+  assert.deepEqual(computer[2].op('off'), { op: 'client_rules', name: 'claude-code', tiers: { dangerous: 'deny' } });
+  assert.deepEqual(messages[1].op('ask'), { op: 'pair_set', caller: 'claude-code', target: 'codex-1', mode: 'ask' });
+  assert.deepEqual(messages[4].op('ask'), { op: 'talk_set', sender: '@claude-code', receiver: '@codex', mode: 'ask' });
+  assert.match(messages[1].about, /copy of your folder/); assert.match(messages[2].about, /real folder/);
+  for (const x of [...computer, ...messages]) assert.deepEqual(Object.keys(x.says), x.modes, x.key);
+});
+
+test('Grok bot never gets Allow, and has nothing to set on the computer without a key of its own', () => {
+  const s = full(), { computer, messages } = r.rulesOf(s, 'grok');
+  assert.deepEqual(computer, []);
+  assert.deepEqual(messages.map((x) => x.key), ['pair:grok>claude', 'pair:grok>codex-1', 'pair:grok>forge', 'talk:@grok>@claude-code', 'talk:@grok>@codex']);
+  assert.ok(messages.every((x) => !x.modes.includes('allow')));
+  s.clients.grok = { enabled: true, tiers: {}, tools: {} };
+  assert.equal(r.rulesOf(s, 'grok').computer.length, 3);
+  assert.deepEqual(r.rulesOf(full((x) => { x.hub.talk = null; }), 'grok').messages.length, 3, 'an older ccu knows no windows');
+  assert.deepEqual(r.rulesOf(normalize({}), 'grok'), { computer: [], messages: [] });
+  assert.deepEqual(r.rulesOf(s, 'forge').messages.map((x) => x.key), ['pair:forge>claude', 'pair:forge>codex-1', 'pair:forge>forge']);
+});
+
+test('the rules most people never need are on a page of their own', () => {
+  const s = full(), { windows, background } = r.moreRules(s, 'codex');
+  assert.deepEqual(windows.map((x) => [x.key, x.mode]), [['window:codex:read', 'allow'], ['window:codex:change', 'allow'], ['window:codex:run', 'allow']]);
+  assert.deepEqual(windows[2].op('off'), { op: 'window_rules', app: 'codex', run: 'deny' });
+  assert.deepEqual(background.map((x) => [x.key, x.modes.length]), [['talk:codex-1>claude', 3], ['talk:codex-1>codex-1', 3], ['talk:codex-1>@claude-code', 2], ['talk:codex-1>@codex', 2]]);
+  assert.deepEqual(r.moreRules(s, 'forge'), { windows: [], background: [] });
+});
+
+test('a rule that does not count right now says why', () => {
+  const s = full((x) => { x.hub.enabled = true; x.hub.agents['codex-1'].enabled = true; x.hooks[1].ours[1].last_ran = 5; }), why = (who, key) => r.rulesOf(s, who).messages.find((x) => x.key === key).why;
+  assert.equal(why('claude-code', 'pair:claude-code>codex-1'), '');
+  assert.equal(why('claude-code', 'talk:@claude-code>@codex'), '');
+  assert.match(why('codex', 'talk:@codex>@claude-code'), /Incoming messages is off in Claude Code/);
+  s.hub.agents['codex-1'].enabled = false;
+  assert.match(why('claude-code', 'pair:claude-code>codex-1'), /Codex \(work\) is turned off/);
+  s.hub.enabled = false;
+  assert.match(why('claude-code', 'talk:@claude-code>@codex'), /messages between agents are off/);
+  const own = (id, change) => { const x = full(change); return r.moreRules(x, id).windows[0].why; };
+  assert.equal(own('claude-code'), '');
+  assert.match(own('codex'), /Permission check in Codex needs repair/);
+  assert.match(own('codex', (x) => { x.hooks[1].ours[0].installed = false; }), /Permission check is off in Codex/);
+  assert.match(own('claude-code', (x) => { x.hooks[0].problem = 'This file switches all hooks off (disableAllHooks)'; }), /switched off in the settings of Claude Code/);
+  assert.match(own('claude-code', (x) => { x.hooks[0].problem = "ccu can't read this file"; }), /can't read the settings of Claude Code/);
+});
+
+test('one choice for everything a connection may do, or mixed', () => {
+  const same = (m) => full((s) => { for (const x of [...r.rulesOf(s, 'codex').computer]) s.clients.codex.tiers[x.key.split(':')[2]] = r.toRule(m); for (const x of r.rulesOf(s, 'codex').messages) { const [k, rest] = x.key.split(/:(.*)/); s.hub[k === 'pair' ? 'pairs' : 'talk'][rest] = m; } });
+  for (const m of ['off', 'ask', 'allow']) assert.equal(r.level(same(m), 'codex'), m);
+  assert.equal(r.level(full(), 'claude-code'), 'mix');
+  const s = same('ask'); s.clients.codex.tools.screen_ocr = 'deny';
+  assert.equal(r.level(s, 'codex'), 'mix', 'one tool says something else');
+  s.clients.codex.tools.screen_ocr = 'ask';
+  assert.equal(r.level(s, 'codex'), 'ask');
+  assert.equal(r.level(full(), 'grok'), null, 'its access is timed instead');
+  assert.equal(r.level(state(), 'forge'), null, 'not connected');
+});
+
+test('the one choice makes what is stricter count at once, and asks for the rest in one go', () => {
+  const s = full(), { now, ask } = r.levelOps(s, 'claude-code', 'ask');
+  assert.deepEqual(now, [{ op: 'client_rules', name: 'claude-code', tiers: { read: 'ask' } }, { op: 'pair_set', caller: 'claude-code', target: 'codex-1', mode: 'ask' }]);
+  assert.deepEqual(ask, [{ op: 'client_rules', name: 'claude-code', tiers: { dangerous: 'ask' }, tools: { type_text: 'default' } },
+    { op: 'pair_set', caller: 'claude-code', target: 'claude', mode: 'ask' }, { op: 'pair_set', caller: 'claude-code', target: 'forge', mode: 'ask' },
+    { op: 'talk_set', sender: '@claude-code', receiver: '@claude-code', mode: 'ask' }, { op: 'talk_set', sender: '@claude-code', receiver: '@codex', mode: 'ask' }]);
+  const off = r.levelOps(s, 'claude-code', 'off');
+  assert.deepEqual([off.now.length, off.ask.length], [2, 0]);
+  assert.deepEqual(off.now[0], { op: 'client_rules', name: 'claude-code', tiers: { read: 'deny', control: 'deny' } }, 'a tool that is off anyway stays as it is');
+  const many = full((x) => { for (let i = 2; i < 40; i++) x.hub.agents[`codex-${i}`] = { kind: 'codex', enabled: true }; });
+  assert.equal(r.levelOps(many, 'claude-code', 'allow').ask.length, 20, 'the server takes no more in one approval');
+});
+
+test('another choice also takes back what still waits, though nothing changes for it today', () => {
+  const s = full(), waits = (k) => k === 'pair:claude-code>forge';
+  assert.ok(r.levelOps(s, 'claude-code', 'off', waits).now.some((o) => o.op === 'pair_set' && o.target === 'forge' && o.mode === 'off'));
+  assert.ok(!r.levelOps(s, 'claude-code', 'off').now.some((o) => o.target === 'forge'));
+});
+
+test('the one choice shows as waiting too, also after a reload', () => {
+  const s = full(), { ask } = r.levelOps(s, 'claude-code', 'allow');
+  s.requests = [{ id: 'r1', kind: 'change', changes: ask }];
+  assert.deepEqual(r.marks(s).get('level:claude-code'), { id: 'r1', mode: 'allow' });
+  assert.equal(r.marks(s).has('level:codex'), false);
+  s.requests = [{ id: 'r1', kind: 'change', changes: ask.slice(1) }];
+  assert.equal(r.marks(s).has('level:claude-code'), false, 'it would still be mixed');
+});
+
+test('whom one connection may message now, in one sentence', () => {
+  const s = full(), say = (id = 'claude-code') => r.sentence(s, id, 1000);
+  assert.equal(say(), "Claude Code can't message anyone.", 'the rule is there, but Codex (work) is off');
+  s.hub.agents['codex-1'].enabled = true;
+  assert.equal(say(), 'Claude Code may message Codex (work) without asking you.');
+  s.hub.pairs['claude-code>forge'] = 'ask'; s.hub.pairs['claude-code>claude'] = 'ask';
+  assert.equal(say(), 'Claude Code may message Codex (work) without asking you, and asks you before each message to another Claude Code and Forge.');
+  assert.equal(r.longestSentence(s, 1000), say());
+  assert.equal(say('forge'), "Forge isn't on this computer, so it can't message anyone now.");
+  assert.equal(say('grok'), "Grok bot can't come in, so it can't message anyone now.");
+  s.clients['claude-code'].enabled = false;
+  assert.equal(say(), "Claude Code is paused, so it can't message anyone now.");
+  s.hub.enabled = false;
+  assert.equal(say(), 'Messages between agents are off, so nobody can message anyone now.');
+  s.locked = true;
+  assert.equal(say(), 'Everything is stopped, so nobody can message anyone now.');
+});
+
+test('one word for a few rules', () => {
+  const of = (...modes) => r.together(modes.map((mode) => ({ mode })));
+  assert.deepEqual([of(), of('ask'), of('ask', 'ask'), of('ask', 'off')], [null, 'ask', 'ask', 'mix']);
 });
 
 test('what Setup says about a tool', () => {

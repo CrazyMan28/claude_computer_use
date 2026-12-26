@@ -1,7 +1,7 @@
 """``ccu``: install, run and check Claude Computer Use.
 
     ccu setup        one-time setup (token, autostart, Claude Code, Chrome pairing)
-    ccu doctor       check everything is wired up
+    ccu doctor       check everything is wired up, and say what to do next
     ccu serve        run the server in the foreground
     ccu start/stop   start/stop the background server
     ccu pair         Chrome pairing help (--show prints port + token)
@@ -12,6 +12,7 @@
     ccu client list|set|rotate|remove
     ccu pair-phone          show a QR code for the ccu app on your phone
     ccu lock / ccu unlock   kill switch: deny every agent call
+    ccu isolate             give agents an account of their own, and sign in to them
     ccu agent add|list|remove, ccu patch RUN
                             coding agents, and the changes they made
     ccu audit               show recent tool calls and decisions
@@ -40,6 +41,8 @@ from claude_computer_use import config as cfgmod
 from claude_computer_use import native_host, proof
 
 MCP_NAME = "ccu"
+SKILL_MARK = "Put here by `ccu setup`"  # only a skill that says this is ever replaced or removed
+APK = "https://github.com/CrazyMan28/claude_computer_use/releases/latest/download/ccu.apk"
 # HKCU\...\Run value: per-user autostart, no admin, no task time limits.
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE = "CCU Server"
@@ -277,6 +280,24 @@ def _claude() -> str | None:
 pid_file = cfgmod.pid_file
 
 
+def _app() -> list[str] | None:
+    """How to start the desktop app, or None if it isn't installed or there is no screen for it."""
+    if IS_WIN:
+        places = [Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "ccu-desktop" / "ccu.exe"]
+    elif os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        places = [Path("/opt/ccu/ccu-desktop"), cfgmod.data_dir() / "ccu.AppImage"]
+    else:
+        return None
+    return next(([str(p)] for p in places if p.is_file()), None)
+
+
+def open_app(page: str) -> None:
+    """Open the desktop app at one of its pages. If it runs already, its window comes to the front."""
+    kw = {"creationflags": 0x00000008 | 0x00000200} if IS_WIN else {"start_new_session": True}
+    subprocess.Popen([*_app(), f"--page={page}"], close_fds=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+
+
 def _user_unit() -> Path:
     base = os.environ.get("XDG_CONFIG_HOME")
     return (Path(base) if base else Path.home() / ".config") / "systemd" / "user" / "ccu.service"
@@ -404,6 +425,38 @@ def unregister_claude() -> None:
         _run([claude, "mcp", "remove", MCP_NAME, "-s", "user"])
 
 
+def skill_source() -> Path:
+    return Path(__file__).with_name("skill") / "SKILL.md"
+
+
+def _skill() -> Path:
+    from claude_computer_use.hub import hooks
+
+    return hooks.file_of("claude-code").parent / "skills" / "ccu" / "SKILL.md"
+
+
+def _skill_is_ours() -> bool:
+    try:
+        return SKILL_MARK in _skill().read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def install_skill() -> None:
+    """So that "set up ccu" is enough in any Claude on this computer."""
+    if _skill().parent.exists() and not _skill_is_ours():
+        _warn(f"{_skill().parent} is a skill of your own, so ccu's was not added")
+        return
+    _skill().parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(skill_source(), _skill())
+    _ok('Claude Code knows what to do when you say "set up ccu"')
+
+
+def remove_skill() -> None:
+    if _skill_is_ours():
+        shutil.rmtree(_skill().parent)
+
+
 # ----------------------------------------------------------------- Chrome
 
 def install_extension_files() -> Path:
@@ -481,7 +534,7 @@ def _find_chrome() -> str | None:
     return shutil.which("google-chrome") or shutil.which("chromium")
 
 
-def print_extension_steps(open_browser: bool) -> None:
+def print_extension_steps(open_browser: bool, clip: bool = True) -> None:
     path = str(extension_dir())
     print()
     print("  Chrome extension (one time):")
@@ -490,7 +543,7 @@ def print_extension_steps(open_browser: bool) -> None:
     _info("3. Click 'Load unpacked' and pick this folder:")
     _info(f"     {path}")
     _info("It pairs itself (no token to paste). Its toolbar badge shows ON when connected.")
-    if IS_WIN:
+    if IS_WIN and clip:
         try:
             if _run(["clip"], input=path).returncode == 0:  # not while the screen is locked
                 _info("(The folder path is on your clipboard.)")
@@ -535,7 +588,8 @@ def cmd_setup(args) -> int:
         _ok(f"server running on http://127.0.0.1:{port}, and a test call worked")
 
     if not args.no_claude:
-        register_claude(port, token)
+        if register_claude(port, token):
+            install_skill()
 
     if not args.no_chrome:
         dst = install_extension_files()
@@ -545,13 +599,13 @@ def cmd_setup(args) -> int:
             _ok(f"native pairing host registered ({', '.join(browsers)})")
         except Exception as exc:  # noqa: BLE001
             _fail(f"native host registration failed: {exc}")
-        print_extension_steps(open_browser=not args.no_open)
+        print_extension_steps(open_browser=not args.no_open, clip=not args.no_open)
 
     print()
     if problem:
         print("Setup did not finish. Fix the [FAIL] line above, then run `ccu setup` again.")
         return 1
-    print("Done. Start `claude` and run /mcp: you should see `ccu` connected.")
+    print("Done. Claude Code windows you open from now on have ccu. `ccu doctor` says what comes next.")
     return 0
 
 
@@ -608,8 +662,64 @@ def cmd_doctor(args) -> int:
     else:
         _ok("agents and Grok's server run under their own accounts")
     print()
-    print("All good." if not bad else f"{bad} problem(s) found.")
-    return 1 if bad else 0
+    if bad:
+        print(f"{bad} problem(s) found.\nNext: run `ccu setup`. It repairs what it can.")
+        return 1
+    print_next()
+    return 0
+
+
+def print_next() -> None:
+    """The one thing to do next. Claude's skill goes by this line, so it names the command."""
+    from claude_computer_use.security import listeners
+    from claude_computer_use.setup_tools import INSTALLS
+
+    try:
+        steps = {s["id"]: s for s in _core("GET", "/v1/state")["steps"]}
+    except (Exception, SystemExit):  # noqa: BLE001 - whatever is wrong, setup starts a new server
+        return print("Next: ccu's server gives no answer. Run `ccu setup`.")
+    todo = next((k for k, s in steps.items() if not s["done"]), None)
+    if todo == "phone":
+        if not listeners.tailscale_exe():
+            how = f"Run: {subprocess.list2cmdline(INSTALLS['tailscale'])}" if "tailscale" in INSTALLS else \
+                "See https://tailscale.com/download/linux"
+            say = ("install Tailscale. It connects the phone to this computer, and nobody else gets in. "
+                   f"{how}\nThen the owner signs in to it, here and on the phone, with the same account.")
+        elif not listeners.tailscale_ip():
+            say = "turn on Tailscale on this computer. The owner opens it and signs in."
+        else:
+            say = ("ask the owner to get their phone ready, and wait until they say it is:\n"
+                   "  1. Install Tailscale on the phone, sign in with the same account as here, and turn it on.\n"
+                   f"  2. Install the ccu app: {APK}\n"
+                   "Then run `ccu pair-phone`. It opens ccu's window with a code. They press Pair in the app and scan it.")
+    elif todo == "agent":
+        say = ("ask the owner who Claude Code may message (Codex, another Claude Code or both) and in which folder. "
+               "Then run `ccu agent add codex --folder FOLDER`, or `ccu agent add codex claude --folder FOLDER` for "
+               "both. The owner approves it once on the phone.")
+    elif todo == "account":
+        why = "ccu was updated, so the agents' account needs renewing" if _was_isolated() else \
+            "give agents an account of their own, so they can't reach the owner's files"
+        say = (f"{why}. Tell the owner that Windows will ask for permission once, and that a window then opens where "
+               "they sign in to each agent. Then run `ccu isolate`.")
+        say = say if IS_WIN else f"{why}. The owner runs `ccu isolate` in a terminal. It asks for their password."
+    elif todo == "signin":
+        say = f"sign in to {' and '.join(steps['signin']['agents'])} in the window that `ccu isolate` opens. Run it."
+    else:
+        return print("Everything is set up. Open a new Claude Code window and type: ask Codex to say hello"
+                     if _has_codex() else "Everything is set up. Open a new Claude Code window to use it.")
+    print(f"Next: {say}")
+
+
+def _was_isolated() -> bool:
+    from claude_computer_use.hub import isolation
+
+    return (isolation.ROOT / "isolated.json").exists()
+
+
+def _has_codex() -> bool:
+    from claude_computer_use.security import policy
+
+    return any(a.get("kind") == "codex" and a.get("enabled") for a in policy.load_policy()["hub"]["agents"].values())
 
 
 def cmd_serve(args) -> int:
@@ -676,7 +786,8 @@ def cmd_pair(args) -> int:
 def cmd_uninstall(args) -> int:
     print("Removing Claude Computer Use…")
     unregister_claude()
-    _ok(f'removed Claude Code MCP server "{MCP_NAME}"')
+    remove_skill()
+    _ok(f'removed Claude Code MCP server "{MCP_NAME}" and the skill')
     stop_server()
     remove_autostart()
     _ok("stopped the server and removed autostart")
@@ -695,6 +806,8 @@ def cmd_uninstall(args) -> int:
         shutil.rmtree(cfgmod.config_dir(), ignore_errors=True)
         shutil.rmtree(cfgmod.data_dir(), ignore_errors=True)
         _ok("deleted config, token and logs")
+    if _app():
+        _info("the desktop app is still there: remove \"ccu\" where this computer lists its apps")
     return 1 if problems else 0
 
 
@@ -745,12 +858,31 @@ def cmd_client(args) -> int:
     return 0 if _change("client_rules", name=args.name, **fields) else 1
 
 
+def _wait_for_phone(before: set[str], until: float) -> int:
+    while time.time() < until:
+        new = [d for d in _ask_core("GET", "/v1/state")["phones"] if d["id"] not in before]
+        if new:
+            print(f"Paired with {new[0]['name']}.")
+            return 0
+        time.sleep(POLL_SECONDS)
+    print("No phone paired in time. Run this again for a new code.")
+    return 1
+
+
 def cmd_pair_phone(args) -> int:
     from urllib.parse import urlencode
 
     import segno
 
+    from claude_computer_use.security import listeners
+
     before = {p["id"] for p in _ask_core("GET", "/v1/state")["phones"]}
+    if _app() and not args.here:  # what a terminal shows, the agent that runs it can read
+        if not listeners.tailscale_ip():
+            raise SystemExit("ccu: Tailscale is off on this computer. Turn it on, then try again")
+        open_app("phones")
+        print("ccu's window shows a code. In the ccu app on the phone, press Pair and scan it.", flush=True)
+        return 0 if args.no_wait else _wait_for_phone(before, time.time() + 540)
     p = _ask_core("POST", "/v1/pair/start")
     if not p["host"]:
         raise SystemExit("ccu: Tailscale is off on this computer. Turn it on, then try again")
@@ -763,14 +895,7 @@ def cmd_pair_phone(args) -> int:
     print(f"\n{link}")
     if args.no_wait:
         return 0
-    while time.time() < p["expires"]:
-        new = [d for d in _ask_core("GET", "/v1/state")["phones"] if d["id"] not in before]
-        if new:
-            print(f"Paired with {new[0]['name']}.")
-            return 0
-        time.sleep(POLL_SECONDS)
-    print("No phone paired in time. Run this again for a new code.")
-    return 1
+    return _wait_for_phone(before, p["expires"])
 
 
 def cmd_reset_phones(args) -> int:
@@ -825,37 +950,100 @@ def cmd_remote(args) -> int:
     raise SystemExit(f"ccu: it did not open. {r['problem'] or ''}".strip())
 
 
+def _runas(exe: str, argv: list[str]) -> int | None:
+    """Windows asks the owner, then it runs in a window of its own. None if they said no."""
+    import pywintypes
+    import win32event
+    import win32process
+    from win32com.shell import shell
+
+    try:
+        got = shell.ShellExecuteEx(fMask=0x40, lpVerb="runas", lpFile=exe,  # 0x40: tell us its process
+                                   lpParameters=subprocess.list2cmdline(argv), nShow=1)
+    except pywintypes.error as exc:
+        if exc.winerror == 1223:
+            return None
+        raise SystemExit(f"ccu: Windows couldn't start it. {exc.strerror}") from None
+    while win32event.WaitForSingleObject(got["hProcess"], 500) == win32event.WAIT_TIMEOUT:
+        pass  # in steps, so Ctrl+C still works
+    return win32process.GetExitCodeProcess(got["hProcess"])
+
+
+def _as_admin(argv: list[str]) -> int:
+    """Run this command again as administrator, wait for it, and give back its exit code."""
+    if IS_WIN:
+        print("Windows asks for permission now. If you don't see that, look at the taskbar. "
+              "Then a window opens. This can take a few minutes…", flush=True)
+        code = _runas(_script("ccu"), [*argv, "--window"])
+        if code is None:
+            raise SystemExit("ccu: you said no to Windows. Nothing was changed")
+        return code
+    if not sys.stdin.isatty():
+        raise SystemExit(f"ccu: this needs your password. Open a terminal and run: ccu {' '.join(argv)}")
+    keep = {"HOME": Path.home(), "PATH": os.environ.get("PATH", ""), "CCU_HOME": cfgmod.config_dir(),
+            "CCU_DATA_DIR": cfgmod.data_dir()}
+    return subprocess.call(["sudo", "env", *(f"{k}={v}" for k, v in keep.items()), _script("ccu"), *argv])
+
+
 def cmd_isolate(args) -> int:
+    if not _elevated():
+        code = _as_admin(["isolate", *(["--sign-in", args.sign_in] if args.sign_in else []),
+                          *(["--undo"] if args.undo else [])])
+        print("Done." if code == 0 else "It did not finish. The window said why. Run it again.")
+        return code
+    if not args.window:
+        return _isolate(args)
+    try:
+        code = _isolate(args)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 - the window would close with the reason in it
+        print(exc)
+        code = 1
+    if code:
+        input("\nPress Enter to close this window.")
+    return code
+
+
+def _isolate(args) -> int:
     from claude_computer_use.hub import isolation
     from claude_computer_use.security import policy
 
-    if not _elevated():
-        raise SystemExit("ccu: run this from a terminal opened as administrator")
     if not cfgmod.config_file().exists():
         raise SystemExit("ccu: no ccu setup found for this account. Open the administrator terminal as yourself")
     if args.undo:
         isolation.undo()
         print("The separate accounts are gone. Grok can't connect, and agents need your OK to run as you.")
         return 0
-    agents = {n: a["kind"] for n, a in policy.load_policy()["hub"]["agents"].items()
-              if a.get("kind") in ("claude", "codex")}
+    all_agents = policy.load_policy()["hub"]["agents"]
+    agents = {n: a["kind"] for n, a in all_agents.items() if a.get("kind") in ("claude", "codex")}
     if args.sign_in and args.sign_in != "claude" and args.sign_in not in agents:
         raise SystemExit(f"ccu: no agent named {args.sign_in}. You have: {', '.join(agents) or 'none yet'}")
     print("Setting up the separate accounts. This copies ccu, so it can take a few minutes…", flush=True)
     passwords = isolation.isolate(int(cfgmod.load_config()["port"]), copy=not args.sign_in or not isolation.python().exists())
     _ok("ccu-hub answers the internet and can't reach your files or network")
     _ok("ccu-agents runs the agents and can't reach your files or home network")
-    if args.sign_in:
-        kind = agents.get(args.sign_in, "claude")
-        print("The sign-in runs in the background and shows here. Open its link in your browser. If the page gives "
-              "you a code, paste it here and press Enter. ccu shows only links to Claude's and OpenAI's own pages.",
-              flush=True)
-        isolation.sign_in(passwords, args.sign_in, kind)
-        _ok(f"{args.sign_in} is signed in")
-    else:
-        for n in agents or {"claude": ""}:
+    todo = [args.sign_in] if args.sign_in else [
+        n for n in isolation.accounts({n: a for n, a in all_agents.items() if a.get("enabled")})
+        if n not in isolation.signed_in()]
+    if todo and not args.sign_in and not sys.stdin.isatty():
+        for n in todo:
             _info(f"next, sign in: ccu isolate --sign-in {n}")
-    return 0
+        return 0
+    if todo:
+        print("\nNow sign in. Open the link in your browser. If the page gives you a code, paste it here and press "
+              "Enter. ccu shows only links to Claude's and OpenAI's own pages.", flush=True)
+    failed = 0
+    for n in todo:
+        kind = agents.get(n, "claude")
+        print(f"\n{(all_agents.get(n) or {}).get('label') or n}:", flush=True)
+        try:
+            isolation.sign_in(passwords, n, kind)
+        except OSError as exc:
+            _fail(str(exc))
+            failed += 1
+            continue
+        isolation.note_signed_in(n, kind)
+        _ok(f"{n} is signed in")
+    return 1 if failed else 0
 
 
 def cmd_lock(args) -> int:
@@ -885,6 +1073,21 @@ def cmd_lock(args) -> int:
     return 1 if failed else 0
 
 
+def _team(kinds: list[str], folder: str) -> int:
+    """Everything it takes until Claude Code may message these agents, in one approval."""
+    from claude_computer_use.hub import steps
+    from claude_computer_use.security.core import CoreError
+
+    try:
+        ops = steps.team(kinds, str(Path(folder).resolve()))
+    except CoreError as exc:
+        raise SystemExit(f"ccu: {exc}") from None
+    if not ops:
+        print("That is already set up.")
+        return 0
+    return 0 if _settle(_ask_core("POST", "/v1/change", {"changes": ops})) else 1
+
+
 def cmd_agent(args) -> int:
     from claude_computer_use.security import policy
 
@@ -892,12 +1095,15 @@ def cmd_agent(args) -> int:
         for name, a in policy.load_policy()["hub"]["agents"].items():
             print(f"{name:16} {a.get('kind'):7} {'on ' if a.get('enabled') else 'off'}  {a.get('label', name)}")
         return 0
-    if not args.name:
-        raise SystemExit("agent name required")
+    if args.action == "add" and args.folder:
+        return _team(args.names, args.folder)
+    if len(args.names) != 1:
+        raise SystemExit("one agent name required")
+    args.name = args.names[0]
     if args.action == "remove":
         return 0 if _change("agent_remove", name=args.name) else 1
     if not args.kind:
-        raise SystemExit("--kind is claude, codex or forge")
+        raise SystemExit("--kind is claude, codex or forge. Or say --folder FOLDER, and Claude Code may message it there")
     label = {"label": args.label} if args.label else {}
     return 0 if _change("agent_set", name=args.name, kind=args.kind, enabled=True, **label) else 1
 
@@ -939,7 +1145,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--no-open", action="store_true", help="don't open chrome://extensions")
     s.set_defaults(fn=cmd_setup)
 
-    sub.add_parser("doctor", help="check the install").set_defaults(fn=cmd_doctor)
+    sub.add_parser("doctor", help="check the install, and say what to do next").set_defaults(fn=cmd_doctor)
     sub.add_parser("serve", help="run the server in the foreground").set_defaults(fn=cmd_serve)
     sub.add_parser("start", help="start the background server").set_defaults(fn=cmd_start)
     sub.add_parser("stop", help="stop the background server").set_defaults(fn=cmd_stop)
@@ -967,7 +1173,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.set_defaults(fn=cmd_client)
 
     pp = sub.add_parser("pair-phone", help="show a QR code for the ccu app on your phone")
-    pp.add_argument("--no-wait", action="store_true", help="print the code and exit")
+    pp.add_argument("--no-wait", action="store_true", help="show the code and exit")
+    pp.add_argument("--here", action="store_true", help="show the code in this terminal, not in the ccu app")
     pp.set_defaults(fn=cmd_pair_phone)
     sub.add_parser("reset-phones", help="lost phone: remove every phone (needs administrator)").set_defaults(
         fn=cmd_reset_phones)
@@ -981,14 +1188,16 @@ def build_parser() -> argparse.ArgumentParser:
     rem.add_argument("--for", dest="minutes", type=int, default=60, metavar="MINUTES", help="1 to 480 (default 60)")
     rem.set_defaults(fn=cmd_remote)
 
-    iso = sub.add_parser("isolate", help="run agents and Grok's server under their own accounts (needs administrator)")
+    iso = sub.add_parser("isolate", help="run agents and Grok's server under their own accounts, and sign in to them")
     iso.add_argument("--sign-in", metavar="AGENT", help="sign an agent in under its new account")
     iso.add_argument("--undo", action="store_true", help="remove the accounts again")
+    iso.add_argument("--window", action="store_true", help=argparse.SUPPRESS)  # it has one that closes with it
     iso.set_defaults(fn=cmd_isolate)
 
     ag = sub.add_parser("agent", help="coding agents ccu may start")
     ag.add_argument("action", choices=["add", "list", "remove"])
-    ag.add_argument("name", nargs="?")
+    ag.add_argument("names", nargs="*", metavar="name")
+    ag.add_argument("--folder", help="with add: let Claude Code message claude, codex or both there (one approval)")
     ag.add_argument("--kind", choices=["claude", "codex", "forge"])
     ag.add_argument("--label", help="the name people see")
     ag.set_defaults(fn=cmd_agent)

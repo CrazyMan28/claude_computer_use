@@ -18,8 +18,8 @@ test('a message: asked, allowed by a rule, or answered', () => {
 
 test('a message that arrived: who got it, and never what it says', () => {
   const sent = (client, to) => line(client, 'agent_message', 'sent', '', { args: { to, length: 41 } });
-  assert.deepEqual(sent('@claude-code', '@codex win_1f'), ['Your Claude Code window messaged your Codex window', 'It was delivered.']);
-  assert.deepEqual(sent('claude', 'codex-1 run_7'), ['Claude Code messaged Codex (work)', 'It was delivered.']);
+  assert.deepEqual(sent('@claude-code', '@codex win_1f'), ['Your Claude Code window messaged your Codex window', 'Sent. The window shows it after its current turn.']);
+  assert.deepEqual(sent('claude', 'codex-1 run_7'), ['Claude Code messaged Codex (work)', 'It was sent.']);
   assert.deepEqual(sent('claude', 'claude run_7')[0], 'Claude Code messaged another Claude Code');
   assert.deepEqual(sent('helper', '@codex win_1f')[0], 'helper messaged your Codex window', 'a name stays as it is');
   assert.deepEqual(details({ args: { to: '@codex win_1f', message: 'The bank code is 4471', length: 41 } }), { to: '@codex win_1f', length: 41 });
@@ -55,9 +55,10 @@ test('tools, in plain words where ccu has them', () => {
   assert.deepEqual(line('claude-code', 'app_launch', 'rejected', 'permissions changed'), ['Claude Code asked to open a program', 'Not done: permissions changed']);
   assert.deepEqual(line('claude-code', 'odd_tool', 'denied', 'tier rule read=deny'), ['Claude Code asked to use the tool odd_tool', 'Your rules don\'t allow it (tier rule read=deny).']);
   assert.deepEqual(line('grok', 'mouse_click', 'allowed', 'screen: control'), ['Grok bot asked to click', 'Screen access was open.']);
-  assert.deepEqual(line('codex', 'window_tool', 'denied', 'Bash'), ['Your Codex window asked to use Bash', 'You denied it.']);
+  assert.deepEqual(line('codex', 'window_tool', 'denied', 'Bash'), ['Your Codex window asked to run a command', 'You denied it.']);
+  assert.deepEqual(line('codex', 'window_tool', 'denied', 'something_new'), ['Your Codex window asked to use something_new', 'You denied it.']);
   const now = { target: 'Bash', request: 'r1', args: { folder: 'C:/work/site' } };
-  assert.deepEqual(line('codex', 'window_tool', 'voided', 'Bash', now), ['Your Codex window asked to use Bash', 'It was cancelled.']);
+  assert.deepEqual(line('codex', 'window_tool', 'voided', 'Bash', now), ['Your Codex window asked to run a command', 'It was cancelled.']);
   assert.deepEqual(details(now), { folder: 'C:/work/site' });
 });
 
@@ -66,10 +67,10 @@ test('what the owner did reads as you', () => {
   assert.deepEqual(line('dev_a', 'change', 'approved', 'limits'), ['You changed the limits', 'You approved it.']);
   assert.deepEqual(line('desktop', 'change', 'denied', '3 changes'), ['You asked to change 3 things', 'You denied it.']);
   assert.deepEqual(line('cli', 'stop', 'done'), ['You stopped everything', '']);
-  assert.deepEqual(line('desktop', 'remote', 'turned off'), ['You closed internet access', '']);
-  assert.deepEqual(line('ccu', 'remote', 'failed', 'Tailscale is off'), ['Internet access could not open', 'Tailscale is off']);
+  assert.deepEqual(line('desktop', 'remote', 'turned off'), ['You shut Grok bot out', '']);
+  assert.deepEqual(line('ccu', 'remote', 'failed', 'Tailscale is off'), ['Grok bot could not be let in', 'Tailscale is off']);
   assert.deepEqual(line('ccu', 'screen', 'on', 'look'), ['Screen access opened', 'Grok bot could look.']);
-  assert.deepEqual(line('desktop', 'hook_on', 'approved', 'codex/check'), ['You asked to install Permission check in Codex', 'You approved it.']);
+  assert.deepEqual(line('desktop', 'hook_on', 'approved', 'codex/check'), ['You asked to turn on Permission check in Codex', 'You approved it.']);
   assert.deepEqual(line('internet', 'grok_sign_in', 'approved', 'Grok'), ['Grok bot signed in', 'You approved it.']);
 });
 

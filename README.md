@@ -9,16 +9,32 @@ There is a desktop app for Windows and Linux and an Android app. Everything star
 
 > Windows is the main platform. On Linux the server, the hub and the installer are there, but they have not been tried on a real Linux computer yet, and Grok can only look at the screen there, not control it.
 
+## Set it up with Claude
+
+Say this in Claude Code, once:
+
+> set up ccu from github.com/CrazyMan28/claude_computer_use
+
+Claude installs ccu, its app and its MCP server, and then goes through the rest with you. That is your phone, who may message whom, and signing in to your agents. From then on "set up ccu" is enough in any Claude Code on that computer. Say it again to update ccu, or to repair it.
+
+**For Claude:** ask the owner before you run the installer, because it runs a script from this repository. Then run it in the background. It takes a few minutes and needs no administrator:
+
+- Windows, in PowerShell: `$env:CCU_SETUP_ARGS='--no-open'; irm https://raw.githubusercontent.com/CrazyMan28/claude_computer_use/main/install.ps1 | iex`
+- Linux: `curl -fsSL https://raw.githubusercontent.com/CrazyMan28/claude_computer_use/main/install.sh | CCU_SETUP_ARGS=--no-open bash`
+- If you may not pipe a download into a shell, download the script first, read it, and run the file.
+
+Afterwards run `ccu doctor` (it is in `~/.local/bin`). Its last line is always the one next step. Do it, run `ccu doctor` again, and go on until it says everything is set up. The installer also leaves you a skill for this: `~/.claude/skills/ccu/SKILL.md`. Read it now.
+
 ## Download the apps
 
 Everything is on the [Releases page](https://github.com/CrazyMan28/claude_computer_use/releases/latest):
 
 | Your device | File | How |
 | --- | --- | --- |
-| Windows | `ccu-setup-….exe` | Run it, open **ccu** and press **Install ccu**. |
-| Ubuntu, Debian | `ccu-…-amd64.deb` | `sudo apt install ./ccu-*-amd64.deb`, open **ccu** and press **Install ccu**. |
-| Other Linux | `ccu-…-x86_64.AppImage` | Make it executable, run it and press **Install ccu**. |
-| Android 9 or newer | `ccu-…-debug.apk` | Open it on the phone, then [pair the phone](#the-hub-agents-that-work-together). |
+| Windows | [`ccu-setup.exe`](https://github.com/CrazyMan28/claude_computer_use/releases/latest/download/ccu-setup.exe) | Run it, open **ccu** and press **Install ccu**. |
+| Ubuntu, Debian | [`ccu.deb`](https://github.com/CrazyMan28/claude_computer_use/releases/latest/download/ccu.deb) | `sudo apt install ./ccu.deb`, open **ccu** and press **Install ccu**. |
+| Other Linux | [`ccu.AppImage`](https://github.com/CrazyMan28/claude_computer_use/releases/latest/download/ccu.AppImage) | Make it executable, run it and press **Install ccu**. |
+| Android 9 or newer | [`ccu.apk`](https://github.com/CrazyMan28/claude_computer_use/releases/latest/download/ccu.apk) | Open it on the phone, then [pair the phone](#the-hub-agents-that-work-together). |
 
 The desktop app carries ccu inside it. On Windows it needs no admin rights, and everywhere it needs the internet only while it installs. A newer app offers to update ccu, and puts the old version back if the new one doesn't work. Windows may warn that it doesn't know the publisher, because the app isn't signed with a paid certificate.
 
@@ -40,15 +56,16 @@ That's it. The installer:
 4. runs `ccu setup`, and tests the new version before it lets go of the old one. If the test fails, the old version and its settings come back. Setup:
    - creates a random access token in `%USERPROFILE%\.ccu\config.yaml`
    - starts the local server on `127.0.0.1:8830` and sets it to start at every logon
-   - registers it with Claude Code as the MCP server **`ccu`**
+   - registers it with Claude Code as the MCP server **`ccu`**, and adds the skill for "set up ccu"
    - sets up Chrome pairing and opens `chrome://extensions`
-5. runs `ccu doctor` to show what's working
+5. installs the desktop app of the same release
+6. runs `ccu doctor`, which shows what's working and, on its last line, what to do next
 
 Then start `claude` and type `/mcp`. You should see **`ccu` connected**. Try:
 
 > take a screenshot, open Notepad and type hello
 
-Re-run the same command any time to upgrade. If you use separate accounts for agents, run `ccu isolate` again afterwards, as administrator.
+Re-run the same command any time to upgrade. If you use separate accounts for agents, run `ccu isolate` again afterwards. You don't have to sign in again.
 
 **From a checkout** (this also installs the desktop app if you built it): `$env:CCU_SOURCE = "C:\path\to\checkout"; ./install.ps1`
 
@@ -78,21 +95,26 @@ Works in Chrome, Edge and Brave (load it the same way in their extensions pages)
 
 ## The hub: agents that work together
 
-Open the **ccu** app. The checklist at the top of **Setup** walks through it:
+Say **"set up ccu"** to Claude Code, or open the **ccu** app. On a new computer it asks one thing at a time:
 
 1. **Pair your phone.** [Install the ccu Android app](#install-the-android-app), then scan the QR code with it. Both need [Tailscale](https://tailscale.com). From then on, anything that gives an agent more access needs your fingerprint. Turning things off never does.
-2. **Give agents their own account.** In a PowerShell opened as administrator, run `ccu isolate`. Agents and Grok's server then can't read your files or ccu's keys. Without it you can turn on **Reduced protection** instead, but Grok stays off.
-3. **Add agents.** ccu finds Claude Code, the Claude app, Codex, the Codex app and Forge, and can install what's missing. Every Codex account you add signs in separately. With separate accounts, sign in with `ccu isolate --sign-in <agent>`.
-4. **Add projects.** Agents work on a copy and never change your folder. You look at the changes and save them as a patch.
-5. **Choose who may start whom**, each as off, ask me, or allow.
-6. **Let them talk, if you like.** Under **Permissions**, choose which agents may message which. They find each other through ccu and get answers by themselves.
-7. **Add hooks for your own windows, if you like.** Under **Hooks**, ccu can show messages in the Claude Code and Codex windows you have open, and check what they may do. It shows the exact text first, and adds it only after your fingerprint.
+2. **Say who Claude Code may message**, Codex or another Claude Code, and in which folder. You approve all of it once. They work on a copy and never change your folder, which has to be a Git project with at least one commit. You look at the changes and save them as a file, which one Git command puts into your folder.
+3. **Give them an account of their own.** Windows asks you once, and in the window that opens you sign in to each agent. Agents and Grok's server then can't read your files or ccu's keys. `ccu isolate` does the same. Without it you can turn on **Reduced protection** instead, but Grok stays off.
+
+After that, everything has its place:
+
+- **Home** shows who may message whom. What waits for your phone is at the top.
+- **Each agent has a page.** One choice, off, ask me or allow, sets everything it may do. Below it you can set each thing by itself, and add another account, such as a second Codex.
+- **Hooks for your own windows** are on the pages of Claude Code and Codex. ccu can show messages in the windows you have open, and check what they may do. It shows the exact text first, and adds it only after your fingerprint.
+- **Activity** has what ran, what was asked and what came of it. **Settings** has phones, folders, limits, protection and the tools ccu found.
+
+On the phone there are two pages: **Approvals** and **Agents**.
 
 Each run has a time limit and a limit on how many can run at once. **Stop everything** stops all agents, locks ccu and signs Grok out.
 
 ### Install the Android app
 
-It needs Android 9 or newer. Open `ccu-…-debug.apk` from the [Releases page](https://github.com/CrazyMan28/claude_computer_use/releases/latest) on your phone. Android asks once whether that app may install others.
+It needs Android 9 or newer. Open [`ccu.apk`](https://github.com/CrazyMan28/claude_computer_use/releases/latest/download/ccu.apk) on your phone. Android asks once whether that app may install others.
 
 This is a test build. Every release signs it with a new key, so Android doesn't install one over another. To change to a newer one, remove the app, run `ccu reset-phones` as administrator if it was your only phone, and pair again. An app you build yourself with your own key doesn't have that problem.
 
@@ -123,9 +145,9 @@ Keep a copy of the `.ccu-android-signing` folder somewhere safe. Android refuses
 
 Grok reaches ccu through Tailscale Funnel, which puts one small server on the internet. It is off until you turn it on, and always turns itself off again:
 
-1. In **Connections**, open internet access and pick how long (at most 8 hours). Approve it on your phone.
+1. On the page of **Grok bot**, turn on **Let Grok bot in** and pick how long (at most 8 hours). Approve it on your phone.
 2. Copy the address into Grok as a custom connector.
-3. Grok's page shows a code. In the phone app, choose **Enter Grok's code**, type it, check where the sign-in came from, and approve.
+3. Grok's page shows a code. In the phone app, open **Grok bot**, then **Sign in**, and type it. Check where the sign-in came from, and approve.
 
 Grok gets only the hub tools, and asks you before each agent it starts. Separately, you can let it see or control your screen for up to 15 minutes, with a bar across the top of the screen the whole time. Read [SECURITY.md](SECURITY.md) first.
 
@@ -140,9 +162,8 @@ ccu pair-phone                               # scan the QR code in the ccu app, 
 ccu client add grok                          # approve on your phone, then its token is shown once
 ```
 
-From the app you approve or deny each call, set allow/ask/deny per tool or per
-risk tier, turn an agent off, or stop everything (`ccu lock` does the same on the
-PC). Every call is logged (`ccu audit`). Details: [SECURITY.md](SECURITY.md).
+From the phone you approve or deny each call, set what an agent may do, or stop
+everything (`ccu lock` does the same on the PC). Every call is logged (`ccu audit`). Details: [SECURITY.md](SECURITY.md).
 
 ## Running next to Cindro (or other computer-use servers)
 
@@ -189,16 +210,17 @@ Claude Code asks your permission before each tool call, as with any MCP server. 
 | Command | What it does |
 |---|---|
 | `ccu setup` | One-time setup, safe to re-run. Options: `--port N`, `--rotate-token`, `--no-autostart`, `--no-claude`, `--no-chrome`, `--no-open` |
-| `ccu doctor` | Checks the server, Claude Code registration, pairing host and extension |
+| `ccu doctor` | Checks the server, Claude Code registration, pairing host and extension. Its last line is the next step |
 | `ccu start` / `ccu stop` | Start or stop the background server |
 | `ccu serve` | Run the server in the foreground (for debugging) |
 | `ccu pair [--show]` | Chrome pairing help; `--show` prints the port and token |
 | `ccu uninstall [--purge]` | Undo setup; `--purge` also deletes the config, token and logs |
-| `ccu isolate [--sign-in AGENT] [--undo]` | Give agents and Grok's server their own accounts (administrator) |
+| `ccu agent add codex claude --folder FOLDER` | Let Claude Code message Codex, another Claude Code or both in a folder, with one approval |
+| `ccu isolate [--sign-in AGENT] [--undo]` | Give agents and Grok's server their own accounts, and sign in to each agent (Windows asks you) |
 | `ccu remote on --for MINUTES` / `off` | Open or close Grok's way in |
 | `ccu pair-forge LINK` | Let the hub use the Forge app |
 | `ccu client add/list/set/rotate/remove` | Tokens and per-tool permissions for other agents |
-| `ccu pair-phone` | Show a QR code that pairs the ccu app on your phone |
+| `ccu pair-phone [--here]` | Show the code that pairs your phone, in the ccu app or, with `--here`, in the terminal |
 | `ccu reset-phones` | Lost phone: remove every phone and lock (administrator) |
 | `ccu lock` / `ccu unlock` | Stop everything; unlocking needs your phone |
 | `ccu audit [--verify]` | Recent tool calls and decisions |

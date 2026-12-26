@@ -6,24 +6,23 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 version="$("${PYTHON:-python3}" "$here/set_version.py" --release "$GITHUB_RUN_NUMBER" | tr -d '\r')"
 cd "$1"
-android="ccu-$version.apk"
-if [[ -f ccu-debug.apk ]]; then
-  android="ccu-$version-debug.apk"
-  mv ccu-debug.apk "$android"
-elif [[ -f ccu.apk ]]; then
-  mv ccu.apk "$android"
-fi
-for f in "ccu-setup-$version.exe" "ccu-$version-x86_64.AppImage" "ccu-$version-amd64.deb" ccu.tar.gz "$android"; do
+test_build=
+if [[ -f ccu-debug.apk ]]; then test_build=1; mv ccu-debug.apk ccu.apk; fi
+for f in "ccu-setup-$version.exe" "ccu-$version-x86_64.AppImage" "ccu-$version-amd64.deb" ccu.tar.gz ccu.apk; do
   [[ -f "$f" ]] || { echo "missing: $f" >&2; ls >&2; exit 1; }
 done
+# Names that never change, so that releases/latest/download/<name> always works. The release says the version.
+mv "ccu-setup-$version.exe" ccu-setup.exe
+mv "ccu-$version-x86_64.AppImage" ccu.AppImage
+mv "ccu-$version-amd64.deb" ccu.deb
 
 notes="| Your device | File |
 | --- | --- |
-| Windows | \`ccu-setup-$version.exe\` |
-| Ubuntu, Debian | \`ccu-$version-amd64.deb\` |
-| Other Linux | \`ccu-$version-x86_64.AppImage\` |
-| Android phone | \`$android\` |"
-if [[ "$android" == *-debug.apk ]]; then
+| Windows | \`ccu-setup.exe\` |
+| Ubuntu, Debian | \`ccu.deb\` |
+| Other Linux | \`ccu.AppImage\` |
+| Android phone | \`ccu.apk\` |"
+if [[ -n "$test_build" ]]; then
   notes+="
 
 The Android app is a test build, and Android doesn't install it over a ccu app from another build. Remove that one first. If it was your only paired phone, run \`ccu reset-phones\` as administrator on the computer. Then pair again."

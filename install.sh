@@ -4,6 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/CrazyMan28/claude_computer_use/main/install.sh | bash
 #
 # Installs uv (if missing), installs ccu as a uv tool, then runs `ccu setup`.
+# Then it installs the desktop app of the same release. The last line says what to do next.
 # Safe to re-run: it upgrades in place, and puts the old version back if the new
 # one can't answer a test call. Don't run it as root.
 #
@@ -49,8 +50,33 @@ update() {
   uv tool install --force --python 3.12 "$SOURCE" && "$BIN/ccu" setup "${SETUP_ARGS[@]}"
 }
 
+# The desktop app of the release, if what arrives is exactly what the release lists. ccu works without it.
+app() {
+  local file=ccu.AppImage dir
+  if [[ "$(uname -m)" != x86_64 ]]; then say "[warn] there is no desktop app for this kind of computer"; return; fi
+  if command -v apt-get >/dev/null; then file=ccu.deb; fi
+  say "...    downloading the desktop app"
+  dir="$(mktemp -d)"
+  if ! { curl -fsSL -o "$dir/SHA256SUMS.txt" "$RELEASE/SHA256SUMS.txt" && curl -fsSL -o "$dir/$file" "$RELEASE/$file" &&
+         (cd "$dir" && grep "[ *]$file\$" SHA256SUMS.txt | sha256sum -c - >/dev/null 2>&1); }; then
+    say "[warn] the desktop app was not installed: it could not be downloaded whole. Get $file from ${RELEASE%/download}"
+  elif [[ "$file" == ccu.deb ]]; then
+    mkdir -p "$DATA"; mv "$dir/$file" "$DATA/$file"
+    if sudo -n apt-get install -y "$DATA/$file" >/dev/null 2>&1; then rm "$DATA/$file"; say "[ok]   desktop app installed"
+    else say "[warn] the desktop app needs your password. In a terminal, run: sudo apt install $DATA/$file"; fi
+  else
+    mkdir -p "$DATA" "$APPS"; mv "$dir/$file" "$DATA/$file"; chmod 755 "$DATA/$file"
+    printf '[Desktop Entry]\nType=Application\nName=ccu\nComment=Control panel for your AI agents\nExec="%s"\nTerminal=false\n' \
+      "$DATA/$file" > "$APPS/ccu-desktop.desktop"
+    say "[ok]   desktop app installed ($DATA/$file)"
+  fi
+  rm -rf "$dir"
+}
+
 main() {
-  SOURCE="${CCU_SOURCE:-https://github.com/CrazyMan28/claude_computer_use/releases/latest/download/ccu.tar.gz}"
+  RELEASE="https://github.com/CrazyMan28/claude_computer_use/releases/latest/download"
+  SOURCE="${CCU_SOURCE:-$RELEASE/ccu.tar.gz}"
+  APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
   read -r -a SETUP_ARGS <<< "${CCU_SETUP_ARGS:-}"
   echo "Claude Computer Use (ccu) installer"
   if ! command -v claude >/dev/null; then
@@ -84,6 +110,7 @@ main() {
   else
     update || die "ccu could not be installed"
   fi
+  if [[ -z "${CCU_SOURCE:-}${CCU_APP:-}" ]]; then app; fi
   "$BIN/ccu" doctor || true
 }
 

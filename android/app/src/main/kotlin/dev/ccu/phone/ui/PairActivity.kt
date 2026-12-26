@@ -192,7 +192,7 @@ private fun Find(state: PairState.Find, found: (String) -> Unit, close: () -> Un
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { camera = it; refused = !it }
 
     Title("Pair with a computer")
-    Body("On the computer, open ccu, go to Phones and show the QR code. Or run \"ccu pair-phone\". Tailscale has to be on, here and there.", color = palette.soft)
+    Body("Open ccu on the computer. The first time, it shows a code by itself. Later the code is in Settings, under Phones. Tailscale has to be on, on both.", color = palette.soft)
     if (camera) Scanner(found, Modifier.fillMaxWidth().aspectRatio(1f).clip(MaterialTheme.shapes.medium))
     else {
         MainButton("Scan the code with the camera", {

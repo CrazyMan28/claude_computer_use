@@ -448,7 +448,7 @@ class ScreensTest {
 
     @Test fun `a hook says it changes a settings file and shows the whole text in monospace`() {
         approval("hook-on", ApprovalState.Ready(request("hook_on", hook, emptyMap(), "claude-code/check", "desktop"), "Desk"))
-        compose.onNodeWithText("Install Permission check in Claude Code").assertExists()
+        compose.onNodeWithText("Turn on Permission check in Claude Code").assertExists()
         compose.onNodeWithText("This changes a settings file on your computer").assertExists()
         compose.onNodeWithText("This will run without asking you").assertDoesNotExist()
         compose.onNodeWithTag("message").assertTextEquals(hook)
@@ -463,7 +463,7 @@ class ScreensTest {
 
     @Test fun `a tool in a window shows the tool, the folder and the input in monospace`() {
         approval("window-tool", ApprovalState.Ready(request("window_tool", "{\n \"command\": \"npm install && npm test\"\n}", emptyMap(), "Bash", "claude-code"), "Desk"))
-        compose.onNodeWithText("Your Claude Code window wants to use Bash").assertExists()
+        compose.onNodeWithText("Your Claude Code window wants to run a command [Bash]").assertExists()
         compose.onNodeWithText("Bash").assertExists()
         compose.onNodeWithText("Folder").assertExists()
         assertEquals(MessageStyle.fontFamily, style("message").fontFamily)

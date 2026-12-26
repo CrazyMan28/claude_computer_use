@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { findCcu, desktopEntry } from '../src/system.js';
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { findCcu, desktopEntry, pageOf, separate } from '../src/system.js';
 import { createNotifier } from '../src/notifier.js';
 import { patchFile, patchText } from '../src/patch.js';
 
@@ -16,6 +18,20 @@ test('finds the installed ccu, never one in the current folder', () => {
 test('the Linux login entry quotes odd paths', () => {
   const e = desktopEntry('/opt/my app/ccu"$x`%');
   assert.match(e, /^Exec="\/opt\/my app\/ccu\\\\"\\\\\$x\\\\`%%" --hidden$/m);
+});
+test('the ccu command can say which page to open, and nothing more than its name', () => {
+  assert.equal(pageOf(['ccu.exe', '--hidden', '--page=phones']), 'phones');
+  for (const odd of [undefined, [], ['ccu.exe'], ['--page='], ['--page=../x'], ['--page=a/b'], ['--page=Phones'], ['--page=x#y'], [`--page=${'a'.repeat(40)}`], ['x--page=phones']]) assert.equal(pageOf(odd), null);
+});
+test('separate accounts: ccu does it with fixed words, and what went wrong is said in its own', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ccu-sep-')), file = join(dir, 'ccu.mjs');
+  writeFileSync(file, "const a = process.argv.slice(2); if (a.join(' ') === 'isolate --sign-in codex-1') process.exit(0); if (a.length === 1) { console.log('Windows asks'); console.error('ccu: you said no to Windows. Nothing was changed'); process.exit(1); } console.log('It did not finish.'); process.exit(3);\n");
+  chmodSync(file, 0o755);
+  const run = (agent) => separate(process.execPath, agent, [file]);
+  assert.equal(await run('codex-1'), null);
+  assert.equal(await run(), 'you said no to Windows. Nothing was changed'.replace(/^y/, 'Y'));
+  assert.match(await run('claude'), /didn't finish/);
+  assert.match(await separate(join(dir, 'missing'), 'claude'), /couldn't be started/);
 });
 const st = (...ids) => ({ requests: ids.map((id) => ({ id, kind: 'agent_start', actor: 'grok', target: 'claude', raw: 'c2VjcmV0' })) });
 test('one notification per new request, with names only', () => {

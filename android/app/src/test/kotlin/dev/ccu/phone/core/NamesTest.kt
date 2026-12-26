@@ -20,6 +20,19 @@ class NamesTest {
         }
     }
 
+    @Test fun `what a window's own tools do is said like in the list`() {
+        val block = SharedTitles.file("ui/js/view.js").substringAfter("const WINDOW_DOES = {").substringBefore("\n};")
+        val theirs = Regex("""(\w+): '([^']*)'""").findAll(block).associate { it.groupValues[1] to it.groupValues[2] }
+        assertTrue("found only $theirs", theirs.size > 12)
+        assertEquals(theirs, Names.WINDOW_DOES)
+    }
+
+    /** Where the owner approves, the plain words never hide which tool it is. */
+    @Test fun `the exact title of a window's tool has its real name`() {
+        assertEquals("Your Codex window wants to change files [apply_patch]", title("window_tool", "codex", "apply_patch", exact = true))
+        for (odd in listOf("bash", "Bash ", "constructor", "Ba\u200Bsh")) assertTrue(odd, title("window_tool", "codex", odd).startsWith("Your Codex window wants to use "))
+    }
+
     @Test fun `the tools have the same names as in the list`() {
         val block = SharedTitles.file("ui/js/view.js").substringAfter("const TOOLS = {").substringBefore("\n};")
         val theirs = Regex("""(\w+): (?:'([^']*)'|"([^"]*)")""").findAll(block).associate { it.groupValues[1] to it.groupValues[2] + it.groupValues[3] }
@@ -61,7 +74,7 @@ class NamesTest {
         assertEquals("a[U+202E]b wants to use the tool c d", title("tool", "a\u202Eb", "c\nd"))
         assertEquals("Add another phone, a[U+200B]b", title("pair_phone", "desktop", "a\u200Bb"))
         assertEquals("Add another phone", title("pair_phone", "desktop", ""))
-        assertEquals("Install a hook in x", title("hook_on", "desktop", "x/new"))
+        assertEquals("Turn on a hook in x", title("hook_on", "desktop", "x/new"))
         assertEquals(61, Names.actor("x".repeat(200)).length)
     }
 

@@ -94,3 +94,5 @@ def test_setup_says_the_path_is_on_the_clipboard_only_if_it_is(monkeypatch, caps
     out = capsys.readouterr()
     assert ("on your clipboard" in out.out) is says
     assert ran[0].get("capture_output"), "a locked screen blocks the clipboard, and that is no error of ccu's"
+    cli.print_extension_steps(open_browser=False, clip=False)
+    assert len(ran) == 1  # `ccu setup --no-open` leaves the clipboard alone

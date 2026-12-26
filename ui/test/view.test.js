@@ -57,7 +57,7 @@ test('request titles for what the shared list has no example of', () => {
   assert.equal(t('agent_send', 'claude-code', 'codex-1'), 'Claude Code wants to message Codex (work)');
   assert.equal(t('agent_send', 'grok', 'codex-1', { raw: raw({ limits: { labels: { 'codex-1': 'Old name' } } }) }), 'Grok bot wants to message Old name', 'what gets signed, also after a rename');
   assert.equal(t('tool', 'claude-code', 'constructor'), 'Claude Code wants to use the tool constructor');
-  assert.equal(t('hook_on', 'desktop', 'x\u202E'), 'Install a hook in x[U+202E]');
+  assert.equal(t('hook_on', 'desktop', 'x\u202E'), 'Turn on a hook in x[U+202E]');
   assert.equal(t('brand_new', 'grok', 'claude'), 'Grok bot asks for brand_new');
   assert.equal(t('change', 'desktop', 'pair_set'), 'Change your rules');
   assert.equal(t('change', 'desktop', 'limits', { raw: raw({ message: `Let ${'x'.repeat(500)}`, limits: { changes: 1 } }) }).length, 201);
@@ -197,7 +197,7 @@ test('real run statuses: asked for is live, denied never started, waiting is abo
 
 test('a command inside a sentence can be pulled out to copy', () => {
   assert.deepEqual(v.commandIn('Not connected. Open Chrome, or run: ccu pair'), { text: 'Not connected. Open Chrome, or run:', command: 'ccu pair' });
-  assert.deepEqual(v.commandIn('To sign in, run as administrator: ccu isolate --sign-in claude'), { text: 'To sign in, run as administrator:', command: 'ccu isolate --sign-in claude' });
+  assert.deepEqual(v.commandIn('Not signed in. To sign in, run: ccu isolate --sign-in claude'), { text: 'Not signed in. To sign in, run:', command: 'ccu isolate --sign-in claude' });
   assert.deepEqual(v.commandIn('Connected'), { text: 'Connected', command: null });
   assert.deepEqual(v.commandIn('please run: del C:\\'), { text: 'please run: del C:\\', command: null });
   for (const known of ['ccu pair-forge <link>', 'ccu isolate', 'ccu isolate --sign-in codex-1']) assert.equal(v.commandIn(`To go on, run: ${known}`).command, known);

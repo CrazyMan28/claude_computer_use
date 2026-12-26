@@ -138,32 +138,26 @@ def publish(tmp_path):
 
 
 APPS = ["ccu-setup-{}.exe", "ccu-{}-x86_64.AppImage", "ccu-{}-amd64.deb", "ccu.tar.gz"]
+# In a release they have names that never change, so releases/latest/download/<name> always works.
+NAMES = ["ccu-setup.exe", "ccu.AppImage", "ccu.deb", "ccu.tar.gz", "ccu.apk"]
 needs_bash = pytest.mark.skipif(not BASH or not Path(BASH).exists(), reason="needs bash")
 
 
 @needs_bash
-def test_a_release_has_every_app_and_their_checksums(publish):
+@pytest.mark.parametrize("apk", ["ccu.apk", "ccu-debug.apk"])
+def test_a_release_has_every_app_under_a_name_that_never_changes(publish, apk):
     v = versions(REPO)["pyproject"].rsplit(".", 1)[0] + ".7"
-    apps = [a.format(v) for a in APPS]
-    r, said, files = publish(*apps, "ccu.apk")
+    r, said, files = publish(*[a.format(v) for a in APPS], apk)
     assert r.returncode == 0, r.stderr
     assert said[:3] == ["release", "create", f"v{v}"]
-    assert sorted(said[said.index("--") + 1:]) == sorted([*apps, f"ccu-{v}.apk", "SHA256SUMS.txt"])
+    assert sorted(said[said.index("--") + 1:]) == sorted([*NAMES, "SHA256SUMS.txt"])
     assert said[said.index("--target") + 1] == "abc" and said[said.index("--repo") + 1] == "o/r"
     sums = (files / "SHA256SUMS.txt").read_text().splitlines()
-    assert {line.split(maxsplit=1)[1].lstrip("*") for line in sums} == {*apps, f"ccu-{v}.apk"}
-    assert f"ccu-{v}.apk" in said[said.index("--notes") + 1]
-
-
-@needs_bash
-def test_without_a_signing_key_a_release_has_the_test_build_and_says_what_that_means(publish):
-    v = versions(REPO)["pyproject"].rsplit(".", 1)[0] + ".7"
-    r, said, files = publish(*[a.format(v) for a in APPS], "ccu-debug.apk")
-    assert r.returncode == 0, r.stderr
-    assert f"ccu-{v}-debug.apk" in said[said.index("--") + 1:] and "ccu-debug.apk" not in said
-    assert f"ccu-{v}-debug.apk" in (files / "SHA256SUMS.txt").read_text()
+    assert {line.split(maxsplit=1)[1].lstrip("*") for line in sums} == set(NAMES)
     notes = said[said.index("--notes") + 1]
-    assert f"| Android phone | `ccu-{v}-debug.apk` |" in notes and "ccu reset-phones" in notes
+    assert all(f"`{n}`" in notes for n in NAMES)
+    # Only a test build can't be installed over another one.
+    assert ("ccu reset-phones" in notes) == (apk == "ccu-debug.apk")
 
 
 @pytest.mark.skipif(not BASH or not Path(BASH).exists(), reason="needs bash")
@@ -203,10 +197,10 @@ def test_a_release_that_finishes_late_does_not_become_the_latest(publish, there,
 
 def test_the_one_command_installs_take_the_latest_release():
     # main's own version never changes, so the apps would take newer code from there for older.
-    url = "https://github.com/CrazyMan28/claude_computer_use/releases/latest/download/ccu.tar.gz"
+    url = "https://github.com/CrazyMan28/claude_computer_use/releases/latest/download"
     for name in ("install.ps1", "install.sh"):
         text = (REPO / name).read_text(encoding="utf-8")
-        assert url in text and "refs/heads/main.zip" not in text
+        assert url in text and "/ccu.tar.gz" in text and "refs/heads/main.zip" not in text
 
 
 @needs_bash
@@ -214,7 +208,7 @@ def test_the_one_command_installs_take_the_latest_release():
 def test_nothing_is_released_when_an_app_is_missing(publish, missing):
     v = versions(REPO)["pyproject"].rsplit(".", 1)[0] + ".7"
     names = [*[a.format(v) for a in APPS], "ccu.apk"]
-    gone = names.pop(missing).replace("ccu.apk", f"ccu-{v}.apk")
+    gone = names.pop(missing)
     r, said, _ = publish(*names)
     assert r.returncode != 0 and said is None and f"missing: {gone}" in r.stderr
 

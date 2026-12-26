@@ -65,7 +65,8 @@ them may have put it there.
 Anything that gives an agent more access, and every call whose rule is `ask`,
 needs a signature from your paired phone. The desktop app and `ccu` can only ask.
 
-1. `ccu pair-phone` shows a QR code. Scan it in the ccu app. The code works once,
+1. `ccu pair-phone` opens the ccu app with a QR code. Scan it on the phone. It isn't shown in
+   the terminal, where the agent that ran the command could read it. The code works once,
    for five minutes, and also carries this computer's certificate fingerprint, so
    the app talks to this computer only.
 2. The app makes two keys inside the phone. The **approval key** needs your
@@ -221,9 +222,10 @@ talk it into something. Stay and watch.
   Windows opens shared folders and looks up names on behalf of programs, under its
   own account, so an agent may still reach a shared folder that asks for no
   password, or leak a little through name lookups.
-- `ccu isolate --sign-in` shows text from the agents' account in your administrator
-  window. ccu strips commands from it and hides links that don't lead to Claude's
-  or OpenAI's own pages, but don't follow other instructions in it.
+- `ccu isolate` runs as administrator after you say yes to Windows. Say yes only when you, or
+  the Claude you are talking to, just started it. Its window shows text from the
+  agents' account when you sign in. ccu strips commands from it and hides links that don't
+  lead to Claude's or OpenAI's own pages, but don't follow other instructions in it.
 - After an update, separate accounts count again only once you rerun `ccu isolate`.
 - The separate accounts, Linux, a real Grok sign-in and a real phone have been
   tested with stand-ins only so far.
@@ -247,7 +249,7 @@ talk it into something. Stay and watch.
 ## Commands
 
 ```powershell
-ccu isolate                             # separate accounts for agents and Grok's server (administrator)
+ccu isolate                             # separate accounts for agents and Grok's server (Windows asks you)
 ccu remote on --for 60 / ccu remote off # Grok's way in
 ccu client add grok                     # new agent, ask-for-everything, 30-day token
 ccu client add grok --preset watch      # screenshots allowed, everything else asks

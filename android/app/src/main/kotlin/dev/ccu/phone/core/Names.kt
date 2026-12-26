@@ -11,6 +11,13 @@ object Names {
     private val WINDOWS = mapOf("@claude-code" to "Claude Code window", "@codex" to "Codex window")
     private val HOOKS = mapOf("check" to "Permission check", "messages" to "Incoming messages")
 
+    /** What a window's own tools do, after "wants to". Copied from ui/js/view.js; a test compares the two. */
+    internal val WINDOW_DOES = mapOf(
+        "Bash" to "run a command", "PowerShell" to "run a command", "shell" to "run a command", "exec_command" to "run a command",
+        "Read" to "read files", "Glob" to "read files", "Grep" to "read files", "LS" to "read files",
+        "Edit" to "change files", "MultiEdit" to "change files", "Write" to "change files", "NotebookEdit" to "change files",
+        "apply_patch" to "change files", "WebFetch" to "read a web page", "WebSearch" to "search the web")
+
     /** What each tool does, after "wants to". Copied from ui/js/view.js; a test compares the two. */
     internal val TOOLS = mapOf(
         "desktop_screenshot" to "take a screenshot", "window_screenshot" to "take a picture of a window",
@@ -75,13 +82,14 @@ object Names {
             Kind.AGENT_ASK -> "${start(agent(r.actor, r.labels, exact), r.actor in r.labels)} wants to do something that needs your OK"
             Kind.AGENT_MESSAGE -> "${talker(r.actor, r.labels, exact)} wants to message " +
                 if (r.actor == r.target) another(r.target, r.labels, exact) else side(r.target, r.labels, exact)
-            Kind.WINDOW_TOOL -> "${talker("@${r.actor}")} wants to use ${short(r.target)}"
+            Kind.WINDOW_TOOL -> "${talker("@${r.actor}")} wants to " +
+                (WINDOW_DOES[r.target]?.let { if (exact) "$it [${r.target}]" else it } ?: "use ${short(r.target)}")
             Kind.TOOL -> "$who wants to ${TOOLS[r.target] ?: "use the tool ${short(r.target)}"}"
-            Kind.HOOK_ON -> "Install ${hook(r.target)} in ${actor(r.target.substringBefore('/'))}"
-            Kind.HOOK_OFF -> "Remove ${hook(r.target)} from ${actor(r.target.substringBefore('/'))}"
+            Kind.HOOK_ON -> "Turn on ${hook(r.target)} in ${actor(r.target.substringBefore('/'))}"
+            Kind.HOOK_OFF -> "Turn off ${hook(r.target)} in ${actor(r.target.substringBefore('/'))}"
             Kind.PAIR_PHONE -> "Add another phone${named(r.target)}"
             Kind.REMOVE_PHONE -> "Remove a phone${named(r.target)}"
-            Kind.REMOTE_ON -> "Open ccu to the internet for Grok bot"
+            Kind.REMOTE_ON -> "Let Grok bot in from the internet"
             // Only a request that clearly says so is for looking alone.
             Kind.SCREEN_ON -> if (r.limits["level"] == "look") "Let Grok bot see your screen" else "Let Grok bot see your screen, click and type"
             Kind.GROK_SIGN_IN -> "Someone on the internet wants to sign in as Grok bot"

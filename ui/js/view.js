@@ -36,6 +36,7 @@ export function normalize(raw) {
     requests: list(s.requests), clients: obj(s.clients) || {}, tools: obj(s.tools) || {}, phones: list(s.phones),
     hub: hub && { ...hub, agents: obj(hub.agents) || {}, projects: obj(hub.projects) || {}, pairs: obj(hub.pairs) || {}, limits: obj(hub.limits) || {}, talk: obj(hub.talk), windows: obj(hub.windows) },
     runs: list(s.runs), windows: list(s.windows), remote: obj(s.remote), screen: obj(s.screen), connect: list(s.connect),
+    steps: list(s.steps),
     hooks: Array.isArray(s.hooks) ? list(s.hooks).map((x) => ({ ...x, ours: hooks(x.ours), others: hooks(x.others) })) : null,
   };
 }
@@ -82,14 +83,14 @@ export function partyTo(s, sender, receiver) {
 
 export const WORD = { off: 'Off', ask: 'Ask me', allow: 'Allow' };
 export const TIER = {
-  read: { name: 'Look', short: 'Look', about: 'Sees the screen, windows and pages. Changes nothing.' },
-  control: { name: 'Click and type', short: 'Click', about: 'Moves the mouse, types, switches windows and tabs.' },
-  dangerous: { name: 'Run and change', short: 'Run', about: 'Runs programs, uses the clipboard, writes files.' },
+  read: { name: 'See your screen', about: 'Screenshots, windows and web pages. Changes nothing.' },
+  control: { name: 'Click and type', about: 'With your mouse and keyboard, in any window.' },
+  dangerous: { name: 'Open programs, change files', about: 'Also the clipboard. Always through ccu.' },
 };
 export const OWN_WINDOW = {
   read: { name: 'Read files', about: 'Opens and searches files.' },
   change: { name: 'Change files', about: 'Edits, adds and deletes files.' },
-  run: { name: 'Run commands and everything else', about: "Also skills, agents that the window starts, and ccu's own screen tools that aren't allowed without asking." },
+  run: { name: 'Run commands and everything else', about: "Also skills, agents that the window starts, and ccu's own screen tools." },
 };
 export const HOOK = { check: 'Permission check', messages: 'Incoming messages' };
 
@@ -142,8 +143,15 @@ export function wrote(state, r) {
 
 function hookTitle(s, r, verb) {
   const [app, id] = String(r.target ?? '').split('/');
-  return `${verb} ${own(HOOK, id) || 'a hook'} ${verb === 'Remove' ? 'from' : 'in'} ${whoName(s, app)}`;
+  return `${verb} ${own(HOOK, id) || 'a hook'} in ${whoName(s, app)}`;
 }
+/** What a window's own tools do, in the owner's words. The request itself has the exact command. */
+export const WINDOW_DOES = {
+  Bash: 'run a command', PowerShell: 'run a command', shell: 'run a command', exec_command: 'run a command',
+  Read: 'read files', Glob: 'read files', Grep: 'read files', LS: 'read files',
+  Edit: 'change files', MultiEdit: 'change files', Write: 'change files', NotebookEdit: 'change files', apply_patch: 'change files',
+  WebFetch: 'read a web page', WebSearch: 'search the web',
+};
 
 export function requestTitle(state, r) {
   const s = asSigned(state, r), who = whoName(state, r.actor);
@@ -151,13 +159,13 @@ export function requestTitle(state, r) {
     case 'agent_start': case 'agent_send': return `${who} wants to message ${toName(s, r.actor, r.target)}`;
     case 'agent_message': return `${PartyName(s, r.actor)} wants to message ${partyTo(s, r.actor, r.target)}`;
     case 'agent_ask': return `${nameOf(s, r.actor)} wants to do something that needs your OK`;
-    case 'window_tool': return `${PartyName(s, `@${r.actor}`)} wants to use ${nameOf(s, r.target)}`;
+    case 'window_tool': return `${PartyName(s, `@${r.actor}`)} wants to ${own(WINDOW_DOES, r.target) || `use ${nameOf(s, r.target)}`}`;
     case 'tool': return `${who} wants to ${toolDoes(r.target)}`;
-    case 'hook_on': return hookTitle(s, r, 'Install');
-    case 'hook_off': return hookTitle(s, r, 'Remove');
+    case 'hook_on': return hookTitle(s, r, 'Turn on');
+    case 'hook_off': return hookTitle(s, r, 'Turn off');
     case 'pair_phone': return `Add another phone${r.target ? `, ${nameOf(s, r.target)}` : ''}`;
     case 'remove_phone': return `Remove a phone${r.target ? `, ${nameOf(s, r.target)}` : ''}`;
-    case 'remote_on': return 'Open ccu to the internet for Grok bot';
+    case 'remote_on': return 'Let Grok bot in from the internet';
     case 'screen_on': return `Let Grok bot ${obj(signed(r)?.limits)?.level === 'look' ? 'see your screen' : 'see your screen, click and type'}`;
     case 'grok_sign_in': return 'Someone on the internet wants to sign in as Grok bot';
     case 'change': return changeTitle(r);
@@ -167,7 +175,7 @@ export function requestTitle(state, r) {
 
 const KIND = {
   agent_start: 'Message', agent_send: 'Message', agent_message: 'Message', agent_ask: 'Needs your OK', window_tool: 'Your own window', tool: 'Use this computer',
-  change: 'Permission change', hook_on: 'Hook', hook_off: 'Hook', pair_phone: 'New phone', remove_phone: 'Remove a phone', remote_on: 'Internet access', screen_on: 'Screen access', grok_sign_in: 'Sign in',
+  change: 'Permission change', hook_on: 'Setting', hook_off: 'Setting', pair_phone: 'New phone', remove_phone: 'Remove a phone', remote_on: "Grok bot's way in", screen_on: 'Screen access', grok_sign_in: 'Sign in',
 };
 export const kindWords = (r) => own(KIND, r.kind) || 'Request';
 
@@ -256,7 +264,7 @@ export function applyCommand(file) {
 }
 
 /** The server ends some explanations with a command to run. Only these can be copied, whoever answers. */
-const COMMAND = /^(.*\brun(?: as administrator)?:) (ccu (?:pair|pair-forge <link>|isolate(?: --sign-in [a-z0-9][a-z0-9_-]{0,31})?))$/s;
+const COMMAND = /^(.*\brun:) (ccu (?:pair|pair-forge <link>|isolate(?: --sign-in [a-z0-9][a-z0-9_-]{0,31})?))$/s;
 export function commandIn(detail) {
   const m = COMMAND.exec(String(detail ?? ''));
   return m ? { text: m[1], command: m[2] } : { text: String(detail ?? ''), command: null };
