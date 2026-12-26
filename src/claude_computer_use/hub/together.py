@@ -1,0 +1,127 @@
+"""Everything the owner chose for their agents, in one approval: who may be messaged and where, which apps
+use ccu, and whether their open windows get messages and ask first.
+
+``ccu connect`` and the app's first steps both go through here.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Callable, Optional
+
+from claude_computer_use.hub import connect, hooks, steps
+from claude_computer_use.security import policy
+from claude_computer_use.security.changes import LOCAL_CLIENT, WINDOWS
+from claude_computer_use.security.core import Core, CoreError
+
+APPS = {"codex": "Codex", "claude": "another Claude Code", "cursor": "Cursor"}
+STARTED = ("claude", "codex")  # ccu can start these in the background
+CONNECTED = ("codex", "cursor")  # and these get an entry for ccu in their own settings
+_asked = ""  # the request that waits on the phone
+
+
+def _chosen(kinds, rule, windows, check) -> list[str]:
+    if not isinstance(kinds, list) or not kinds or not all(isinstance(k, str) and k in APPS for k in kinds):
+        raise CoreError(f"name one or more of: {', '.join(APPS)}")
+    if rule not in (None, "ask", "allow") or not isinstance(windows, bool) or not isinstance(check, bool):
+        raise CoreError("messages is ask or allow, and windows and check are on or off")
+    return list(dict.fromkeys(kinds))
+
+
+def _rules(kinds: list[str], joined: list[str], rule: Optional[str], windows: bool, check: bool) -> list[dict]:
+    """The rules for windows the owner opens."""
+    hub, ops = policy.load_policy()["hub"], []
+    if windows:
+        for a in joined:
+            for b in joined:
+                now = hub["talk"].get(f"@{a}>@{b}", "off")
+                want = rule or ("ask" if now == "off" else now)
+                if (a != b or (a == LOCAL_CLIENT and "claude" in kinds)) and now != want:
+                    ops.append({"op": "talk_set", "sender": f"@{a}", "receiver": f"@{b}", "mode": want})
+    if check:
+        for app in joined:
+            loose = [k for k in ("change", "run") if hub["windows"][app][k] == "allow"]
+            if loose:
+                ops.append({"op": "window_rules", "app": app, **{k: "ask" for k in loose}})
+    return ops
+
+
+def _put_all(edits: list[tuple[Path, Callable[[], None]]]) -> None:
+    """Each edit changes one file. If one can't, those before it are put back as they were."""
+    done: list[tuple[Path, Optional[bytes], bytes]] = []
+    try:
+        for path, edit in edits:
+            before = path.read_bytes() if path.exists() else None
+            edit()
+            done.append((path, before, path.read_bytes()))
+    except Exception:
+        for path, before, after in reversed(done):
+            if path.read_bytes() != after:
+                continue  # somebody else wrote it meanwhile
+            if before is None:
+                path.unlink()
+            else:
+                hooks.put(path, before)
+        raise
+
+
+def afterwards(kinds: list[str], windows: bool, check: bool) -> list[str]:
+    """What only the owner can still do, once it is approved."""
+    out = []
+    if "codex" in kinds and (windows or check):
+        out.append("Codex: the owner types /hooks in Codex and trusts ccu's hooks. Until then Codex doesn't run them.")
+    if "cursor" in kinds:
+        out.append("Cursor: under Settings, MCP, ccu has to be switched on. Cursor may ask the owner about it."
+                   + (" A message shows up there when Cursor finishes what it is doing." if windows else ""))
+    if windows or check or "codex" in kinds:
+        out.append("Windows that are open now don't know any of this yet. It counts in every new window.")
+    return out
+
+
+def ask(core: Core, actor: str, kinds, folder=None, rule=None, windows=False, check=False) -> dict:
+    """``rule`` is how messages go: ask or allow. Without it a rule that exists stays, and a new one asks."""
+    global _asked
+    kinds = _chosen(kinds, rule, windows, check)
+    started = [k for k in kinds if k in STARTED]
+    if started and not folder:
+        raise CoreError("say in which folder they may work: --folder FOLDER")
+    here = connect.found()
+    if "cursor" in kinds and not here["cursor"]:
+        raise CoreError("Cursor is not on this computer. Install it and open it once, then try again")
+    ops = steps.team(started, folder, rule) if started else []
+    joined = [LOCAL_CLIENT, *(k for k in kinds if k in WINDOWS)]
+    ops += _rules(kinds, joined, rule, windows, check)
+    if windows and not policy.load_policy()["hub"]["enabled"] and not started:
+        ops.insert(0, {"op": "hub", "enabled": True})
+
+    edits: list[tuple[Path, Callable[[], None]]] = []
+    notes, fresh = [], [k for k in kinds if k in CONNECTED and not connect.connected(k)]
+    for name in fresh:
+        token = policy.new_token()
+        entry = connect.entry_for(name, token)
+        connect.write(name, entry, save=False)  # find out now, not after the owner approved
+        ops.append(connect.add(name, token))
+        edits.append((connect.file_of(name), lambda name=name, entry=entry: connect.write(name, entry)))
+        notes.append(f"ccu adds its entry for {connect.APPS[name]} to {connect.file_of(name)}")
+        if name in policy.load_policy()["clients"]:
+            notes.append(f"Whatever {connect.APPS[name]} was allowed on this computer before is taken away")
+    add = [(app, hook) for app in joined for hook, on in (("messages", windows), ("check", check))
+           if on and not hooks.current(app, hook)]
+    for app, hook in add:
+        edits.append((hooks.file_of(app).resolve(), lambda app=app, hook=hook: hooks._write(app, hook, True)))
+        notes.append(f'ccu adds its hook "{hooks.LABELS[hook]}" for {hooks.APPS[app]} to {hooks.file_of(app)}')
+    if add:
+        notes.append(f"Each hook runs {hooks.program()}. ccu saves a copy of these files first and changes nothing else in them")
+
+    core.withdraw(_asked)
+    if not ops and not edits:
+        return {"status": "done", "nothing": True}
+    for name in fresh:
+        core.withdraw(connect._asked.pop(name, ""))
+    for which in add:
+        core.withdraw(hooks._asked.pop(which, ""))
+    got = core.change(actor, {"changes": ops}, first=lambda: _put_all(edits), note="\n".join(notes))
+    if _asked := got.get("id", ""):
+        connect._asked.update(dict.fromkeys(fresh, _asked))
+        hooks._asked.update(dict.fromkeys(add, _asked))
+    return got

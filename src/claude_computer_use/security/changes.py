@@ -113,8 +113,8 @@ MAX_RUNS, MAX_MINUTES, MAX_MESSAGES = 6, 120, 100
 ALWAYS_ASK = {"grok"}
 # Messages: an agent that ccu started goes by its name, a window the owner opened by @ and its app.
 TALKERS = ("claude", "codex")  # kinds of agent
-WINDOWS = {"claude-code": "Claude Code windows", "codex": "Codex windows"}
-APPS = {"claude": "Claude Code", "claude-code": "Claude Code", "codex": "Codex", "forge": "Forge", "grok": "Grok bot"}
+WINDOWS = {"claude-code": "Claude Code windows", "codex": "Codex windows", "cursor": "Cursor windows"}
+APPS = {"claude": "Claude Code", "claude-code": "Claude Code", "codex": "Codex", "cursor": "Cursor", "forge": "Forge", "grok": "Grok bot"}
 OWN_TOOLS = {"read": "read files", "change": "change files", "run": "run commands and everything else"}
 
 

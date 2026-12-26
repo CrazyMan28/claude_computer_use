@@ -19,6 +19,12 @@ CONTROL = "control"
 DANGEROUS = "dangerous"
 TIERS = (READ, CONTROL, DANGEROUS)
 
+# Messages and agents. They have rules of their own, for each pair, and no tier.
+HUB_TOOLS = frozenset({
+    "agent_profiles", "agent_start", "agent_send", "agent_status", "agent_output", "agent_diff", "agent_stop",
+    "agent_list", "message_peers", "message_send",
+})
+
 READ_TOOLS = frozenset({
     "session_info", "desktop_screenshot", "window_list", "app_list", "workspace_list",
     "mouse_position", "clipboard_formats", "wait_for_screen_change", "wait_for_screen_idle",

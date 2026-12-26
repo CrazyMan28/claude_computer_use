@@ -63,7 +63,7 @@ base64 of DER ECDSA with SHA-256. Check that `computer` equals the paired one.
 | `GET /v1/audit?limit=` | `{entries: [{ts, client, tool, outcome, reason, args, target?, run?, request?}]}` newest first. `target` is the agent or tool it was about, `run` the run, `request` what the phone was asked. A sent message has `args: {to, length}`, never its text |
 | `POST /v1/change <op>` | `{status:"done"}` or `{status:"awaiting_approval", id}` |
 | `POST /v1/change {changes: [<op>, ...]}` | 1 to 20 operations, all or nothing, with one approval that lists everything they allow |
-| `GET /v1/requests/{id}` | `{status: awaiting_approval, approved, denied, voided or expired}` |
+| `GET /v1/requests/{id}` | `{status: awaiting_approval, approved, denied, voided or expired}`, and `why` if it was approved but could not be done |
 | `POST /v1/stop` | Emergency stop. No fingerprint |
 | `GET /v1/runs/{id}/output?after=<cursor>` | `{items:[{n, kind, text}], next, done}`. Untrusted text |
 | `POST /v1/runs/{id}/stop` | `{status:"done"}` |
@@ -73,13 +73,12 @@ base64 of DER ECDSA with SHA-256. Check that `computer` equals the paired one.
 | `POST /v1/screen {on, level, minutes}` | `level` is `look` or `control`. On needs approval, max 15 minutes |
 
 Desktop only: `GET /v1/runs/{id}/patch`, the run's changes as `text/plain`, byte for byte, to apply with
-`git apply` (untrusted; 400 says why if there is no patch); `POST /v1/connect {name: codex or forge, on?: true or false}`,
+`git apply` (untrusted; 400 says why if there is no patch); `POST /v1/connect {name: codex, cursor or forge, on?: true or false}`,
 below; `POST /v1/requests/{id}/deny`; `POST /v1/pair/start` -> `{code, expires, computer,
 host (null if Tailscale is off), port, fingerprint}`; `POST /v1/devices/{id}/remove`;
 `POST /v1/folder {path}` -> `{path, name, problem}`: what a folder would be called as a project, and why agents couldn't
-work in it, or null; `POST /v1/team {kinds: [claude, codex], folder}`: everything it takes until Claude Code may message
-those agents there, as one `change` (`{status:"done"}` if it may already, 400 if an agent isn't installed or the folder
-won't do);
+work in it, or null; `POST /v1/team {kinds: [codex, claude, cursor], folder?, rule?: ask or allow, windows?, check?}`: everything
+the owner chose for these agents, as one `change`, below;
 `GET /v1/setup` -> `{items:[{id, name, type: cli or app, found, version, signed_in (true, false or null),
 detail, actions:[{id, label, command}]}]}`; `POST /v1/setup/{action id}` -> `{status:"started"}`,
 progress shows up in the next `GET /v1/setup` as `busy` and `last_result`;
@@ -89,11 +88,22 @@ Phone only: `POST /v1/requests/{id}/resolve {decision: approve or deny, signatur
 Signature input: `ccu-approval-v1\n` + decision + `\n` + the 32 raw bytes of SHA-256(raw).
 Approve uses the approval key, deny the session key.
 
-### Connecting Codex and Forge
+### Everything at once
+
+`POST /v1/team` is what `ccu connect` and the first steps in the app use. In one approval it turns the hub on, lets
+Claude Code message a Codex or another Claude Code that ccu starts in `folder` (needed for these two), and gives Codex
+and Cursor their entry for ccu. With `windows` messages also reach the windows the owner has open, and with `check`
+those windows ask before they change files or run commands: for both ccu adds its hooks. `rule` is how messages go.
+Without it a rule that exists stays, and a new one asks. The phone shows each rule, and each file ccu will edit. If one
+of the files can't be edited, those before it are put back and no rule changes. If there is nothing left to do the
+answer is `{status:"done", nothing: true}`. A second call replaces a request that still waits.
+
+### Connecting Codex, Cursor and Forge
 
 `POST /v1/connect {"name": "codex"}` asks for a token that works on this computer only and may use no desktop or
 browser tool, and answers `{status:"awaiting_approval", id}`. Once approved, ccu writes `[mcp_servers.ccu]` in Codex's
-`config.toml` (`CODEX_HOME` is honoured) and changes nothing else in it. If that can't be done safely the answer is a
+`config.toml` (`CODEX_HOME` is honoured) and changes nothing else in it. For `cursor` it writes `mcpServers.ccu` in
+`~/.cursor/mcp.json` in the same way. If that can't be done safely the answer is a
 400, or the approval is refused, and nothing changes. For `forge` the answer also has `url` and `token`, once, for the
 owner to paste; the token works after the approval. Connecting again starts from no permissions. Asking again withdraws the earlier request. `"on": false` ends it at
 once: `{status:"done"}`.

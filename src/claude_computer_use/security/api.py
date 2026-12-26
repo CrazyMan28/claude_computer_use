@@ -144,7 +144,10 @@ def router(core_of: Callable[[], Core], who: Callable[[Request], str],
     @r.get("/requests/{rid}")
     async def outcome(rid: str):
         status = core_of().outcome(rid)
-        return {"status": status} if status else JSONResponse({"error": "unknown request"}, status_code=404)
+        if not status:
+            return JSONResponse({"error": "unknown request"}, status_code=404)
+        why = core_of().failure(rid)
+        return {"status": status, **({"why": why} if why else {})}
 
     return r
 

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from claude_computer_use import cli, setup_tools
-from claude_computer_use.hub import agents, isolation, service, steps, workspace
+from claude_computer_use.hub import agents, connect, isolation, service, steps, workspace
 from claude_computer_use.security import listeners, policy
 from fakephone import Phone
 from policyhelp import edit
@@ -107,7 +107,11 @@ def test_doctor_ends_with_the_one_thing_to_do_next(core, capsys, monkeypatch, tm
     out = next_step(capsys)
     assert "ccu pair-phone" in out and "/releases/latest/download/ccu.apk" in out
     Phone().pair(core.registry)
-    assert "ccu agent add codex --folder" in next_step(capsys)
+    monkeypatch.setattr(connect, "found", lambda: {"codex": True, "cursor": True, "forge": False})
+    out = next_step(capsys)
+    assert "Claude Code, Codex, Cursor." in out and "`ccu connect codex cursor --folder FOLDER --messages ask`" in out
+    monkeypatch.setattr(connect, "found", lambda: {"codex": False, "cursor": False, "forge": False})
+    assert "`ccu connect claude --folder" in next_step(capsys)
     edit("hub", enabled=True)
     edit("agent_set", "codex-1", kind="codex", enabled=True)
     edit("project_set", "site", path=str(tmp_path), enabled=True)
@@ -203,8 +207,8 @@ def test_an_agent_that_is_not_installed_is_named_with_its_install_command(core, 
 
 
 def test_only_agents_ccu_knows_can_be_added_with_a_folder(core, tmp_path):  # noqa: F811
-    with pytest.raises(SystemExit, match="claude, codex"):
-        run("agent", "add", "cursor", "--folder", str(project(tmp_path)))
+    with pytest.raises(SystemExit, match="codex, claude, cursor"):
+        run("agent", "add", "grok", "--folder", str(project(tmp_path)))
 
 
 # ---- the same, asked for in the app
@@ -243,7 +247,7 @@ def test_the_app_asks_for_the_first_agents_in_one_approval(core, desk, tmp_path)
     phone.approve(core, asked["id"])
     hub = policy.load_policy()["hub"]
     assert hub["pairs"] == {"claude-code>codex-1": "ask"} and list(hub["projects"]) == ["my-site"]
-    assert desk.post("/v1/team", json=body).json() == {"status": "done"} and core.waiting() == []
+    assert desk.post("/v1/team", json=body).json() == {"status": "done", "nothing": True} and core.waiting() == []
 
 
 def test_what_can_not_work_is_refused_in_the_app_too(core, desk, tmp_path, monkeypatch):  # noqa: F811

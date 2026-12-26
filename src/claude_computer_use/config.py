@@ -50,6 +50,11 @@ def data_dir() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "ccu"
 
 
+def cursor_dir() -> Path:
+    """Where Cursor keeps its settings. It has no way to put them elsewhere."""
+    return Path.home() / ".cursor"
+
+
 def pid_file() -> Path:
     """There from when ccu starts until it is stopped on purpose. After a crash it stays."""
     return data_dir() / "server.pid"

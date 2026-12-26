@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import subprocess
 from pathlib import Path
+from typing import Optional
 
 from claude_computer_use.hub import agents, isolation, workspace
 from claude_computer_use.security import changes, policy
@@ -22,11 +23,12 @@ def steps(core: Core) -> list[dict]:
     may = {t for pair, mode in hub["pairs"].items() if mode != "off" and (t := pair.partition(">")[2]) in on}
     folder = any(p.get("enabled") for p in hub["projects"].values())
     apart = service.isolated()
+    talks = any(mode != "off" for mode in hub["talk"].values())  # between windows the owner opens, which need no account
     todo = [n for n in isolation.accounts(on) if n not in isolation.signed_in()] if apart else []
     return [
         {"id": "phone", "done": bool(core.registry.list())},
-        {"id": "agent", "done": bool(hub["enabled"] and may and folder)},
-        {"id": "account", "done": bool(hub["reduced_protection"] or apart)},
+        {"id": "agent", "done": bool(hub["enabled"] and ((may and folder) or talks))},
+        {"id": "account", "done": bool(hub["reduced_protection"] or apart or (talks and not isolation.accounts(on)))},
         {"id": "signin", "done": not todo, "agents": todo},
     ]
 
@@ -43,8 +45,9 @@ def folder(path) -> dict:
     return {"path": str(at), "name": name, "problem": workspace.folder_problem(str(at))}
 
 
-def team(kinds, path) -> list[dict]:
-    """Everything it takes until Claude Code may message these agents in this folder. Empty if it may already."""
+def team(kinds, path, rule: Optional[str] = None) -> list[dict]:
+    """Everything it takes until Claude Code may message these agents in this folder. Empty if it may already.
+    Without a ``rule`` one that exists stays as it is, and a new one asks."""
     from claude_computer_use.setup_tools import INSTALLS
 
     if not isinstance(kinds, list) or not kinds or not all(k in ("claude", "codex") for k in kinds):
@@ -69,8 +72,9 @@ def team(kinds, path) -> list[dict]:
             ops.append({"op": "agent_set", "name": name, "kind": kind, "label": changes.APPS[kind], "enabled": True})
         elif not hub["agents"][name].get("enabled"):
             ops.append({"op": "agent_set", "name": name, "enabled": True})
-        if hub["pairs"].get(f"{changes.LOCAL_CLIENT}>{name}", "off") == "off":
-            ops.append({"op": "pair_set", "caller": changes.LOCAL_CLIENT, "target": name, "mode": "ask"})
+        now = hub["pairs"].get(f"{changes.LOCAL_CLIENT}>{name}", "off")
+        if now != (want := rule or ("ask" if now == "off" else now)):
+            ops.append({"op": "pair_set", "caller": changes.LOCAL_CLIENT, "target": name, "mode": want})
     there = hub["projects"].get(at["name"])
     if not (there and there.get("enabled")):
         ops.append({"op": "project_set", "name": at["name"], "enabled": True, **({} if there else {"path": at["path"]})})

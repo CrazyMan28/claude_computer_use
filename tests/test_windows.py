@@ -373,7 +373,7 @@ def test_ask_without_a_phone_is_a_no(b, core):  # noqa: F811
     assert check(b)["decision"] == "deny"
 
 
-@pytest.mark.parametrize("app,name,session", [("cursor", "Stop", "s"), (CC, "Nonsense", "s"), (CC, "Stop", ""), (CC, "Stop", "x" * 300)])
+@pytest.mark.parametrize("app,name,session", [("forge", "Stop", "s"), (CC, "Nonsense", "s"), (CC, "Stop", ""), (CC, "Stop", "x" * 300)])
 def test_events_that_make_no_sense_are_refused(b, app, name, session):
     with pytest.raises(HubError):
         event(b, name, session, app)
