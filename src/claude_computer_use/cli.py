@@ -121,9 +121,9 @@ def _fetch(method: str, path: str, body: dict | None = None, timeout: float = 10
     raise SystemExit(f"ccu: {why}")
 
 
-def _ask_core(method: str, path: str, body: dict | None = None) -> dict:
+def _ask_core(method: str, path: str, body: dict | None = None, timeout: float = 10) -> dict:
     try:
-        return _core(method, path, body)
+        return _core(method, path, body, timeout)
     except proof.Stranger:
         raise SystemExit("ccu: another program answers on ccu's port, or ccu was started with other keys. "
                          "Nothing was sent to it. Restart ccu, then try again") from None
@@ -137,9 +137,10 @@ def _settle(answer: dict) -> bool:
         return True
     print("Approve this on your phone. Waiting (Ctrl+C to stop waiting)…", flush=True)
     while True:
-        status = _ask_core("GET", f"/v1/requests/{answer['id']}")["status"]
+        got = _ask_core("GET", f"/v1/requests/{answer['id']}")
+        status = got["status"]
         if status != "awaiting_approval":
-            print({"approved": "Approved on your phone."}.get(status, f"Not changed: {status}."))
+            print({"approved": "Approved on your phone."}.get(status, f"Not changed: {got.get('why') or status}."))
             return status == "approved"
         time.sleep(POLL_SECONDS)
 
@@ -671,6 +672,7 @@ def cmd_doctor(args) -> int:
 
 def print_next() -> None:
     """The one thing to do next. Claude's skill goes by this line, so it names the command."""
+    from claude_computer_use.hub import connect
     from claude_computer_use.security import listeners
     from claude_computer_use.setup_tools import INSTALLS
 
@@ -693,9 +695,12 @@ def print_next() -> None:
                    f"  2. Install the ccu app: {APK}\n"
                    "Then run `ccu pair-phone`. It opens ccu's window with a code. They press Pair in the app and scan it.")
     elif todo == "agent":
-        say = ("ask the owner who Claude Code may message (Codex, another Claude Code or both) and in which folder. "
-               "Then run `ccu agent add codex --folder FOLDER`, or `ccu agent add codex claude --folder FOLDER` for "
-               "both. The owner approves it once on the phone.")
+        here = connect.found()
+        names = [label for name, label in connect.APPS.items() if here[name]]
+        say = (f"ask the owner which agents should work together. On this computer: {', '.join(['Claude Code', *names])}. "
+               "Ask too whether they want to approve each message, and in which folder agents may work. "
+               f"Then run `ccu connect {' '.join(n for n in ('codex', 'cursor') if here[n]) or 'claude'} --folder FOLDER --messages ask`. "
+               "`ccu connect --help` says what else can be chosen. The owner approves all of it once on the phone.")
     elif todo == "account":
         why = "ccu was updated, so the agents' account needs renewing" if _was_isolated() else \
             "give agents an account of their own, so they can't reach the owner's files"
@@ -1073,19 +1078,56 @@ def cmd_lock(args) -> int:
     return 1 if failed else 0
 
 
-def _team(kinds: list[str], folder: str) -> int:
-    """Everything it takes until Claude Code may message these agents, in one approval."""
-    from claude_computer_use.hub import steps
-    from claude_computer_use.security.core import CoreError
-
-    try:
-        ops = steps.team(kinds, str(Path(folder).resolve()))
-    except CoreError as exc:
-        raise SystemExit(f"ccu: {exc}") from None
-    if not ops:
+def _team(kinds: list[str], folder: str | None, **more) -> int:
+    """Everything the owner chose for these agents, in one approval."""
+    body = {"kinds": kinds, **({"folder": str(Path(folder).resolve())} if folder else {}), **more}
+    got = _ask_core("POST", "/v1/team", body, 60)
+    if got.get("nothing"):
         print("That is already set up.")
         return 0
-    return 0 if _settle(_ask_core("POST", "/v1/change", {"changes": ops})) else 1
+    return 0 if _settle(got) else 1
+
+
+def cmd_connect(args) -> int:
+    from claude_computer_use.hub import together
+
+    if not args.names:
+        return _connections()
+    names, forge = [n for n in args.names if n != "forge"], "forge" in args.names
+    if names:
+        rule = {"rule": args.messages} if args.messages else {}
+        if _team(names, args.folder, windows=args.windows, check=args.check, **rule):
+            return 1
+        for line in together.afterwards(names, args.windows, args.check):
+            print(line)
+    if forge:
+        try:
+            open_app("forge")
+            print("Forge: ccu's window is open at Forge. The owner presses Connect there, approves it on the phone, and pastes "
+                  "what it shows into Forge. It has a key, so it is shown only there.")
+        except (OSError, TypeError):  # the app isn't installed, or there is no screen
+            print("Forge: open the ccu app at Agents, Forge, and press Connect. It shows what to paste into Forge.")
+    return 0
+
+
+def _connections() -> int:
+    """What is on this computer, and how far each one is connected."""
+    from claude_computer_use.security import policy
+
+    state, hub = _ask_core("GET", "/v1/state"), policy.load_policy()["hub"]
+    apps = [{"name": "claude-code", "label": "Claude Code", "found": True, "connected": True}, *state["connect"]]
+    for a in apps:
+        hooks = {o["id"]: o["installed"] for h in state["hooks"] if h["app"] == a["name"] for o in h["ours"]}
+        say = ["not on this computer" if not a["found"] else "connected" if a["connected"] else "not connected"]
+        say += [words for hook, words in (("messages", "its windows get messages"), ("check", "its windows ask ccu first")) if hooks.get(hook)]
+        print(f"{a['label']:12} {', '.join(say)}")
+    for name, a in hub["agents"].items():
+        mode = hub["pairs"].get(f"claude-code>{name}", "off")
+        how = {"ask": "after you approve each message", "allow": "without asking you"}.get(mode, "not yet")
+        print(f"{a.get('label', name)} in the background ({name}): {'on' if a.get('enabled') else 'off'}. Claude Code may message it: {how}")
+    for name, p in hub["projects"].items():
+        print(f"Folder {p['path']} ({name}): {'on' if p.get('enabled') else 'off'}")
+    return 0
 
 
 def cmd_agent(args) -> int:
@@ -1201,6 +1243,22 @@ def build_parser() -> argparse.ArgumentParser:
     ag.add_argument("--kind", choices=["claude", "codex", "forge"])
     ag.add_argument("--label", help="the name people see")
     ag.set_defaults(fn=cmd_agent)
+    co = sub.add_parser("connect", help="connect your agents with each other (one approval on your phone)", formatter_class=argparse.RawDescriptionHelpFormatter,
+                        description="""Connect your agents, all of them with one approval on the phone. Without names: show what is connected.
+
+  codex    Claude Code may message a Codex that ccu starts in the background, and your Codex may use ccu
+  claude   Claude Code may message another Claude Code that ccu starts in the background
+  cursor   your Cursor may use ccu
+  forge    ccu's window shows what to paste into Forge
+
+None of them may use your screen, mouse or keyboard through ccu until you allow it in the ccu app.""")
+    co.add_argument("names", nargs="*", metavar="NAME", choices=[[], "codex", "claude", "cursor", "forge"], help="codex, claude, cursor, forge")
+    co.add_argument("--folder", help="the Git project where the background agents work, each on a copy (for codex and claude)")
+    co.add_argument("--messages", choices=["ask", "allow"], help="ask: you approve each message (default). allow: they go without asking you")
+    co.add_argument("--windows", action="store_true", help="messages also reach the Claude Code, Codex and Cursor windows you have open")
+    co.add_argument("--check", action="store_true", help="those windows ask your phone before they change files or run commands")
+    co.set_defaults(fn=cmd_connect)
+
     pa = sub.add_parser("patch", help="save the file changes a run made")
     pa.add_argument("run")
     pa.add_argument("-o", "--output", help="where to save it (default RUN.diff)")

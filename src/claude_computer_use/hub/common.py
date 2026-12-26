@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 _SECRETS = re.compile(
@@ -22,3 +23,20 @@ class Unreadable(HubError):
 
 def redact(text: str) -> str:
     return _SECRETS.sub("[hidden]", text)
+
+
+# ------------------------------------------------------------------ settings of other apps
+
+def only_once(pairs: list) -> dict:
+    """For json.loads: a file that names something twice could mean either."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a name is in it twice")
+    return out
+
+
+def same_style(text: str, data: dict) -> str:
+    """``data`` written the way ``text`` was: with its indent and its line ends."""
+    indent = re.search(r"\n([ \t]+)\"", text)
+    body = json.dumps(data, indent=indent[1] if indent else 2, ensure_ascii=False, allow_nan=False) + "\n"
+    return body.replace("\n", "\r\n") if "\r\n" in text else body

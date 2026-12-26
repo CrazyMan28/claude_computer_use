@@ -26,6 +26,7 @@ import shutil
 import signal
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
@@ -33,9 +34,10 @@ import pytest
 @pytest.fixture(autouse=True)
 def _never_the_real_computer(monkeypatch):
     """No test opens the ccu app that is installed here, or has Windows ask for an administrator."""
-    from claude_computer_use import cli
+    from claude_computer_use import cli, config
 
     monkeypatch.setattr(cli, "_app", lambda: None)
+    monkeypatch.setattr(config, "cursor_dir", lambda: Path(_TMP, "cursor"))  # it has no variable to point it elsewhere
     monkeypatch.setattr(cli, "_runas", lambda *a: pytest.fail("asked Windows for an administrator"))
 
 

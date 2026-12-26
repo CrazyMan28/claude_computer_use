@@ -234,6 +234,12 @@ def test_settings_that_broke_while_waiting_are_left_alone(desk):
     assert desk.files["claude-code"].read_text() == "{oops"
 
 
+def test_an_empty_list_of_hooks_is_fine(desk):
+    desk.files["claude-code"].write_text('{"model": "x", "hooks": {}}')
+    install(desk)
+    assert ask(desk, on=False).json() == {"status": "done"} and read(desk, "claude-code")["model"] == "x"
+
+
 def test_no_settings_file_yet_is_fine(desk):
     desk.files["claude-code"].unlink()
     assert list(install(desk)) == ["hooks"]

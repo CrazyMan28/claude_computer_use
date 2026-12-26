@@ -215,7 +215,7 @@ Claude Code asks your permission before each tool call, as with any MCP server. 
 | `ccu serve` | Run the server in the foreground (for debugging) |
 | `ccu pair [--show]` | Chrome pairing help; `--show` prints the port and token |
 | `ccu uninstall [--purge]` | Undo setup; `--purge` also deletes the config, token and logs |
-| `ccu agent add codex claude --folder FOLDER` | Let Claude Code message Codex, another Claude Code or both in a folder, with one approval |
+| `ccu connect codex claude cursor --folder FOLDER` | Connect your agents, with one approval. `--messages allow`, `--windows` and `--check` choose more, and without names it shows what is connected |
 | `ccu isolate [--sign-in AGENT] [--undo]` | Give agents and Grok's server their own accounts, and sign in to each agent (Windows asks you) |
 | `ccu remote on --for MINUTES` / `off` | Open or close Grok's way in |
 | `ccu pair-forge LINK` | Let the hub use the Forge app |

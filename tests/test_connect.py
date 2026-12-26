@@ -135,7 +135,7 @@ def test_forge_gets_an_address_and_a_token_once(desk):
     assert item(desk, "forge")["connected"] and r["token"] not in desk.get("/v1/state").text
 
 
-def test_only_these_two_and_only_from_the_desktop(desk):
+def test_only_known_apps_and_only_from_the_desktop(desk):
     for body in ({"name": "grok"}, {}, {"name": ["codex"]}, {"name": "codex", "on": "no"}):
         assert desk.post("/v1/connect", json=body).status_code == 400, body
     phone = device_api.build_app(desk.core).openapi()["paths"]

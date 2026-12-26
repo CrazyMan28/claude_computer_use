@@ -1,6 +1,6 @@
-"""ccu's own entries in the settings of Claude Code and Codex.
+"""ccu's own entries in the settings of Claude Code, Codex and Cursor.
 
-Both apps can run a small command at set moments. ccu adds its command there only
+These apps can run a small command at set moments. ccu adds its command there only
 after the owner approved the exact text on their phone, and touches nothing else.
 """
 
@@ -14,19 +14,29 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from claude_computer_use import config as cfgmod
+from claude_computer_use.hub.common import only_once, same_style
 from claude_computer_use.security import policy
 from claude_computer_use.security.changes import WINDOWS
 from claude_computer_use.security.core import Core, CoreError
 
-APPS = {"claude-code": "Claude Code", "codex": "Codex"}
+APPS = {"claude-code": "Claude Code", "codex": "Codex", "cursor": "Cursor"}
 EVENTS = {"check": ("PreToolUse",), "messages": ("SessionStart", "UserPromptSubmit", "Stop")}
+# Only the second of the two for tools says where a server is, and so whether it is ccu's own.
+CURSOR = {"check": ("preToolUse", "beforeMCPExecution"), "messages": ("sessionStart", "beforeSubmitPrompt", "stop")}
 LABELS = {"check": "Permission check", "messages": "Incoming messages"}
 CHECK_SECONDS, SHOW_SECONDS, WAIT_SECONDS = 90, 15, 24 * 3600
 _asked: dict[tuple[str, str], str] = {}
 ran: dict[tuple[str, str], float] = {}  # when each last ran, since ccu started
 
 
+def events_of(app: str, hook: str) -> tuple[str, ...]:
+    return (CURSOR if app == "cursor" else EVENTS)[hook]
+
+
 def file_of(app: str) -> Path:
+    if app == "cursor":
+        return cfgmod.cursor_dir() / "hooks.json"
     if app == "codex":
         return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "hooks.json"
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
@@ -50,8 +60,14 @@ def _line(argv: list[str]) -> str:
 def entries(app: str, hook: str) -> dict[str, list[dict]]:
     """What ccu puts under each event."""
     out = {}
-    for event in EVENTS[hook]:
+    for event in events_of(app, hook):
         seconds = CHECK_SECONDS if hook == "check" else SHOW_SECONDS
+        if app == "cursor":
+            line = _line([*command(), app, event])
+            out[event] = [{"hooks": [{"command": f"& {line}" if sys.platform == "win32" and line.startswith('"') else line,  # PowerShell
+                                      "timeout": seconds, **({"failClosed": True} if hook == "check" else {}),
+                                      **({"loop_limit": None} if event == "stop" else {})}]}]
+            continue
         if app == "codex":
             ours = [{"type": "command", "command": _line([*command(), app, event]), "timeout": seconds}]
         else:
@@ -70,22 +86,20 @@ def entries(app: str, hook: str) -> dict[str, list[dict]]:
 
 # ------------------------------------------------------------------ the file
 
-def _strict(pairs: list) -> dict:
-    out = dict(pairs)
-    if len(out) != len(pairs):
-        raise ValueError("a name is in it twice")
-    return out
-
-
 def _read(app: str) -> tuple[bytes, dict]:
+    """The file, and its settings. Cursor has no groups, so there each hook is put in one of its own here."""
     path = file_of(app)
     raw = path.read_bytes() if path.exists() else b""
     try:
-        data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_strict) if raw.strip() else {}
+        data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=only_once) if raw.strip() else {}
     except RecursionError:
         raise ValueError("it has too many levels") from None
     if not isinstance(data, dict):
         raise ValueError("it is not a set of settings")
+    if app == "cursor":
+        data = {"version": 1, **data, "hooks": data.get("hooks", {})}
+        if isinstance(data["hooks"], dict) and all(isinstance(hs, list) for hs in data["hooks"].values()):
+            data["hooks"] = {event: [{"hooks": [h]} for h in hs] for event, hs in data["hooks"].items()}
     groups = data.get("hooks", {})
     if not isinstance(groups, dict) or not all(
             isinstance(gs, list) and all(isinstance(g, dict) and isinstance(g.get("hooks"), list)
@@ -102,6 +116,7 @@ def _words(h: dict) -> list[str]:
         return []
     if isinstance(args, list):
         return [command, *(a for a in args if isinstance(a, str))]
+    command = command.removeprefix("& ")
     command = re.sub(r"""^(?:\s*\w+=(?:"[^"]*"|'[^']*'|\S*))+""", "", command)  # KEY=value before it
     return [a or b for a, b in re.findall(r'"([^"]+)"|(\S+)', command)]
 
@@ -112,6 +127,12 @@ def _is_ours(h: dict) -> bool:
     return name in ("ccu-hook", "ccu-hook.exe") or (name.startswith("python") and "claude_computer_use.hook" in words[1:4])
 
 
+def _plainly(app: str, data: dict) -> dict:
+    """As the app writes it."""
+    return data if app != "cursor" else {
+        **data, "hooks": {event: [h for g in gs for h in g["hooks"]] for event, gs in data.get("hooks", {}).items()}}
+
+
 def _without(data: dict, hook: Optional[str] = None) -> dict:
     """The settings without our entries: for one hook, or all of them."""
     out = dict(data)
@@ -119,7 +140,7 @@ def _without(data: dict, hook: Optional[str] = None) -> dict:
         return out
     groups: dict[str, list] = {}
     for event, gs in data["hooks"].items():
-        if hook and event not in EVENTS[hook]:
+        if hook and event not in EVENTS[hook] + CURSOR[hook]:
             groups[event] = gs
             continue
         kept = []
@@ -133,6 +154,11 @@ def _without(data: dict, hook: Optional[str] = None) -> dict:
     if not groups and data["hooks"]:
         del out["hooks"]
     return out
+
+
+def _theirs(data: dict) -> dict:
+    """What must stay the same. No hooks and an empty list of them mean the same."""
+    return {k: v for k, v in _without(data).items() if k != "hooks" or v}
 
 
 def _with(data: dict, app: str, hook: str) -> dict:
@@ -150,16 +176,12 @@ def _write(app: str, hook: str, on: bool) -> None:
         new = _with(data, app, hook) if on else _without(data, hook)
         if new == data:
             return
-        if _without(new) != _without(data):
+        if _theirs(new) != _theirs(data):
             raise ValueError("something else would change")
-        text = raw.decode("utf-8-sig")
-        indent = re.search(r"\n([ \t]+)\"", text)
-        body = json.dumps(new, indent=indent[1] if indent else 2, ensure_ascii=False, allow_nan=False) + "\n"
-        if "\r\n" in text:
-            body = body.replace("\n", "\r\n")
+        body = same_style(raw.decode("utf-8-sig"), _plainly(app, new))
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f"{path.name}.ccu")
-        _save(tmp, body.encode("utf-8"))
+        put(tmp, body.encode("utf-8"))
         if (path.read_bytes() if path.exists() else b"") != raw:
             tmp.unlink()
             raise ValueError("another program changed it just now. Try again")
@@ -170,7 +192,7 @@ def _write(app: str, hook: str, on: bool) -> None:
         raise CoreError(f"{APPS[app]}'s settings were left alone, because {path} could not be edited safely: {exc}") from None
 
 
-def _save(path: Path, data: bytes, how: int = os.O_TRUNC) -> None:
+def put(path: Path, data: bytes, how: int = os.O_TRUNC) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | how | getattr(os, "O_BINARY", 0), 0o600)
     with os.fdopen(fd, "wb") as f:
         f.write(data)
@@ -181,7 +203,7 @@ def _keep(path: Path, raw: bytes) -> None:
     name = f"{path.name}.ccu-backup-{time.strftime('%Y%m%d-%H%M%S')}"
     for n in range(1, 100):
         try:
-            return _save(path.with_name(name if n == 1 else f"{name}-{n}"), raw, os.O_EXCL)
+            return put(path.with_name(name if n == 1 else f"{name}-{n}"), raw, os.O_EXCL)
         except FileExistsError:
             pass
     raise ValueError("no copy of it could be saved")
@@ -189,8 +211,8 @@ def _keep(path: Path, raw: bytes) -> None:
 
 # ------------------------------------------------------------------ for the apps
 
-def _ours(data: dict, hook: str) -> dict[str, list[dict]]:
-    return {e: [g for g in data.get("hooks", {}).get(e, []) if any(_is_ours(h) for h in g["hooks"])] for e in EVENTS[hook]}
+def _ours(app: str, data: dict, hook: str) -> dict[str, list[dict]]:
+    return {e: [g for g in data.get("hooks", {}).get(e, []) if any(_is_ours(h) for h in g["hooks"])] for e in events_of(app, hook)}
 
 
 def _label(h: dict) -> str:
@@ -217,8 +239,8 @@ def state(core: Core) -> list[dict]:
         if data.get("disableAllHooks"):
             problem = "This file switches all hooks off (disableAllHooks), so none of these run"
         ours = []
-        for hook, events in EVENTS.items():
-            have = _ours(data, hook)
+        for hook in EVENTS:
+            have, events = _ours(app, data, hook), events_of(app, hook)
             installed = any(have.values())
             ours.append({"id": hook, "events": list(events), "installed": installed,
                          "outdated": installed and have != entries(app, hook),
@@ -235,9 +257,26 @@ def state(core: Core) -> list[dict]:
     return out
 
 
+def program() -> str:
+    """What each hook starts, in one line."""
+    return _line(command())
+
+
+def current(app: str, hook: str) -> bool:
+    """Whether the hook is in the app's settings as it should be. An error if they can't be edited."""
+    return _ours(app, _readable(app), hook) == entries(app, hook)
+
+
+def _readable(app: str) -> dict:
+    try:
+        return _read(app)[1]
+    except (OSError, ValueError) as exc:
+        raise CoreError(f"{APPS[app]}'s settings were left alone, because {file_of(app)} can't be edited safely: {exc}") from None
+
+
 def shows_messages(app: str) -> bool:
     try:
-        return any(_ours(_read(app)[1], "messages").values())
+        return any(_ours(app, _read(app)[1], "messages").values())
     except (OSError, ValueError):
         return False
 
@@ -249,7 +288,7 @@ def _known(app, hook) -> None:
 
 def preview(app: str, hook: str) -> dict:
     _known(app, hook)
-    return {"file": str(file_of(app)), "entry": json.dumps(entries(app, hook), indent=2, ensure_ascii=False)}
+    return {"file": str(file_of(app)), "entry": json.dumps(_plainly(app, {"hooks": entries(app, hook)})["hooks"], indent=2, ensure_ascii=False)}
 
 
 def change(core: Core, actor: str, app, hook, on) -> dict:
@@ -257,16 +296,13 @@ def change(core: Core, actor: str, app, hook, on) -> dict:
     if not isinstance(on, bool):
         raise CoreError("on must be true or false")
     core.withdraw(_asked.pop((app, hook), ""))
-    try:
-        _read(app)  # find out now, not after the owner approved
-    except (OSError, ValueError) as exc:
-        raise CoreError(f"{APPS[app]}'s settings were left alone, because {file_of(app)} can't be edited safely: {exc}") from None
+    _readable(app)  # find out now, not after the owner approved
 
     def holding() -> dict:
         return {k: v for k, v in policy.load_policy()["hub"]["windows"][app].items() if v != "allow"}
 
     holds = holding()
-    if not on and not (hook == "check" and holds and any(_ours(_read(app)[1], hook).values())):
+    if not on and not (hook == "check" and holds and any(_ours(app, _read(app)[1], hook).values())):
         _write(app, hook, False)
         core.notify()
         return {"status": "done"}

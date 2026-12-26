@@ -42,6 +42,7 @@ class Core:
         self.lock = threading.RLock()
         self._info: dict[str, dict] = {}
         self._outcomes: dict[str, str] = {}
+        self._failures: dict[str, str] = {}  # why an approved one could not be done
         self._stop_hooks: list[Callable[[], Any]] = []
         self._listeners: list[Callable[[], Any]] = []
         self.state_parts: dict[str, Callable[[], Any]] = {}  # hub, remote and screen add theirs
@@ -98,12 +99,15 @@ class Core:
                 failed, outcome = exc, "voided"
         self._outcomes[rid] = outcome
         while len(self._outcomes) > KEEP_OUTCOMES:
-            self._outcomes.pop(next(iter(self._outcomes)))
+            self._failures.pop(old := next(iter(self._outcomes)), None)
+            self._outcomes.pop(old)
         audit.record(info["actor"], info["kind"], outcome, info["target"],
                      {"folder": info["project"]} if info["kind"] == "window_tool" else None, request=rid, target=info["target"])
         if failed:
-            raise failed if isinstance(failed, CoreError) else CoreError(
-                f"That was approved, but it could not be done ({type(failed).__name__}). Try again")
+            if not isinstance(failed, CoreError):
+                failed = CoreError(f"That was approved, but it could not be done ({type(failed).__name__}). Try again")
+            self._failures[rid] = str(failed)
+            raise failed
 
     def _sweep(self) -> None:
         live = {r.id for r in self._store.waiting()}
@@ -140,6 +144,9 @@ class Core:
         with self.lock:
             self._sweep()
             return "awaiting_approval" if rid in self._info else self._outcomes.get(rid)
+
+    def failure(self, rid: str) -> Optional[str]:
+        return self._failures.get(rid)
 
     def resolve(self, rid: str, device_id: str, decision: str, signature: str) -> dict:
         with self.lock:
@@ -220,9 +227,9 @@ class Core:
         """One operation, or ``{"changes": [...]}``: all or nothing, with one approval.
 
         ``first`` runs once it is approved, just before it is saved, and may raise to refuse.
-        ``note`` is what else the owner should know before signing."""
+        ``note`` is what else the owner signs, such as a file that ``first`` edits. With one, it always asks."""
         ops = body["changes"] if set(body) == {"changes"} else [body]
-        if not isinstance(ops, list) or not 1 <= len(ops) <= MAX_CHANGES:
+        if not isinstance(ops, list) or not (0 if note else 1) <= len(ops) <= MAX_CHANGES:
             raise CoreError(f"changes is a list of 1 to {MAX_CHANGES} operations")
         with self.lock:
             if policy.forced():  # nothing may be built on a file that can't be read
@@ -236,7 +243,7 @@ class Core:
             except ValueError as exc:
                 raise CoreError(str(exc)) from None
             what = str(ops[0]["op"]) if len(ops) == 1 else f"{len(ops)} changes"
-            if not loosens:
+            if not loosens and not note:
                 first()
                 undone = [rid for rid, i in self._info.items() if i["ops"] and self._undone(i["ops"], ops)]
                 policy.save_policy(new)
@@ -266,7 +273,7 @@ class Core:
                 shown["op"] = what
             try:
                 rid = self.request(kind="change", actor=actor, target=what, ttl=CHANGE_TTL,
-                                   limits={"changes": len(loosens)},
+                                   limits={"changes": len(loosens) or len(note.splitlines())},
                                    message="\n".join([*loosens, *([note] if note else [])]), on_done=done, still=still, shown=shown, ops=ops)
             except ApprovalError as exc:
                 raise CoreError(str(exc)) from None

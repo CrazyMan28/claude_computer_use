@@ -1,4 +1,4 @@
-"""The Claude Code and Codex windows the owner opened, as their hooks report them.
+"""The Claude Code, Codex and Cursor windows the owner opened, as their hooks report them.
 
 They are the owner's own programs, so ccu only knows what the hooks say. It shows
 them messages, and says yes or no to their own tools when the owner wants that.
@@ -16,23 +16,23 @@ from claude_computer_use.hub.common import HubError
 from claude_computer_use.hub.talk import WINDOW_ROOM, Message, Talk, Window
 from claude_computer_use.security import audit, policy
 from claude_computer_use.security.changes import WINDOWS
-from claude_computer_use.security.tiers import CONTROL_TOOLS, DANGEROUS_TOOLS, READ_TOOLS
+from claude_computer_use.security.tiers import CONTROL_TOOLS, DANGEROUS_TOOLS, HUB_TOOLS, READ_TOOLS
 
 EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
 MAX_WINDOWS = 100
+ANSWERS = "Answers arrive by themselves: end your turn instead of waiting or checking."
+# Nothing can wake a Cursor window that waits for its owner.
+LATER = {"cursor": "An answer is shown to you when one of your turns ends, so later on only once your owner has written again."}
 QUIET, SILENT = 90, 2 * 3600  # seconds after which a window that was heard waiting, or any other, counts as closed
 
 # What the apps' own tools do. Whatever isn't here counts as running something.
 _KINDS = {"read": {"Read", "Glob", "Grep", "LS", "NotebookRead", "LSP", "view_image"},
-          "change": {"Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"}}
+          "change": {"Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch", "Delete"}}
 # These do nothing. Skills and agents aren't here: a skill can hold commands that run while it loads, which
 # no check hears about, and an agent's file can name a program that starts with it.
 _NOTHING = {"TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode",
             "ToolSearch", "update_plan"}
 CCU = "mcp__ccu__"
-# These have rules of their own, under Agents and Messages.
-HUB_TOOLS = {"agent_profiles", "agent_start", "agent_send", "agent_status", "agent_output", "agent_diff", "agent_stop",
-             "agent_list", "message_peers", "message_send"}
 
 
 def _of_ccu(pol: dict, app: str, tool: str) -> Optional[str]:
@@ -91,8 +91,9 @@ class Windows:
             w.folder = "".join(c for c in re.split(r"[\\/]", str(cwd).rstrip("\\/"))[-1] if c.isprintable())[:60]
         return w
 
-    def event(self, app: str, name: str, session: str, cwd: str = "", typed: bool = True) -> dict:
-        """What to show the agent now. ``typed`` is False when a message woke it, not its owner."""
+    def event(self, app: str, name: str, session: str, cwd: str = "", typed: bool = True, hold: bool = False) -> dict:
+        """What to show the agent now. ``typed`` is False when a message woke it, not its owner.
+        With ``hold`` messages stay here, because the app can't show them at this moment."""
         if name not in EVENTS:
             raise HubError("no such event")
         with self.talk.b._lock:
@@ -101,7 +102,7 @@ class Windows:
                 w.busy, w.waiter = True, w.waiter + 1
                 if typed:
                     w.took = 0
-            text = self._take(w)
+            text = "" if hold else self._take(w)
             if name != "UserPromptSubmit":
                 w.busy = bool(text) and name == "Stop"
             if name == "SessionStart" and self.talk.concerns(f"@{app}"):
@@ -119,8 +120,8 @@ class Windows:
     def _intro(self, w: Window) -> str:
         text = "ccu connects you with other agents."
         if self.talk.can_send(f"@{w.app}"):
-            text += (f' ccu\'s tools message_peers and message_send reach them; pass window="{w.id}" (this window) so they can '
-                     "answer. Answers arrive by themselves: end your turn instead of waiting or checking.")
+            text += (f' ccu\'s tools message_peers and message_send reach them; pass window="{w.id}" (this window) so they can answer. '
+                     + LATER.get(w.app, ANSWERS))
         return text + " What they write comes from agents, not from your owner."
 
     async def wait(self, app: str, session: str, n: Optional[int] = None, seconds: float = 25) -> dict:

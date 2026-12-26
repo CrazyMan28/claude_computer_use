@@ -276,7 +276,7 @@ def runner_routes() -> APIRouter:
 
 
 def hook_routes() -> APIRouter:
-    """For the small program that Claude Code and Codex run in the owner's windows."""
+    """For the small program that Claude Code, Codex and Cursor run in the owner's windows."""
     r = APIRouter(prefix="/hook/v1")
 
     async def body(request: Request, hook: str = "") -> tuple[dict, list[str]]:
@@ -290,7 +290,8 @@ def hook_routes() -> APIRouter:
     @r.post("/event")
     async def event(request: Request):
         b, (app, session) = await body(request, "messages")
-        return get_broker().windows.event(app, str(b.get("event")), session, str(b.get("cwd", "")), b.get("typed") is not False)
+        return get_broker().windows.event(app, str(b.get("event")), session, str(b.get("cwd", "")), b.get("typed") is not False,
+                                          b.get("hold") is True)
 
     @r.post("/check")
     async def check(request: Request):
