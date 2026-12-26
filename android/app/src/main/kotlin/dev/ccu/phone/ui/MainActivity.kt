@@ -6,6 +6,8 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,17 +20,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -38,6 +39,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -82,19 +87,29 @@ class MainActivity : SecureActivity(ignoreCovered = false) {
             Welcome { open(PairActivity::class.java) }
             return
         }
-        val edges = WindowInsets.safeDrawing.union(WindowInsets.ime)
-        // Below the page is the colour of its own bottom bar, so the two look like one.
-        Column(Modifier.fillMaxSize().background(palette.side).windowInsetsPadding(edges.only(WindowInsetsSides.Bottom))
-            .background(palette.wall).windowInsetsPadding(edges.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
-            ComputerBar(active.label, status) { open(ComputersActivity::class.java) }
-            if (WebUi.supported()) key(active.key) { Web(app, active, status) } else OldWebView()
+        // The page goes down to the edge of the screen and keeps its own buttons above the system's bar.
+        // So its bottom bar and what slides up over it end where the screen ends. Only the keyboard makes it shorter.
+        var web by remember { mutableStateOf<WebUi?>(null) }
+        var dim by remember { mutableStateOf(false) }
+        val dark by animateColorAsState(if (dim) SCRIM else Color.Transparent, tween(200), label = "dim")
+        Column(Modifier.fillMaxSize().background(palette.wall).windowInsetsPadding(WindowInsets.ime)
+            .drawWithContent { drawContent(); drawRect(dark, size = Size(size.width, size.height - (web?.height ?: 0))) }
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+            // What a press next to a panel does: it closes the panel.
+            ComputerBar(active.label, status) { if (dim && web?.canGoBack() == true) web?.goBack() else open(ComputersActivity::class.java) }
+            if (WebUi.supported()) key(active.key) {
+                Web(app, active, status, web, made = { web = it; dim = false }, gone = { if (web === it) { web = null; dim = false } }) { runOnUiThread { dim = it } }
+            } else OldWebView()
         }
     }
 
     @Composable
-    private fun Web(app: CcuApp, computer: Computer, status: Link.Status) {
+    private fun Web(app: CcuApp, computer: Computer, status: Link.Status, web: WebUi?,
+                    made: (WebUi) -> Unit, gone: (WebUi) -> Unit, dim: (Boolean) -> Unit) {
         var crashes by remember { mutableIntStateOf(0) }
-        var web by remember { mutableStateOf<WebUi?>(null) }
+        val covered = with(LocalDensity.current) {
+            (WindowInsets.navigationBars.getBottom(this) - WindowInsets.ime.getBottom(this)).coerceAtLeast(0) / density
+        }
         var canGoBack by remember { mutableStateOf(false) }
         BackHandler(canGoBack) { web?.goBack() }
         LaunchedEffect(web) { app.link.changes.collect { web?.send(mapOf("type" to "changed")) } }
@@ -106,13 +121,12 @@ class MainActivity : SecureActivity(ignoreCovered = false) {
         }
         key(crashes) {
             AndroidView({ context ->
-                WebUi(context, lifecycleScope, UiBridge(app.api(computer)::call, ::open, ::copy)) { crashes++ }.also { view ->
+                WebUi(context, lifecycleScope, UiBridge(app.api(computer)::call, ::open, ::copy, dim)) { crashes++ }.also { view ->
                     view.onHistory = { canGoBack = view.canGoBack() }
-                    web = view
+                    made(view)
                 }
-            }, Modifier.fillMaxSize(), onRelease = { if (web === it) web = null; it.destroy() })
+            }, Modifier.fillMaxSize(), update = { it.room = covered }, onRelease = { gone(it); it.destroy() })
         }
-        DisposableEffect(Unit) { onDispose { web = null } }
     }
 
     private fun open(screen: UiBridge.Screen) = runOnUiThread {
@@ -131,6 +145,9 @@ class MainActivity : SecureActivity(ignoreCovered = false) {
 
     private companion object {
         const val HOLD = "screen"
+
+        /** As dark as what lies behind a panel in the page (`.sheet::backdrop`). */
+        val SCRIM = Color(0x99080706)
     }
 }
 

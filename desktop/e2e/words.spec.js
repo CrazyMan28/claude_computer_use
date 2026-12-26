@@ -29,6 +29,7 @@ test('what the choice over everything leaves alone stands right under it, with i
     await choice(sheet(page), 'Allow').click();
     await settle(page, 'approved');
     await expect(rule(page, 'window:claude-code:run')).toContainText('Allow');
+    await expect(page.getByRole('dialog')).toHaveCount(0); // on the phone it goes back in the history, which would undo the next page
   }
   await open(page, 'agents/claude-code');
   await expect(main(page)).toContainText('Mixed now. Pressing one sets all 9 rules for messages and this computer');

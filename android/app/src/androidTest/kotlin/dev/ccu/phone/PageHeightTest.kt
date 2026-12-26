@@ -2,6 +2,7 @@ package dev.ccu.phone
 
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.webkit.WebView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -41,6 +42,26 @@ class PageHeightTest {
             }
             assertTrue("the page has a height", at.getDouble("page") > 300)
             assertEquals("the bar ends where the page ends", at.getDouble("page"), at.getDouble("bottom"), 1.0)
+        }
+    }
+
+    @Test fun thePageReachesTheEdgeAndKnowsHowMuchOfItIsCovered() {
+        ActivityScenario.launch(MainActivity::class.java).use { screen ->
+            val page = waitFor("the page") { find(screen) }
+            var edge = 0
+            var covered = 0f
+            screen.onActivity {
+                val at = IntArray(2).also(page::getLocationInWindow)
+                edge = it.window.decorView.height - at[1] - page.height
+                covered = it.window.decorView.rootWindowInsets.getInsets(WindowInsets.Type.systemBars()).bottom / it.resources.displayMetrics.density
+            }
+            assertEquals("nothing is left free under the page", 0, edge)
+            assertTrue("this system has a bar at the bottom", covered > 0)
+            val free = waitFor("the room for the system's bar") {
+                ask(page, """(() => { const a = document.querySelector('.dock a'); return a && getComputedStyle(document.documentElement).getPropertyValue('--room') &&
+                    { under: innerHeight - a.getBoundingClientRect().bottom } })()""")
+            }.getDouble("under")
+            assertTrue("the buttons ($free above the edge) are not under the system's bar ($covered)", free >= covered)
         }
     }
 

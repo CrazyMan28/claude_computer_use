@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.AssetManager
 import android.view.ViewGroup.LayoutParams
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.WindowInsets
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -14,6 +15,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.net.toUri
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebViewAssetLoader
@@ -61,6 +63,25 @@ class WebUi(context: Context, private val scope: CoroutineScope, private val bri
         loadUrl(PAGE)
     }
 
+    /** How much of the page the system's own bar at the bottom lies over, in the page's measure. The page keeps its buttons above that. */
+    var room = 0f
+        set(value) {
+            if (field == value) return
+            field = value
+            sayRoom()
+        }
+    private var said: Pair<JavaScriptReplyProxy, Float>? = null
+
+    private fun sayRoom() {
+        val now = (page ?: return) to room
+        if (now == said) return
+        said = now
+        send(mapOf("type" to "room", "bottom" to room.toDouble()))
+    }
+
+    /** The app makes room for the keyboard and says [room] itself. Some versions of WebView would do both once more. */
+    override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets = super.onApplyWindowInsets(WindowInsetsCompat.CONSUMED.toWindowInsets()!!)
+
     /** Tells the page that something happened. */
     fun send(event: Map<String, Any?>) {
         page?.postMessage(Json.write(mapOf("event" to event)))
@@ -70,6 +91,7 @@ class WebUi(context: Context, private val scope: CoroutineScope, private val bri
         WebViewCompat.addWebMessageListener(this, "ccuNative", setOf(ORIGIN)) { _, message, origin, mainFrame, reply ->
             if (mainFrame && origin == ORIGIN.toUri()) {
                 page = reply
+                sayRoom()
                 message.data?.let { text ->
                     scope.launch {
                         withContext(Dispatchers.Default) { bridge.handle(text) }?.let(reply::postMessage)
@@ -172,6 +194,7 @@ private const val HOST_SCRIPT = """
     openSignIn: () => send({ do: 'openSignIn' }),
     pair: () => send({ do: 'pair' }),
     copy: (text) => send({ do: 'copy', text: String(text) }),
+    dim: (on) => send({ do: 'dim', on: Boolean(on) }),
   }) });
 })();
 """

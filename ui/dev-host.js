@@ -199,7 +199,7 @@
   }
 
   const dev = window.ccuDev = {
-    opened: [], copied: [], saves: true, signIns: 0, paired: 0, calls: [], down: s === 'down' ? 'not_running' : null, install: q.get('install'), slowInstall: false, installError: null, installed: null,
+    opened: [], copied: [], dims: [], saves: true, signIns: 0, paired: 0, calls: [], down: s === 'down' ? 'not_running' : null, install: q.get('install'), slowInstall: false, installError: null, installed: null,
     signedIn: s === 'first' || s === 'empty' ? [] : ['claude', 'codex-1', 'codex-2', 'codex-3', 'codex-4', 'codex-5', 'codex-6'], folder: { path: 'C:\\code\\website', name: 'website', problem: null }, isolateError: null, slowIsolate: false, isolated: null, tailscale: true,
     /** Works before the page has asked, too. */
     finishInstall() { dev.slowInstall = false; dev.installed?.(); },
@@ -311,6 +311,6 @@
       return copy(await answer(method, path, body));
     },
     onEvent(fn) { listeners.push(fn); },
-    ...(platform === 'phone' && { openApproval(id) { dev.opened.push(id); }, openSignIn() { dev.signIns++; }, copy(text) { dev.copied.push(text); }, pair() { dev.paired++; } }),
+    ...(platform === 'phone' && { openApproval(id) { dev.opened.push(id); }, openSignIn() { dev.signIns++; }, copy(text) { dev.copied.push(text); }, pair() { dev.paired++; }, dim(on) { dev.dims.push(on); } }),
   };
 })();
