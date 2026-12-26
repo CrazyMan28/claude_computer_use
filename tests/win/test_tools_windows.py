@@ -11,6 +11,7 @@ import asyncio
 import json
 import random
 import types
+import uuid
 
 import pytest
 
@@ -576,3 +577,49 @@ def test_new_web_sheet_and_ocr_tools_registered():
     assert "ref" in tools["sheet_paste_table"].inputSchema["properties"]
     assert {"screen_ocr", "screen_find_text", "window_screenshot"} <= tw.READ_ONLY
     assert "click_text" not in tw.READ_ONLY
+
+
+# ------------------------------------------------------------------ virtual desktops
+
+@pytest.fixture
+def desktops(monkeypatch):
+    """The registry as Windows has it, with only what is put in here."""
+    values = {}
+
+    class Key:
+        def __init__(self, path):
+            self.path = path
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+    class Registry:
+        HKEY_CURRENT_USER = 1
+
+        @staticmethod
+        def OpenKey(_root, path):
+            return Key(path)
+
+        @staticmethod
+        def QueryValueEx(key, name):
+            if name not in values:
+                raise FileNotFoundError(2, "The system cannot find the file specified")
+            return values[name], 3
+
+    real = wp._mod
+    monkeypatch.setattr(wp, "_mod", lambda n: Registry if n == "winreg" else real(n))
+    return values
+
+
+def test_someone_who_never_made_a_second_desktop_has_one(desktops):
+    """Windows writes the list down only once there are two."""
+    assert [(w["num"], w["name"], w["focused"]) for w in wp.list_workspaces()["workspaces"]] == [(1, "Desktop 1", True)]
+
+
+def test_desktops_that_windows_wrote_down_are_listed(desktops):
+    a, b = uuid.uuid4(), uuid.uuid4()
+    desktops.update(VirtualDesktopIDs=a.bytes_le + b.bytes_le, CurrentVirtualDesktop=b.bytes_le)
+    assert [(w["num"], w["focused"]) for w in wp.list_workspaces()["workspaces"]] == [(1, False), (2, True)]

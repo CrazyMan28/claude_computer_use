@@ -510,12 +510,15 @@ def _guids(blob: bytes | None) -> list[str]:
 
 def _vd_state() -> tuple[list[dict], int]:
     winreg = _mod("winreg")
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _VD_KEY) as k:
-        ids = _guids(winreg.QueryValueEx(k, "VirtualDesktopIDs")[0])
-        try:
+    ids, cur = [], []
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _VD_KEY) as k:
+            ids = _guids(winreg.QueryValueEx(k, "VirtualDesktopIDs")[0])
             cur = _guids(winreg.QueryValueEx(k, "CurrentVirtualDesktop")[0])
-        except OSError:
-            cur = []
+    except FileNotFoundError:
+        pass
+    if not ids:  # Windows writes the list down only once there has been a second one
+        return [{"num": 1, "name": "Desktop 1", "id": None, "focused": True, "visible": True, "output": None}], 1
     if not cur:  # Windows 10 keeps it per logon session
         try:
             import ctypes
