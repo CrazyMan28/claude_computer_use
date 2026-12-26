@@ -32,7 +32,7 @@ const SENT = 'Sent to your phone. Approve it there.';
 function start(root, ccu) {
   const s = createStore(ccu), pages = PAGES[s.platform], first = Object.keys(pages)[0];
   const ui = { screen: first, id: null, part: null, way: 'sway', sheet: null, sel: null, minutes: 60, level: 'look', screenMinutes: 5, kept: [], news: '', fresh: new Set(), query: '', show: 'all', pair: null, codes: 0, patch: null, said: '', copied: null, pressing: null, shut: null, seen: null, updated: null, starting: null, install: null, installing: null, login: null, isolating: null, later: false, picked: null, folder: null };
-  let queued = false, theirs = false, opened = 0, ticks = 0, wish = null, unsay = null, drawn = null, known = null, hush = null, sentId = null, after = null, leaving = false, begun = false;
+  let queued = false, theirs = false, opened = 0, ticks = 0, wish = null, unsay = null, drawn = null, known = null, hush = null, sentId = null, after = null, leaving = false, begun = false, dimmed = false;
   const spots = new Map(); // how far each page was scrolled
   const holds = {};
   document.documentElement.classList.add(s.platform === 'phone' ? 'ph' : 'dk');
@@ -106,6 +106,7 @@ function start(root, ccu) {
       if (pairing) noteCode(c);
       cover(Boolean(s.state) && ((pairing && codeShows(c)) || forgeShows(c)));
       patch(root, shell(c));
+      if (c.phone && dimmed !== Boolean(ui.sheet)) ccu.dim(dimmed = Boolean(ui.sheet)); // the app's own line above the page goes dark with it
       if (was && moved(was)) hold(500);
       bounds();
       if (pairing && s.state && !c.offline && !document.hidden) keepCode(c);
@@ -215,6 +216,7 @@ function start(root, ccu) {
   s.watch(() => { begin(); draw(); });
   s.sent = (id) => { if (!c.phone && ui.screen !== 'setup') { sentId = id; c.say(SENT); } };
   s.listen();
+  ccu.onEvent((e) => { if (e?.type === 'room' && c.phone && e.bottom >= 0) { document.documentElement.style.setProperty('--room', `${e.bottom}px`); bounds(); } });
   ccu.onEvent((e) => { if (e?.type === 'changed' && !(ui.screen === 'activity' && ui.id)) load(); else if (e?.type === 'page' && e.name === 'waits') { if (ui.sheet?.kind === 'waits') return; if (c.waiting.length) c.open({ kind: 'waits', from: ui.sheet }); else if (!ui.sheet) location.hash = '#home'; } else if (e?.type === 'page' && /^[a-z]+$/.test(e.name)) location.hash = `#${e.name}`; });
   addEventListener('hashchange', () => route(false));
   // A row with a switch is easier to hit than the switch alone.
@@ -396,12 +398,13 @@ function shell(c) {
   if (c.ui.sheet && c.st && !over) queueMicrotask(() => c.close()); // what it was about is gone
   const stop = h('button', { class: c.phone ? 'ic' : 'nav stop', id: 'stop', key: 'stop', 'aria-label': c.phone ? 'Stop all' : 'Stop everything', on: { click: () => c.open({ kind: 'stop' }) } }, icon('stop'), h('span', {}, c.phone ? 'Stop all' : ['Stop', h('span', { class: 'rest' }, ' everything')]));
   const link = (href, key, words, here, extra, mark, within) => h('a', { href, class: c.phone ? null : 'nav', 'aria-current': here ? 'page' : within ? 'true' : null, key }, mark, h('span', {}, words), extra);
+  const back = t.back && h('a', { class: 'back', href: t.back[0], key: 'back' }, icon('back', true), t.back[1]);
   return [
     h('a', { class: 'skip', href: '#main', key: 'skip', on: { click: (e) => { e.preventDefault(); document.querySelector('main').focus(); } } }, 'Skip to content'),
     !c.phone && !wizard && h('div', { class: 'side', key: 'side' }, h('p', { class: 'brand' }, 'ccu'), h('nav', { 'aria-label': 'Pages' }, menu(c, link)), stop),
     h('main', { id: 'main', tabindex: '-1', class: [locked && 'halt', wizard && 'wiz'].filter(Boolean).join(' ') || null, key: `${screen}/${id || ''}/${part || ''}` },
-      !wizard && h('div', { class: 'top' }, t.back && h('a', { class: 'back', href: t.back[0], key: 'back' }, icon('back', true), t.back[1]),
-        h('header', { class: 'head' }, h('div', {}, h('h1', {}, t.name), t.about && h('p', {}, t.about)), c.phone && !locked && stop)),
+      !wizard && h('div', { class: 'top' }, back && (c.phone ? h('div', { class: 'line1', key: 'line1' }, back, !locked && stop) : back),
+        h('header', { class: 'head' }, h('div', {}, h('h1', {}, t.name), t.about && h('p', {}, t.about)), c.phone && !back && !locked && stop)),
       h('div', { class: `pg ${c.ui.way}` }, wizard ? h('div', { class: 'wbars', key: 'bars' }, bars(c)) : c.st && !(c.phone && c.offline) && (c.phone ? [problem(c), !locked && access(c)] : bars(c)), content(c))),
     wizard && h('div', { class: 'out', key: 'out' }, missing(c.st).length > 0 && btn('Do this later', () => { location.hash = '#home'; }), stop),
     c.phone && h('nav', { class: 'dock', 'aria-label': 'Pages', key: 'dock', 'data-at': screen }, menu(c, link)),

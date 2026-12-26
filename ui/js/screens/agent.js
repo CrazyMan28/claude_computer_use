@@ -17,8 +17,14 @@ export function about(c, id) {
   return [(c.phone || (!at.live && id !== 'grok' && !c.st.locked)) && `${at.words}.`, c.phone ? null : own(ABOUT, id) || (client?.loopback_only ? 'On this computer only, with a key of its own.' : 'With a key of its own, from this computer or another one.'), until].filter(Boolean).join(' ');
 }
 
-const ruleRow = (c, who, x) => row({ key: x.key, id: `r-${x.key}`, title: x.name || x.title, sub: x.why || (c.phone || (x.name && !x.room) ? null : x.about), room: c.phone ? null : x.room, on: () => c.open({ kind: 'rule', who, key: x.key }) }, val(x.mode, c.pending(x.key)));
-const rules = (c, who, id, title, first, list) => list.length > 0 && group(id, title, first, list.map((x) => ruleRow(c, who, x)));
+/** A message rule that is off does what it says in any case, so why it wouldn't count is of no use there. */
+const reason = (x) => (x.mode === 'off' && !x.key.startsWith('window:') ? '' : x.why);
+const ruleRow = (c, who, x, said) => row({ key: x.key, id: `r-${x.key}`, title: x.name || x.title, sub: (!said && reason(x)) || (c.phone || (x.name && !x.room) ? null : x.about), room: c.phone ? null : x.room, on: () => c.open({ kind: 'rule', who, key: x.key }) }, val(x.mode, c.pending(x.key)));
+/** On the phone, what is the same for all of them is said once, above them. */
+function rules(c, who, id, title, first, list) {
+  const why = c.phone && list.length > 1 && list.every((x) => reason(x) === reason(list[0])) && reason(list[0]);
+  return list.length > 0 && group(id, title, [first, why && h('p', { class: 'note', key: 'why' }, why.replace(/^It (doesn't|may)/, (_, x) => `They ${x === 'may' ? x : "don't"}`))], list.map((x) => ruleRow(c, who, x, Boolean(why))));
+}
 
 export default function agent(c) {
   const id = c.ui.id, s = c.st;
@@ -72,7 +78,7 @@ function access(c) {
 /** Connecting makes a key, so it waits for the phone. Forge's key is shown once, to paste. */
 function connect(c, x) {
   const key = `connect:${x.name}`, label = visible(x.label || x.name), p = c.pending(key), waits = Boolean(p || x.pending);
-  if (c.phone) return h('p', { class: 'lead', key: 'connect' }, 'Not connected. You can connect it on your computer. What you set here counts once it is.');
+  if (c.phone) return h('p', { class: 'lead', key: 'connect' }, 'You can connect it on your computer. What you set here counts once it is.');
   const go = async () => {
     if (p) return c.waits(key, p);
     const r = await c.s.ask(key, 'POST', '/v1/connect', { name: x.name });
@@ -84,7 +90,7 @@ function connect(c, x) {
 /** Claude Code is connected by `ccu setup`, which knows how. */
 function byHand(c, id) {
   const name = whoName(c.st, id);
-  if (c.phone) return h('p', { class: 'lead', key: 'connect' }, 'Not connected. Run "ccu setup" on your computer to connect it.');
+  if (c.phone) return h('p', { class: 'lead', key: 'connect' }, 'Run "ccu setup" on your computer to connect it.');
   return group('connect', `Connect ${name}`, `Then ${name} can ask ccu before it messages others.`, row({ key: 'how', title: 'Run one command', sub: 'ccu setup', on: () => c.open({ kind: 'command', title: `Connect ${name}`, words: 'Open a terminal and run this. It keeps your settings.', command: 'ccu setup' }) }));
 }
 function key(c, id, app) {
@@ -139,7 +145,7 @@ function moreRow(c, id) {
   const { windows, background } = moreRules(c.st, id), list = [...windows, ...background], held = key(c, id, c.st.connect.find((x) => x.name === id));
   if (!list.length && !held && !foreign(c, id).length) return null;
   const what = [background.length && 'background messages', held && 'its connection'].filter(Boolean).join(' and '), all0 = level(c.st, id) && list.length > 0;
-  return h('div', { class: 'rows', key: 'more' }, row({ key: 'more', id: 'more', title: moreName(c.st, id), sub: [what && (windows.length ? `Also ${what}` : Cap(what)), all0 && 'The choice above leaves these alone'].filter(Boolean).join('. ') || 'Hooks from other tools', href: `#agents/${enc(id)}/more` }, list.length > 0 && val(together(list))));
+  return h('div', { class: 'rows', key: 'more' }, row({ key: 'more', id: 'more', title: moreName(c.st, id), sub: [what && (windows.length ? `Also ${what}` : Cap(what)), all0 && 'The choice above leaves these alone'].filter(Boolean).join('. ') || (windows.length ? 'What it may do with its own tools' : 'Hooks from other tools'), href: `#agents/${enc(id)}/more` }, list.length > 0 && val(together(list))));
 }
 
 /** What most people never change. */

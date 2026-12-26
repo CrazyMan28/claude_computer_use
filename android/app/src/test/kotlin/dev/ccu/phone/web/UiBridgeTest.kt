@@ -14,7 +14,8 @@ class UiBridgeTest {
     private val opened = ArrayList<UiBridge.Screen>()
     private var answer: () -> Reply = { Reply(200, """{"ok":true,"t":1790000000.5}""") }
     private val copied = ArrayList<String>()
-    private val bridge = UiBridge({ m, p, b -> calls += listOf(m, p, b); answer() }, { opened += it }, { copied += it })
+    private val dims = ArrayList<Boolean>()
+    private val bridge = UiBridge({ m, p, b -> calls += listOf(m, p, b); answer() }, { opened += it }, { copied += it }, { dims += it })
 
     private fun send(vararg m: Pair<String, Any?>) = runBlocking { bridge.handle(Json.write(mapOf(*m))) }?.let { Json.parse(it) as Map<*, *> }
     private fun call(method: String, path: String, body: Any? = null) = send("do" to "call", "id" to 7, "method" to method, "path" to path, "body" to body)!!
@@ -57,6 +58,11 @@ class UiBridgeTest {
     @Test fun `an unreadable answer has no body`() {
         answer = { Reply(500, "<html>") }
         assertEquals(mapOf("id" to 7L, "status" to 500L, "body" to null), call("GET", "/v1/state"))
+    }
+
+    @Test fun `darkens the line above the page, and takes nothing but yes and no for it`() {
+        for (on in listOf(true, "yes", 1, null, false)) assertNull(send("do" to "dim", "on" to on))
+        assertEquals(listOf(true, false), dims)
     }
 
     @Test fun `opens native screens by id only`() {

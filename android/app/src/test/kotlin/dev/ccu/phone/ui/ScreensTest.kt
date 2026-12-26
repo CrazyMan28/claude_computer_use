@@ -392,6 +392,10 @@ class ScreensTest {
         compose.onNodeWithText("{\"other\":\"Someone else\"}").assertExists()
         r = request(limits = mapOf("changes" to 3))
         compose.onNodeWithText("Changes").assertExists()
+        r = request(limits = mapOf("tests" to emptyList<String>()))
+        compose.onNodeWithText("none").assertExists()
+        r = request(limits = mapOf("tests" to listOf("npm test")))
+        compose.onNodeWithText("[\"npm test\"]").assertExists()
     }
 
     @Test fun `a new phone is compared by its check code`() {

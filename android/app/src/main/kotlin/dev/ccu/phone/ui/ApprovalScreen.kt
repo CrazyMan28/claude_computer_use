@@ -223,7 +223,7 @@ private fun Facts(r: ApprovalRequest, computer: String) = Column(verticalArrange
     Fact("Computer", computer)
 }
 
-private fun shown(limit: Any?): String = limit as? String ?: Json.write(limit)
+private fun shown(limit: Any?): String = if (limit == emptyList<Any?>()) "none" else limit as? String ?: Json.write(limit)
 
 @Composable
 private fun Message(r: ApprovalRequest) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
