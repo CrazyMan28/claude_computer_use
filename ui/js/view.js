@@ -147,9 +147,9 @@ function hookTitle(s, r, verb) {
 }
 /** What a window's own tools do, in the owner's words. The request itself has the exact command. */
 export const WINDOW_DOES = {
-  Bash: 'run a command', PowerShell: 'run a command', shell: 'run a command', exec_command: 'run a command',
+  Bash: 'run a command', PowerShell: 'run a command', shell: 'run a command', Shell: 'run a command', exec_command: 'run a command',
   Read: 'read files', Glob: 'read files', Grep: 'read files', LS: 'read files',
-  Edit: 'change files', MultiEdit: 'change files', Write: 'change files', NotebookEdit: 'change files', apply_patch: 'change files',
+  Edit: 'change files', MultiEdit: 'change files', Write: 'change files', NotebookEdit: 'change files', apply_patch: 'change files', Delete: 'delete a file',
   WebFetch: 'read a web page', WebSearch: 'search the web',
 };
 

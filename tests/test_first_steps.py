@@ -1,6 +1,8 @@
 """From a fresh install to the first message: what is still missing, and the few commands that do it."""
 
 import json
+import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -95,6 +97,29 @@ def next_step(capsys):
     return out
 
 
+def used(at, *folders):
+    """Claude Code's own list of projects, the last one used first."""
+    (at / "projects").mkdir(parents=True)
+    (at / ".claude.json").write_text(json.dumps({"projects": {str(f).replace("\\", "/"): {} for f in folders}}))
+    for age, f in enumerate(folders):
+        seen = at / "projects" / re.sub("[^a-zA-Z0-9]", "-", str(f))
+        seen.mkdir()
+        os.utime(seen, (1e9 - age, 1e9 - age))
+
+
+def test_the_projects_claude_code_was_last_used_in_are_offered_if_agents_can_work_there(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    assert steps.projects() == []
+    (tmp_path / "new" / ".claude" / "worktrees").mkdir(parents=True)
+    copy = project(tmp_path / "new" / ".claude" / "worktrees", "copy")
+    new, old = project(tmp_path / "new", "shop"), project(tmp_path, "old")
+    used(tmp_path / "cc", copy, new, tmp_path / "gone", project(tmp_path, "empty", commit=False), old)
+    assert steps.projects() == [str(new), str(old)] and steps.projects(1) == [str(new)]
+    for broken in ("{", "[]", '{"projects": []}', '{"projects": {"a\\u0000b": {}}}'):
+        (tmp_path / "cc" / ".claude.json").write_text(broken)
+        assert steps.projects() == []
+
+
 def test_doctor_ends_with_the_one_thing_to_do_next(core, capsys, monkeypatch, tmp_path):  # noqa: F811
     service.get_broker()
     monkeypatch.setattr(listeners, "tailscale_exe", lambda: None)
@@ -110,8 +135,11 @@ def test_doctor_ends_with_the_one_thing_to_do_next(core, capsys, monkeypatch, tm
     monkeypatch.setattr(connect, "found", lambda: {"codex": True, "cursor": True, "forge": False})
     out = next_step(capsys)
     assert "Claude Code, Codex, Cursor." in out and "`ccu connect codex cursor --folder FOLDER --messages ask`" in out
+    assert "Folders" not in out
     monkeypatch.setattr(connect, "found", lambda: {"codex": False, "cursor": False, "forge": False})
-    assert "`ccu connect claude --folder" in next_step(capsys)
+    monkeypatch.setattr(steps, "projects", lambda: ["/code/shop", "/code/blog"])
+    out = next_step(capsys)
+    assert "`ccu connect claude --folder" in out and "\nFolders that work, the last used first: /code/shop, /code/blog" in out
     edit("hub", enabled=True)
     edit("agent_set", "codex-1", kind="codex", enabled=True)
     edit("project_set", "site", path=str(tmp_path), enabled=True)

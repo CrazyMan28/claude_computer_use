@@ -2,7 +2,7 @@
 // computer, its hooks, its connection and the ones ccu starts.
 
 import { h } from '../dom.js';
-import { agentsOf, callers, connection, hooksOff, hookView, kindsToAdd, KINDS, level, levelOps, moreName, moreRules, rulesOf, together, toSignIn, TRUST } from '../rules.js';
+import { agentsOf, callers, connection, hooksOff, hookView, kindsToAdd, KINDS, level, levelOps, moreName, moreRules, OPEN, rulesOf, together, toSignIn, TRUST } from '../rules.js';
 import { ago, clock, Cap, enc, nameOf, own, timeLeft, toSeconds, visible, whoName } from '../view.js';
 import { btn, choices, group, note, row, sure, switchRow, text, toggle, val, waitWords } from '../parts.js';
 import { showHook, startAgent } from '../sheets.js';
@@ -33,7 +33,7 @@ export default function agent(c) {
   const here = [rules(c, id, 'here', c.phone ? 'On your computer' : 'On this computer', grok && "With its own key from this computer, also while it can't come in from the internet.", computer),
     !s.hub ? group('messages', 'Messages', OLD) : rules(c, id, 'messages', 'Agents it may message', grok ? 'You approve each message, because it comes in from the internet.' : 'ccu starts them when a message comes in.', messages.filter((x) => !x.key.startsWith('talk:'))) || group('messages', 'Agents it may message', 'There is no agent to message yet.'),
     rules(c, id, 'windows', 'Open windows it may message', c.phone && 'The message shows up in the window you have open.', messages.filter((x) => x.key.startsWith('talk:')))];
-  const alone = !grok && !app && !own(s.clients, id) && ['claude-code', 'codex'].includes(id);
+  const alone = !grok && !app && !own(s.clients, id) && OPEN.includes(id);
   const main = grok ? access(c) : alone ? byHand(c, id) : app && !app.connected ? connect(c, app) : all(c, id);
   if (c.phone) return [main, moreRow(c, id), here];
   return h('div', { class: 'cols' }, h('div', { class: 'cl' }, main, moreRow(c, id), hooks(c, id), messaged(c, id)), h('div', { class: 'cl' }, here));
@@ -109,7 +109,7 @@ function key(c, id, app) {
 const DOES = { check: 'Asks ccu before it uses a tool of its own', messages: 'Shows messages from other agents in the window' };
 function hooks(c, id) {
   const s = c.st, name = whoName(s, id), app = s.hooks?.find((x) => x.app === id), open = s.windows.filter((w) => w.app === id);
-  if (!['claude-code', 'codex'].includes(id)) return null;
+  if (!OPEN.includes(id)) return null;
   if (!app) return group('hooks', `In the ${name} windows you open`, OLD);
   const shut = Boolean(app.problem) && !hooksOff(app);
   return group('hooks', `In the ${name} windows you open`, app.problem && h('p', { class: 'note bad', key: 'problem' }, text(app.problem), shut && '. Until that is fixed, nothing in it can be changed here.'),

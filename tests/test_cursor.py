@@ -247,6 +247,9 @@ def test_the_phone_is_asked_with_what_the_tool_would_do(run, monkeypatch):
     monkeypatch.setattr(Core, "ask", ask)
     assert run("preToolUse", tool_name="Shell", tool_input={"command": "rm x"}) == {"permission": "allow"}
     assert asked == [("cursor", "Shell", {"command": "rm x"})]
+    asked.clear()  # and whose tool it is, in letters that can't look like something else
+    run("preToolUse", tool_name="MCP:deploy", tool_input={"to": "live"}, mcp_server_name="my shop\u202e")
+    assert asked == [("cursor", "mcp__my_shop___deploy", {"to": "live"})]
 
 
 def test_without_ccu_only_what_is_always_allowed_goes_on(run):

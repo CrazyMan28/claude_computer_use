@@ -34,13 +34,14 @@
       projects: { 'music-app': { path: 'C:\\code\\music-app', tests: ['npm test'], enabled: true }, website: { path: 'C:\\code\\website', tests: ['npm run build', 'npm test'], enabled: true }, 'photo-import': { path: 'C:\\code\\photo-import', tests: [], enabled: false } },
       pairs: { 'grok>claude': 'ask', 'grok>codex-2': 'ask', 'claude-code>codex-1': 'allow', 'claude-code>codex-2': 'ask', 'claude-code>forge': 'ask', 'codex>claude': 'ask' },
       talk: { 'claude>codex-1': 'allow', 'codex-1>claude': 'ask', '@grok>@claude-code': 'ask', '@claude-code>@codex': 'allow' },
-      windows: { 'claude-code': { read: 'allow', change: 'allow', run: 'ask' }, codex: { read: 'allow', change: 'allow', run: 'allow' } },
+      windows: { 'claude-code': { read: 'allow', change: 'allow', run: 'ask' }, codex: { read: 'allow', change: 'allow', run: 'allow' }, cursor: { read: 'allow', change: 'allow', run: 'allow' } },
       limits: { runs: 2, minutes: 30, messages: 20 },
     },
     windows: [{ id: 'win_a', app: 'claude-code', folder: 'music-app', busy: true, seen: now - 20, waiting: 1 }, { id: 'win_b', app: 'codex', folder: 'website', busy: false, seen: now - 500, waiting: 0 }],
     hooks: [
       { app: 'claude-code', label: 'Claude Code', found: true, file: 'C:\\Users\\you\\.claude\\settings.json', problem: null, ours: [hook('check', true, now - 120), hook('messages', true, now - 1140)], others: [{ name: 'format.js', events: ['PostToolUse'] }, { name: 'notes.py', events: ['SessionStart'] }] },
       { app: 'codex', label: 'Codex', found: true, file: 'C:\\Users\\you\\.codex\\hooks.json', problem: null, ours: [hook('check', true, now - 80000), hook('messages', false)], others: [{ name: 'chime.sh', events: ['Stop'] }] },
+      { app: 'cursor', label: 'Cursor', found: false, file: 'C:\\Users\\you\\.cursor\\hooks.json', problem: null, ours: [hook('check', false), hook('messages', false)], others: [] },
     ],
     runs: [
       { id: 'run_live', caller: 'grok', target: 'claude', project: 'music-app', status: 'working', started: now - 1140, ends: now + 655, last: 'Reading the tests for queue.ts', changes: 0, messages: 2 },
@@ -48,7 +49,7 @@
       { id: 'run_no', caller: 'grok', target: 'claude', project: 'music-app', status: 'denied', started: null, ends: null, last: '', why: 'not approved (denied)', changes: 0, messages: 0 },
       { id: 'run_fail', caller: 'grok', target: 'claude', project: 'music-app', status: 'failed', started: now - 90000, ends: now - 88200, last: '', why: 'It ran out of time', changes: 0, messages: 0 },
     ],
-    connect: [{ name: 'codex', label: 'Codex', found: true, connected: true, pending: false }, { name: 'forge', label: 'Forge', found: true, connected: false, pending: false }],
+    connect: [{ name: 'codex', label: 'Codex', found: true, connected: true, pending: false }, { name: 'cursor', label: 'Cursor', found: false, connected: false, pending: false }, { name: 'forge', label: 'Forge', found: true, connected: false, pending: false }],
     remote: { on: true, until: now + 9230, url: address, pairing_until: null, connected: true, blocked: null, problem: null }, screen: { on: false, level: null, until: null, blocked: null, problem: null },
   };
   let output = [
@@ -95,6 +96,11 @@
   if (s === 'flood') state.remote.problem = "Many wrong requests are coming from the internet. Nothing got in. Shut Grok bot out if you don't need it now";
   if (s === 'problem') state.remote.problem = 'Closed for safety: An old Grok sign-in token was used again';
   if (s === 'on') { state.screen = { on: true, level: 'control', until: now + 400, blocked: null }; state.hub.isolated = false; state.hub.reduced_protection = true; }
+  if (s === 'cursor') {
+    Object.assign(state.connect[1], { found: true, connected: true }); Object.assign(state.hooks[2], { found: true, ours: [hook('check', true, now - 60), hook('messages', true, now - 300)], others: [{ name: 'guard.js', events: ['beforeMCPExecution'] }] });
+    state.clients.cursor = { ...copy(state.clients.codex), tiers: { read: 'deny', control: 'deny', dangerous: 'deny' } }; Object.assign(state.hub.windows.cursor, { change: 'ask', run: 'ask' });
+    Object.assign(state.hub.talk, { '@claude-code>@cursor': 'ask', '@cursor>@claude-code': 'ask' }); state.windows.push({ id: 'win_c', app: 'cursor', folder: 'website', busy: false, seen: now - 30, waiting: 1 });
+  }
   if (s === 'hookbad') state.hooks[1].ours[0].outdated = true;
   if (s === 'hookodd') { Object.assign(state.hooks[0], { problem: "ccu can't read this file: not valid JSON (line 12)", ours: [hook('check', false), hook('messages', false)], others: [] }); state.hooks[1].ours = [hook('check', true), hook('messages', true)]; }
   if (s === 'hookoff') state.hooks[0].problem = 'This file switches all hooks off (disableAllHooks), so none of these run';
@@ -163,7 +169,7 @@
       default: return null;
     }
   }
-  const names = { claude: 'Claude Code', 'claude-code': 'Claude Code', codex: 'Codex', forge: 'Forge', grok: 'Grok bot' }, app = (n) => names[n] || n;
+  const names = { claude: 'Claude Code', 'claude-code': 'Claude Code', codex: 'Codex', cursor: 'Cursor', forge: 'Forge', grok: 'Grok bot' }, app = (n) => names[n] || n;
   const labelled = (n) => { const label = state.hub.agents[n]?.label || n; return label === n ? n : `${label} [${n}]`; }, party = (n) => (n === '@grok' ? 'Grok bot' : n[0] === '@' ? `your ${app(n.slice(1))} windows` : labelled(n));
   const mode = (m, each = 'time') => (m === 'allow' ? ' WITHOUT asking you' : `, after you approve each ${each}`), first = (o) => Object.entries(o || {})[0] || [];
   const does = { read: 'look at your screen, windows and pages', control: 'click and type', dangerous: 'run programs, use the clipboard and write files' }, does2 = { read: 'read files', change: 'change files', run: 'run commands and do everything else' };

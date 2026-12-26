@@ -107,7 +107,7 @@ test('several changes at once, the clock and connecting others, as the apps expe
     const { body } = await call('GET', '/v1/state');
     test.skip(!('now' in body && 'connect' in body), "this server doesn't have them yet");
     expect(Math.abs(body.now - Date.now() / 1000)).toBeLessThan(5);
-    expect(body.connect.map((c) => c.name).sort()).toEqual(['codex', 'forge']);
+    expect(body.connect.map((c) => c.name).sort()).toEqual(['codex', 'cursor', 'forge']);
     for (const c of body.connect) expect(Object.keys(c).sort()).toEqual(['connected', 'found', 'label', 'name', 'pending']);
     const off = (name) => ({ op: 'agent_set', name, kind: 'codex', label: name, enabled: false });
     expect((await call('POST', '/v1/change', { changes: [off('codex-1'), off('codex-2')] })).body.status).toBe('done');
@@ -122,13 +122,13 @@ test('hooks, messages and rules for your own windows, as the pages expect them',
   await withServer(async ({ page, dir, call }) => {
     const { body } = await call('GET', '/v1/state');
     test.skip(!('hooks' in body), "this server doesn't have them yet");
-    expect(body.hooks.map((h) => h.app).sort()).toEqual(['claude-code', 'codex']);
+    expect(body.hooks.map((h) => h.app).sort()).toEqual(['claude-code', 'codex', 'cursor']);
     for (const h of body.hooks) {
       expect(h.file.startsWith(dir), 'only the throwaway home').toBe(true);
       expect(h.ours.map((o) => [o.id, o.installed])).toEqual([['check', false], ['messages', false]]);
       for (const id of ['check', 'messages']) expect((await call('GET', `/v1/hooks/${h.app}/${id}`)).body).toMatchObject({ file: h.file, entry: expect.stringContaining('hook') });
     }
-    expect(Object.keys(body.hub.windows).sort()).toEqual(['claude-code', 'codex']);
+    expect(Object.keys(body.hub.windows).sort()).toEqual(['claude-code', 'codex', 'cursor']);
     expect(body.hub.talk).toEqual({});
     expect(body.hub.limits.messages).toBeGreaterThan(0);
 
