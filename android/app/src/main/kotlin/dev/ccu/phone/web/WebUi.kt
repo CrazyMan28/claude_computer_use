@@ -3,6 +3,8 @@ package dev.ccu.phone.web
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.AssetManager
+import android.view.ViewGroup.LayoutParams
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -37,6 +39,8 @@ class WebUi(context: Context, private val scope: CoroutineScope, private val bri
     var onHistory: () -> Unit = {}
 
     init {
+        // Or a web view tells its page that the screen is 0 high, and the bottom bar ends up right under the text.
+        layoutParams = LayoutParams(MATCH_PARENT, MATCH_PARENT)
         setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         @SuppressLint("SetJavaScriptEnabled") // our own page, and the bridge can't sign
         settings.javaScriptEnabled = true
