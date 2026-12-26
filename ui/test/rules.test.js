@@ -10,13 +10,27 @@ test('callers: the four known ones in order, then others, then whoever still has
   const s = state();
   assert.deepEqual(r.callers(s), ['grok', 'claude-code', 'codex', 'forge']);
   s.clients.cursor = { enabled: true }; s.hub.pairs['old>claude'] = 'ask'; s.hub.pairs['gone>claude'] = 'off';
-  assert.deepEqual(r.callers(s), ['grok', 'claude-code', 'codex', 'forge', 'cursor', 'old']);
+  assert.deepEqual(r.callers(s), ['grok', 'claude-code', 'codex', 'cursor', 'forge', 'old']);
   assert.deepEqual(r.callers(normalize({})), ['grok']);
   // The hooks and rules of an app that is here can be set before it is connected.
   const app = (id, found, installed) => ({ app: id, found, ours: [{ id: 'check', installed }], others: [] });
   assert.deepEqual(r.callers(normalize({ hooks: [app('claude-code', true, false), app('codex', false, false)] })), ['grok', 'claude-code']);
   assert.deepEqual(r.callers(normalize({ hooks: [app('claude-code', false, false), app('codex', false, true)] })), ['grok', 'codex']);
+  // The server always lists Cursor. Someone who doesn't have it doesn't get a row for it.
+  const cursor = (more) => r.callers(normalize({ connect: [{ name: 'cursor', label: 'Cursor', found: false, connected: false, ...more }] }));
+  assert.deepEqual([cursor(), cursor({ found: true }), cursor({ connected: true })], [['grok'], ['grok', 'cursor'], ['grok', 'cursor']]);
   assert.deepEqual(r.targets(s), ['claude', 'codex-1', 'forge']);
+});
+
+test('Cursor has rules for its windows only where Cursor is', () => {
+  const s = state(), hook = (id, installed) => ({ id, installed }), keys = (who) => r.rulesOf(s, who).messages.map((x) => x.key).filter((k) => k.includes('cursor'));
+  s.clients.cursor = { enabled: true, tiers: {}, tools: {} }; s.hub.windows.cursor = { read: 'allow', change: 'ask', run: 'ask' };
+  assert.deepEqual([keys('codex'), r.moreRules(s, 'cursor').windows.length], [[], 0]);
+  s.hooks.push({ app: 'cursor', label: 'Cursor', found: true, file: 'x', problem: null, ours: [hook('check', true), hook('messages', false)], others: [] });
+  assert.deepEqual(keys('codex'), ['talk:@codex>@cursor']);
+  assert.deepEqual(keys('cursor').filter((k) => k.startsWith('talk')), ['talk:@cursor>@claude-code', 'talk:@cursor>@codex', 'talk:@cursor>@cursor']);
+  assert.deepEqual(r.moreRules(s, 'cursor').windows.map((x) => x.mode), ['allow', 'ask', 'ask']);
+  assert.match(r.rulesOf(s, 'codex').messages.find((x) => x.key === 'talk:@codex>@cursor').why, /Incoming messages/); // that hook is missing
 });
 
 test('a pair is off unless the server says ask or allow', () => {

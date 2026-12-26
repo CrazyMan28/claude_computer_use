@@ -672,7 +672,7 @@ def cmd_doctor(args) -> int:
 
 def print_next() -> None:
     """The one thing to do next. Claude's skill goes by this line, so it names the command."""
-    from claude_computer_use.hub import connect
+    from claude_computer_use.hub import connect, steps as first
     from claude_computer_use.security import listeners
     from claude_computer_use.setup_tools import INSTALLS
 
@@ -701,6 +701,8 @@ def print_next() -> None:
                "Ask too whether they want to approve each message, and in which folder agents may work. "
                f"Then run `ccu connect {' '.join(n for n in ('codex', 'cursor') if here[n]) or 'claude'} --folder FOLDER --messages ask`. "
                "`ccu connect --help` says what else can be chosen. The owner approves all of it once on the phone.")
+        if there := first.projects():
+            say += f"\nFolders that work, the last used first: {', '.join(there)}"
     elif todo == "account":
         why = "ccu was updated, so the agents' account needs renewing" if _was_isolated() else \
             "give agents an account of their own, so they can't reach the owner's files"

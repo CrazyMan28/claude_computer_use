@@ -86,7 +86,8 @@ def _cursor_tool(event: str, data: dict) -> tuple[str, str] | None:
     at = {data[k] for k in ("url", "mcp_server_url") if data.get(k)}
     if second and at == {f"http://127.0.0.1:{int(config.saved()['port'])}/mcp"} and not data.get("command"):
         return f"mcp__ccu__{name}", "user"
-    return f"mcp__other__{name}", ""
+    server = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(data.get("mcp_server_name") or "other"))[:60]
+    return f"mcp__{server}__{name}", "project"  # so that it never counts as ccu's, whatever it is called
 
 
 def _cursor_check(event: str, data: dict, who: dict, post: Callable) -> dict:

@@ -8,15 +8,15 @@ object Names {
     private val KNOWN = mapOf(
         "grok" to "Grok bot", "claude" to "Claude Code", "claude-code" to "Claude Code", "codex" to "Codex", "forge" to "Forge", "cursor" to "Cursor",
         "desktop" to "This computer", "cli" to "The ccu command", "internet" to "Someone on the internet")
-    private val WINDOWS = mapOf("@claude-code" to "Claude Code window", "@codex" to "Codex window")
+    private val WINDOWS = mapOf("@claude-code" to "Claude Code window", "@codex" to "Codex window", "@cursor" to "Cursor window")
     private val HOOKS = mapOf("check" to "Permission check", "messages" to "Incoming messages")
 
     /** What a window's own tools do, after "wants to". Copied from ui/js/view.js; a test compares the two. */
     internal val WINDOW_DOES = mapOf(
-        "Bash" to "run a command", "PowerShell" to "run a command", "shell" to "run a command", "exec_command" to "run a command",
+        "Bash" to "run a command", "PowerShell" to "run a command", "shell" to "run a command", "Shell" to "run a command", "exec_command" to "run a command",
         "Read" to "read files", "Glob" to "read files", "Grep" to "read files", "LS" to "read files",
         "Edit" to "change files", "MultiEdit" to "change files", "Write" to "change files", "NotebookEdit" to "change files",
-        "apply_patch" to "change files", "WebFetch" to "read a web page", "WebSearch" to "search the web")
+        "apply_patch" to "change files", "Delete" to "delete a file", "WebFetch" to "read a web page", "WebSearch" to "search the web")
 
     /** What each tool does, after "wants to". Copied from ui/js/view.js; a test compares the two. */
     internal val TOOLS = mapOf(

@@ -11,7 +11,7 @@ const ROUTES = [
   ['POST', new RegExp(`^/v1/(requests/${ID}/deny|runs/${ID}/stop|devices/${ID}/remove)$`)],
   ['POST', new RegExp(`^/v1/setup/${ID}((:|%3A)${ID})?$`)], // signin_codex:codex-1
   ['POST', /^\/v1\/(connect|hooks)$/],
-  ['GET', /^\/v1\/hooks\/(claude-code|codex)\/(check|messages)$/],
+  ['GET', /^\/v1\/hooks\/(claude-code|codex|cursor)\/(check|messages)$/],
 ];
 const OPS = new Set(['lock', 'unlock', 'client_rules', 'client_remove', 'hub', 'agent_set', 'agent_remove',
   'project_set', 'project_remove', 'pair_set', 'talk_set', 'window_rules', 'limits', 'reduced_protection']);
@@ -21,10 +21,10 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isChange = (v) => isObject(v) && OPS.has(v.op) && !('changes' in v);
 const isChanges = (v) => isObject(v) && Object.keys(v).length === 1 && Array.isArray(v.changes)
   && v.changes.length > 0 && v.changes.length <= MAX_CHANGES && v.changes.every(isChange);
-const isConnect = (v) => isObject(v) && ['codex', 'forge'].includes(v.name) && Object.keys(v).every((k) => k === 'name' || (k === 'on' && typeof v.on === 'boolean'));
+const isConnect = (v) => isObject(v) && ['codex', 'cursor', 'forge'].includes(v.name) && Object.keys(v).every((k) => k === 'name' || (k === 'on' && typeof v.on === 'boolean'));
 const isTeam = (v) => isObject(v) && Object.keys(v).length === 2 && Array.isArray(v.kinds) && v.kinds.length > 0 && v.kinds.length <= 2 && v.kinds.every((k) => ['claude', 'codex'].includes(k))
   && typeof v.folder === 'string' && v.folder.length > 0 && v.folder.length <= 2000;
-const isHook = (v) => isObject(v) && Object.keys(v).length === 3 && ['claude-code', 'codex'].includes(v.app) && ['check', 'messages'].includes(v.hook) && typeof v.on === 'boolean';
+const isHook = (v) => isObject(v) && Object.keys(v).length === 3 && ['claude-code', 'codex', 'cursor'].includes(v.app) && ['check', 'messages'].includes(v.hook) && typeof v.on === 'boolean';
 
 export function allowed(method, path, body) {
   if (typeof method !== 'string' || typeof path !== 'string') return false;

@@ -5,6 +5,8 @@ Worked out here once, for the app and for the ``ccu`` command. In the order the 
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -43,6 +45,26 @@ def folder(path) -> dict:
         base = re.sub(r"[^a-z0-9]+", "-", at.name.lower()).strip("-")[:28] or "project"
         name = next(n for n in (base, *(f"{base}-{i}" for i in range(2, 999))) if n not in there)
     return {"path": str(at), "name": name, "problem": workspace.folder_problem(str(at))}
+
+
+def projects(most: int = 4) -> list[str]:
+    """Where agents could work: Git projects that Claude Code knows on this computer, the last used first."""
+    own = os.environ.get("CLAUDE_CONFIG_DIR")
+    home = Path(own) if own else Path.home() / ".claude"
+    seen: list[tuple[float, Path]] = []
+    try:
+        known = json.loads(((home if own else Path.home()) / ".claude.json").read_text(encoding="utf-8"))["projects"]
+        for name in known:
+            at, notes = Path(name), home / "projects" / re.sub("[^a-zA-Z0-9]", "-", name)
+            if ".claude" not in at.parts and at.is_dir() and notes.is_dir():
+                seen.append((notes.stat().st_mtime, at))
+    except (OSError, ValueError, KeyError, TypeError):  # no Claude Code yet, or a file we don't understand
+        return []
+    out: list[str] = []
+    for _, at in sorted(seen, reverse=True)[:12]:  # Git is asked about each one, so not about hundreds
+        if len(out) < most and not workspace.folder_problem(str(at)):
+            out.append(str(at))
+    return out
 
 
 def team(kinds, path, rule: Optional[str] = None) -> list[dict]:

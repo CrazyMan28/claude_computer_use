@@ -18,10 +18,14 @@ export const pairMode = (s, caller, target) => isMode(own(s.hub?.pairs, `${calle
 /** Why a rule for messaging this agent doesn't count right now. */
 export const idle = (s, target) => (!s.hub.enabled ? "It doesn't count while messages between agents are off." : s.hub.agents[target]?.enabled ? '' : `It doesn't count while ${nameOf(s, target)} is turned off.`);
 
+const here = (s, app) => Boolean(s.hooks?.some((h) => h.app === app && (h.found || h.ours.some((o) => o.installed))));
+/** The apps whose open windows can send and get messages. Cursor only where it is, because most people don't have it. */
+export const OPEN = ['claude-code', 'codex', 'cursor'];
+export const openApps = (s) => OPEN.filter((a) => a !== 'cursor' || here(s, a));
+
 /** The known ones first, then others with a key, then whoever still has a rule from before. */
 export function callers(s) {
-  const here = (n) => s.hooks?.some((h) => h.app === n && (h.found || h.ours.some((o) => o.installed)));
-  const known = ['claude-code', 'codex', 'forge'].filter((n) => s.connect.some((c) => c.name === n) || own(s.clients, n) || here(n));
+  const known = ['claude-code', 'codex', 'cursor', 'forge'].filter((n) => s.connect.some((c) => c.name === n && (n !== 'cursor' || c.found || c.connected)) || own(s.clients, n) || here(s, n));
   const left = Object.keys(s.hub?.pairs || {}).filter((p) => isMode(s.hub.pairs[p]) !== 'off').map((p) => p.split('>')[0]);
   return [...new Set(['grok', ...known, ...Object.keys(s.clients), ...left])];
 }
@@ -52,7 +56,7 @@ export const talkAgents = (s) => targets(s).filter((t) => ['claude', 'codex'].in
 export const talkMode = (s, sender, receiver) => isMode(own(s.hub?.talk, `${sender}>${receiver}`));
 export const talkModes = (sender, receiver) => (sender === '@grok' || (!sender.startsWith('@') && receiver.startsWith('@')) ? ['off', 'ask'] : MODES);
 
-export const windowApps = (s) => ['claude-code', 'codex'].filter((a) => obj(own(s.hub?.windows, a)));
+export const windowApps = (s) => openApps(s).filter((a) => obj(own(s.hub?.windows, a)));
 export const windowMode = (s, app, what) => isMode(own(own(s.hub?.windows, app), what));
 
 // ---- hooks
@@ -146,9 +150,8 @@ function talkRule(s, a, b) {
 const tierRule = (s, who, t) => rule(`tier:${who}:${t}`, TIER[t].name, TIER[t].about, tierMode(s.clients[who], t), USE, (mode) => ({ op: 'client_rules', name: who, tiers: { [t]: toRule(mode) } }));
 const windowRule = (s, app, k) => rule(`window:${app}:${k}`, OWN_WINDOW[k].name, OWN_WINDOW[k].about, windowMode(s, app, k), FILES, (mode) => ({ op: 'window_rules', app, [k]: toRule(mode) }), hookWhy(s, app, 'check'), '', hookRoom(s, app, 'check'), hookOff(s, app, 'check'));
 
-const OPEN = ['claude-code', 'codex']; // the apps whose open windows can send and get messages
 export function rulesOf(s, who) {
-  const windows = s.hub?.talk && ['grok', ...OPEN].includes(who) ? OPEN.map((b) => talkRule(s, `@${who}`, `@${b}`)) : [];
+  const windows = s.hub?.talk && ['grok', ...openApps(s)].includes(who) ? openApps(s).map((b) => talkRule(s, `@${who}`, `@${b}`)) : [];
   return { computer: own(s.clients, who) ? TIERS.map((t) => tierRule(s, who, t)) : [], messages: [...targets(s).map((b) => pairRule(s, who, b)), ...windows] };
 }
 
@@ -156,7 +159,7 @@ export function rulesOf(s, who) {
 export function moreRules(s, who) {
   const mine = s.hub?.talk ? agentsOf(s, who).filter((a) => talkAgents(s).includes(a)) : [];
   return { windows: windowApps(s).includes(who) ? Object.keys(OWN_WINDOW).map((k) => windowRule(s, who, k)) : [],
-    background: mine.flatMap((a) => [...talkAgents(s), ...OPEN.map((x) => `@${x}`)].map((b) => talkRule(s, a, b))) };
+    background: mine.flatMap((a) => [...talkAgents(s), ...openApps(s).map((x) => `@${x}`)].map((b) => talkRule(s, a, b))) };
 }
 
 /** The tools of one connection whose own rule isn't `mode`. */
