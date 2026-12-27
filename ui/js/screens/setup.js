@@ -3,7 +3,7 @@
 // Claude or the ccu command does a step.
 
 import { h } from '../dom.js';
-import { missing, pairMode, targets, toSignIn } from '../rules.js';
+import { missing, pairMode, sentence, targets, toSignIn } from '../rules.js';
 import { own, toName } from '../view.js';
 import { btn, code, note, row, said, text, tick, toggle } from '../parts.js';
 import { pickFolder } from '../sheets.js';
@@ -20,18 +20,21 @@ export default function setup(c) {
   const [next] = missing(c.st), at = next === 'signin' ? 2 : next ? PARTS.indexOf(next) : 3, waits = next === 'agent' && c.pending('team');
   return h('div', { class: 'wizard' },
     h('div', { class: 'prog', role: 'progressbar', 'aria-label': 'Setup', 'aria-valuemin': 0, 'aria-valuemax': 3, 'aria-valuenow': at }, PARTS.map((x, i) => h('i', { key: x, class: i < at ? 'd' : null }))),
-    waits ? approve(c, waits) : next && c.ui.hand !== true && c.ui.hand !== next ? claude(c, at) : { phone, agent: team, account, signin }[next]?.(c) || ready(c), now && paired(c, now));
+    waits ? approve(c, waits) : next && byClaude(c, next, at) ? claude(c, at, next) : { phone, agent: team, account, signin }[next]?.(c) || ready(c), now && paired(c, now));
 }
 
 // ---- Claude does it, or the owner step by step
 
-const TODO = ['Pair your phone', 'Choose who works together', 'Keep them out of your files'];
-function claude(c, at) {
-  const open = c.ui.hand === 'claude';
+/** `hand` is true once the owner chose to do it by hand, or the one step that a command opened the app for.
+    What comes after the questions is a single press, so that is shown as it is unless Claude is at it. */
+const byClaude = (c, next, at) => c.ui.hand !== true && c.ui.hand !== next && (at < 2 || Boolean(c.s.setup?.open));
+const TODO = ['Pair your phone', 'Choose who works together', 'Give agents an account of their own'];
+function claude(c, at, next) {
+  const open = Boolean(c.s.setup?.open);
   return step(open ? 'opened' : 'claude', open ? 'Go on in Claude Code' : 'Let Claude set it up',
-    open ? 'Answer its questions in the window that opened. If it asks first whether you trust the folder, say yes. It is an empty one that ccu made.' : 'Claude Code opens and asks you a few questions. Then it connects Codex, Cursor and your other agents. You approve it on your phone.',
-    open && h('div', { class: 'rows', key: 'todo' }, TODO.map((title, i) => row({ key: i, title, sub: i < at ? 'Done' : i === at ? 'Now' : 'Later' }))),
-    h('div', { class: 'fin' }, btn(open ? 'Open it again' : 'Set up with Claude', () => openClaude(c, () => c.set({ hand: 'claude' })), { cls: open ? 'w' : 'y', disabled: c.offline || c.s.busy.has(claudeKey) }), btn('Do it by hand', () => c.set({ hand: true }))),
+    open ? 'Answer its questions in the window that opened. If it asks first whether you trust the folder, say yes. It is an empty one that ccu made.' : 'Claude Code opens and asks you a few questions. Then it connects your agents with each other. You approve it on your phone.',
+    open && h('div', { class: 'rows', key: 'todo' }, TODO.map((title, i) => row({ key: i, title: next === 'signin' && i === at ? 'Sign in to your agents' : title, sub: i < at ? 'Done' : i === at ? 'Now' : 'Later' }))),
+    h('div', { class: 'fin' }, !open && btn('Set up with Claude', () => openClaude(c), { cls: 'y', disabled: c.offline || c.s.busy.has(claudeKey) }), btn('Do it by hand', () => c.set({ hand: true }))),
     said(c, claudeKey), noClaude(c));
 }
 
@@ -52,7 +55,7 @@ function team(c) {
     h('div', { class: 'fin' }, btn('Ask my phone', go, { cls: 'y', disabled: c.offline || !kinds.length || !f || Boolean(f.problem) || c.s.busy.has('team') }), h('p', { class: 'sb' }, 'One fingerprint for all of it')), said(c, 'team'),
     none && note('none', '', 'Neither of them is on this computer. Install one of them first. ', h('a', { href: '#settings/tools' }, 'See your tools')));
 }
-const approve = (c, p) => step('approve', 'Approve it on your phone', 'It shows everything you just chose.', h('div', { class: 'fin' }, btn('Change it', () => c.waits('team', p), { disabled: c.offline || c.s.busy.has('team') }), h('p', { class: 'wn' }, 'Waiting for your phone')));
+const approve = (c, p) => step('approve', 'Approve it on your phone', 'It shows everything you just chose.', h('div', { class: 'fin' }, btn(c.ui.hand === true ? 'Change it' : 'Take it back', () => c.waits('team', p), { disabled: c.offline || c.s.busy.has('team') }), h('p', { class: 'wn' }, 'Waiting for your phone')));
 
 // ---- an account of their own
 
@@ -63,6 +66,6 @@ const signin = (c) => step('signin', 'Sign in to your agents', 'They use account
 
 function ready(c) {
   const may = targets(c.st).filter((t) => own(c.st.hub.agents, t)?.enabled && pairMode(c.st, 'claude-code', t) !== 'off'), of = (kind) => may.find((t) => c.st.hub.agents[t].kind === kind), who = of('codex') || of('claude') || may[0];
-  return step('ready', 'ccu is ready', who ? `Open a new Claude Code window and type “ask ${toName(c.st, 'claude-code', who)} to say hello”.${pairMode(c.st, 'claude-code', who) === 'ask' ? ' Your phone asks you first.' : ''}` : "Claude Code can't message anyone yet. You choose whom on its page.",
+  return step('ready', 'ccu is ready', who ? `Open a new Claude Code window and type “ask ${toName(c.st, 'claude-code', who)} to say hello”.${pairMode(c.st, 'claude-code', who) === 'ask' ? ' Your phone asks you first.' : ''}` : `${sentence(c.st, 'claude-code', c.now)} You can change that on its page.`,
     h('div', { class: 'fin' }, h('a', { class: 'btn y', href: '#home' }, 'Open ccu')), h('div', { class: 'mark', key: 'mark' }, tick()));
 }

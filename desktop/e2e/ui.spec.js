@@ -779,14 +779,49 @@ test('Claude Code sets it up: one press opens it, and the page goes on by itself
   await expect(page.getByRole('progressbar', { name: 'Setup' })).toHaveAttribute('aria-valuenow', '1');
   await expect(steps).toHaveText([/Done$/, /Now$/, /Later$/]);
   await expect(title).toHaveText('Go on in Claude Code');
-  await byHand(page); // and nobody has to go on with Claude
+  await dev(page, () => { ccuDev.claudeOpen = false; }); // its window is closed halfway
+  await change(page, () => {});
+  await expect(title).toHaveText('Let Claude set it up');
+  await expect(button(page, 'Set up with Claude')).toBeVisible();
+  await byHand(page);
   await expect(title).toHaveText('Who may Claude Code message?');
+});
+
+test('while Claude pairs the phone, the setup shows the code, and then goes on with Claude', async ({ page }) => {
+  await open(page, '', 'first');
+  await button(page, 'Set up with Claude').click();
+  await expect(page.locator('main h1')).toHaveText('Go on in Claude Code');
+  await dev(page, () => ccuDev.event({ type: 'page', name: 'phones' })); // what ccu pair-phone does
+  await expect(page.getByRole('img', { name: 'Pairing code' })).toBeVisible();
+  await change(page, (s) => { s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); });
+  await expect(page.locator('main h1')).toHaveText('Go on in Claude Code');
+  await expect(page.locator('main')).toContainText('Pixel 9 is paired. Its check code is deadbeef.');
+});
+
+test('the setup is done when only open windows may message each other', async ({ page }) => {
+  await open(page, '', 'first');
+  await change(page, (s) => {
+    s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' });
+    s.requests.push({ id: 'req_talk', kind: 'change', actor: 'cli', target: '2 changes', expires: Date.now() / 1000 + 500, raw: '', changes: [{ op: 'hub', enabled: true }, { op: 'talk_set', sender: '@claude-code', receiver: '@cursor', mode: 'ask' }] });
+  });
+  await expect(page.locator('main h1')).toHaveText('Approve it on your phone');
+  await expect(button(page, 'Take it back')).toBeVisible(); // Claude asked, so there is nothing to change here
+  await change(page, (s) => { s.requests = []; s.hub.enabled = true; s.hub.talk = { '@claude-code>@cursor': 'ask' }; });
+  await expect(page.locator('main h1')).toHaveText('ccu is ready');
+});
+
+test('what is left after the questions is one press, so the setup shows that and not Claude', async ({ page }) => {
+  await open(page, 'setup', 'quiet');
+  await expect(page.locator('main h1')).toHaveText('ccu is ready');
+  await change(page, (s) => { s.hub.isolated = s.hub.reduced_protection = false; }); // as after an update of ccu
+  await expect(page.locator('main h1')).toHaveText('Keep them out of your files');
 });
 
 test('settings open Claude Code for the setup too', async ({ page }) => {
   await open(page, 'settings');
-  await button(page, 'Set up with Claude').click();
-  await expect(toast(page, /Claude Code is open/)).toBeVisible();
+  await button(page, 'Open Claude Code for the setup').click();
+  await expect(page.locator('main')).toContainText('Claude Code is open. Answer its questions there');
+  await expect(button(page, 'Open Claude Code for the setup')).toHaveCount(0);
   expect((await posts(page)).map(([p]) => p)).toEqual(['/v1/setup/setup_claude']);
 });
 

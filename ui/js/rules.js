@@ -259,7 +259,7 @@ function controls(s, o) {
   }
 }
 
-/** Whether Claude Code would have somebody to message, and a folder for it, once this is approved: the second step of the setup. */
+/** Whether somebody could be messaged once this is approved: the second step of the setup. */
 function makesTeam(s, ops) {
   const agents = { ...s.hub?.agents }, pairs = { ...s.hub?.pairs }, folders = { ...s.hub?.projects };
   for (const o of ops) {
@@ -267,6 +267,7 @@ function makesTeam(s, ops) {
     else if (o.op === 'pair_set') pairs[`${o.caller}>${o.target}`] = o.mode;
     else if (o.op === 'project_set') folders[o.name] = { ...own(folders, o.name), ...o };
   }
+  if (ops.some((o) => o.op === 'talk_set' && isMode(o.mode) !== 'off')) return true; // windows the owner opens need no folder
   return ops.some((o) => ['agent_set', 'pair_set', 'project_set'].includes(o.op)) && Object.values(folders).some((f) => f?.enabled)
     && Object.entries(agents).some(([n, a]) => ['claude', 'codex'].includes(a?.kind) && a.enabled && isMode(own(pairs, `claude-code>${n}`)) !== 'off');
 }

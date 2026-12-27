@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -128,8 +129,9 @@ def _claude_with_the_skill() -> tuple[list[str], dict, Path]:
 
 
 class Setup:
-    def __init__(self, extension_connected: Callable[[], bool] = lambda: False) -> None:
-        self._extension = extension_connected
+    def __init__(self, extension_connected: Callable[[], bool] = lambda: False,
+                 changed: Optional[Callable[[], None]] = None) -> None:
+        self._extension, self._changed = extension_connected, changed
         self._jobs: dict[str, tuple[str, subprocess.Popen]] = {}
         self._results: dict[str, str] = {}
         self._cache: tuple[float, list[dict]] = (0.0, [])
@@ -141,7 +143,7 @@ class Setup:
             with ThreadPoolExecutor(6) as pool:
                 parts = [pool.submit(f) for f in (self._claude, self._codex, self._apps, self._tools)]
                 self._cache = (time.time(), [i for p in parts for i in p.result()])
-        return {"items": [{**i, **self._job(i["id"])} for i in self._cache[1]]}
+        return {"items": [{**i, **self._job(i["id"])} for i in self._cache[1]], "open": self._job("setup")["busy"]}
 
     def _job(self, item: str) -> dict:
         job = self._jobs.get(item)
@@ -248,4 +250,7 @@ class Setup:
         if self._job(item)["busy"]:
             raise ValueError("that is already running")
         self._results.pop(item, None)
-        self._jobs[item] = (action, _open(argv, env, cwd))
+        window = _open(argv, env, cwd)
+        self._jobs[item] = (action, window)
+        if self._changed:  # the page says something else once the window is closed
+            threading.Thread(target=lambda: (window.wait(), self._changed()), daemon=True).start()

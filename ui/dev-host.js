@@ -135,7 +135,8 @@
   /** What the server works out from the rest, in its order. */
   const steps = () => {
     const h = state.hub, on = h ? Object.keys(h.agents).filter((n) => h.agents[n].enabled && h.agents[n].kind !== 'forge') : [], todo = [...new Set(on.map((n) => (h.agents[n].kind === 'claude' ? 'claude' : n)))].filter((n) => !dev.signedIn.includes(n));
-    const agent = Boolean(h?.enabled) && on.length > 0 && Object.values(h.projects).some((x) => x.enabled), ran = Boolean(h?.isolated || h?.reduced_protection);
+    const may = Object.entries(h?.pairs || {}).some(([k, m]) => m !== 'off' && h.agents[k.split('>')[1]]?.enabled), talks = Object.values(h?.talk || {}).some((m) => m !== 'off');
+    const agent = Boolean(h?.enabled) && ((may && Object.values(h.projects).some((x) => x.enabled)) || talks), ran = Boolean(h?.isolated || h?.reduced_protection || (talks && !on.length));
     return [{ id: 'phone', done: state.phones.length > 0 }, { id: 'agent', done: agent }, { id: 'account', done: ran }, { id: 'signin', done: !h?.isolated || !todo.length, agents: h?.isolated ? todo : [] }];
   };
   const listeners = [], outcomes = {}, apply = {};
@@ -251,7 +252,7 @@
       if (/^\/v1\/hooks\//.test(p)) { const [, , , app, name] = p.split('/'), h = state.hooks.find((x) => x.app === app); return h.problem ? { status: 400, body: { error: h.problem } } : { status: 200, body: { file: h.file, entry: h.ours.find((o) => o.id === name).events.map((e) => `"${e}": [{ "hooks": [{ "type": "command", "command": "ccu hook ${name}" }] }]`).join('\n') } }; }
       if (p === '/v1/state') return { status: 200, body: { ...copy(state), ...(!['old', 'before'].includes(s) && { steps: steps() }), now: Date.now() / 1000 } };
       if (p === '/v1/audit') return { status: 200, body: { entries: copy(audit) } };
-      if (p === '/v1/setup') return { status: 200, body: copy(setup) };
+      if (p === '/v1/setup') return { status: 200, body: { ...copy(setup), open: Boolean(dev.claudeOpen) } };
       if (/^\/v1\/requests\//.test(p)) return outcomes[id] ? { status: 200, body: { status: outcomes[id] } } : state.requests.some((r) => r.id === id) ? { status: 200, body: { status: 'awaiting_approval' } } : { status: 404, body: { error: 'unknown request' } };
       if (/\/output$/.test(p)) { const after = Number(url.searchParams.get('after') || 0); return { status: 200, body: { items: output.filter((i) => i.n > after), next: String(output.at(-1).n), done: !['starting', 'working', 'waiting'].includes(state.runs.find((r) => r.id === id)?.status) } }; }
     }
@@ -295,7 +296,7 @@
       return ask('remove_phone', phone.name, () => { state.phones = state.phones.filter((x) => x !== phone); }, { message: `Remove the phone ${phone.name} (check code ${phone.mark}, added 2026-01-02 03:04).` });
     }
     if (p === '/v1/pair/start') return { status: 200, body: { code: 'K7PM-X2QD', expires: Date.now() / 1000 + 299, computer: 'pc_7fK2', host: dev.tailscale ? '100.101.102.103' : null, port: 8834, fingerprint: '0123456789abcdef'.repeat(4) } };
-    if (p === '/v1/setup/setup_claude') return { status: 200, body: { status: 'started' } };
+    if (p === '/v1/setup/setup_claude') { if (dev.claudeOpen) return { status: 400, body: { error: 'Claude Code is open already. Look for its window' } }; dev.claudeOpen = true; return { status: 200, body: { status: 'started' } }; }
     if (/^\/v1\/setup\//.test(p)) { const i = setup.items.find((x) => x.actions.some((a) => a.id === decodeURIComponent(id))); i.busy = true; setTimeout(() => { Object.assign(i, { busy: false, found: true, last_result: 'Finished' }); }, 4000); return { status: 200, body: { status: 'started' } }; }
     return { status: 404, body: { error: 'not found' } };
   }

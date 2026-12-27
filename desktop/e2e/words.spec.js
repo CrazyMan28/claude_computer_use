@@ -225,7 +225,7 @@ test('the last sentence of the setup names somebody who can be messaged', async 
   await expect(lead).toContainText('ask another Claude Code to say hello');
   await expect(lead).toContainText('Your phone asks you first');
   await change(page, (s) => { s.hub.pairs = {}; });
-  await expect(lead).toContainText("Claude Code can't message anyone yet");
+  await expect(lead).toContainText("Claude Code can't message anyone. You can change that on its page.");
 });
 
 test('the setup shows what matters everywhere: Grok on the screen, and an update', async ({ page }) => {
