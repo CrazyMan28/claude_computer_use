@@ -194,6 +194,8 @@ jobs:
           sleep 5 && kill -0 $! || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
           if ! timeout 420 adb wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done'; then tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; fi
           ./gradlew connectedDebugAndroidTest
+          # Says how many tests ran. None at all is a failure too.
+          grep -rhoE '<testsuite [^>]*tests="[1-9][0-9]*"' app/build/outputs/androidTest-results/connected
           adb emu kill
         shell: bash
         timeout-minutes: 25
