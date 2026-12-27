@@ -78,6 +78,17 @@ def test_a_folder_the_owner_turned_off_stays_off(b, shop):
             by_claude(b, at)
 
 
+def test_forge_gets_no_folder_the_owner_did_not_choose(b, shop):
+    """It works in the real folder, and what the owner approved says that agents get a copy."""
+    edit("agent_set", "forge", kind="forge", label="Forge", enabled=True)
+    edit("pair_set", caller="claude-code", target="forge", mode="allow")
+    with pytest.raises(HubError, match="the owner chose"):
+        by_claude(b, shop, target="forge")
+    assert b.profiles("claude-code")["folders"].endswith("for codex-1")
+    edit("project_set", "store", path=str(shop.resolve()), enabled=True)
+    assert by_claude(b, shop, target="forge")["project"] == "store"
+
+
 def test_turning_it_off_again_ends_what_runs_there(b, shop):
     run = by_claude(b, shop)["run"]
     edit("any_folder", on=False)

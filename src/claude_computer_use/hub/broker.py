@@ -99,20 +99,25 @@ class Broker:
 
     def _check(self, caller: str, target: str, project: str) -> dict:
         """The project, if this caller may use this agent there now."""
-        p = self._project(self._may(caller, target), caller, project)
+        p = self._project(self._may(caller, target), caller, target, project)
         if not p or not p.get("enabled"):
             raise HubError("no such project, or it is turned off")
         return p
 
     @staticmethod
-    def _names_folders(pol: dict, caller: str) -> bool:
-        """Only a program on this computer, which can see its folders anyway. Never one that comes from outside."""
+    def _is_here(pol: dict, caller: str) -> bool:
+        """A program on this computer, which can see its folders anyway, and not one that comes from outside."""
         return caller not in ALWAYS_ASK and bool((pol["clients"].get(caller) or {}).get("loopback_only"))
 
-    def _project(self, pol: dict, caller: str, project: str) -> Optional[dict]:
+    def _any_folder(self, pol: dict, caller: str, target: str) -> bool:
+        """Whether this caller may name any folder for this agent. Not for Forge: it gets the real one, and no copy."""
+        kind = (pol["hub"]["agents"].get(target) or {}).get("kind")
+        return pol["hub"]["any_folder"] and kind != "forge" and self._is_here(pol, caller)
+
+    def _project(self, pol: dict, caller: str, target: str, project: str) -> Optional[dict]:
         """By the owner's name for it or, if they allow any, by its path. One they turned off stays off."""
         there = pol["hub"]["projects"]
-        if project in there or not (pol["hub"]["any_folder"] and self._names_folders(pol, caller) and Path(project).is_absolute()):
+        if project in there or not (self._any_folder(pol, caller, target) and Path(project).is_absolute()):
             return there.get(project)
         return next((p for p in there.values() if Path(p["path"]) == Path(project)), {"path": project, "enabled": True})
 
@@ -121,7 +126,7 @@ class Broker:
         if not isinstance(project, str) or not Path(project).is_absolute():
             return project
         pol = self._may(caller, target)
-        if not self._names_folders(pol, caller):
+        if not self._is_here(pol, caller):
             return project  # nobody has a project of that name, and more is not said
         try:
             at = steps.folder(project)
@@ -129,8 +134,8 @@ class Broker:
             raise HubError(str(exc)) from None
         if at["name"] in pol["hub"]["projects"]:
             return at["name"]
-        if not pol["hub"]["any_folder"]:
-            raise HubError("the owner chose the folders that agents may work in; agent_profiles lists them")
+        if not self._any_folder(pol, caller, target):
+            raise HubError(f"the owner chose the folders that {target} may work in; agent_profiles lists them as projects")
         if at["problem"]:
             raise HubError(f"{at['path']}: {at['problem']}. An agent works on a copy that Git makes of a project's last commit. "
                            "Name another folder, or ask the owner whether you should make this one a Git project with a first commit")
@@ -154,9 +159,8 @@ class Broker:
         if why := files.exposed():
             raise HubError(why)
         if not (hub["reduced_protection"] or self.isolated()):
-            raise HubError("agents need a separate account first, so that they can't reach the owner's files. On this computer the "
-                           "command `ccu isolate` sets it up: tell the owner that Windows asks for permission, and that a "
-                           "window then opens where they sign in to each agent. Then try again")
+            raise HubError("agents need a separate account first, so that they can't reach the owner's files. `ccu isolate` "
+                           "sets it up. Run `ccu doctor` before it, which says what to tell the owner")
         if self._mode(caller, target) == "off":
             raise HubError(f"{caller} is not allowed to use {target}")
         return pol
@@ -201,9 +205,10 @@ class Broker:
             return {"agents": [], "projects": []}
         agents = [{"name": n, "label": a.get("label", n), "asks_owner": self._mode(caller, n) == "ask"}
                   for n, a in hub["agents"].items() if self._mode(caller, n) != "off"]
-        anywhere = agents and hub["any_folder"] and self._names_folders(pol, caller)
+        anywhere = [a["name"] for a in agents if self._any_folder(pol, caller, a["name"])]
+        words = "any Git project on this computer, by its full path" + (f", for {' and '.join(anywhere)}" if len(anywhere) < len(agents) else "")
         return {"agents": agents, "minutes": hub["limits"]["minutes"],
-                **({"folders": "any Git project on this computer, by its full path"} if anywhere else {}),
+                **({"folders": words} if anywhere else {}),
                 "projects": [n for n, p in hub["projects"].items() if p.get("enabled")] if agents else []}
 
     def start(self, caller: str, target: str, project: str, message: str, key: str) -> dict:

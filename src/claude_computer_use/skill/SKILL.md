@@ -52,7 +52,7 @@ For example: `ccu connect claude codex cursor --messages ask`
 - **Grok bot:** it is connected with the others, but can come in only after `ccu isolate`. Then run `ccu connect grok`. The phone doesn't ask again: ccu's window opens, and the command says what they do there.
 - **They don't understand something:** say in one or two plain sentences what it does for them, then ask only that question again.
 
-Only if they bring it up themselves: `--folder FOLDER` allows one Git project and no other. `--no-windows` leaves open windows alone, but not with Cursor, because ccu reaches it only through them. `--check` makes the windows they open ask their phone before they change files or run commands. Your own commands ring it too from then on, so connect without it first, and run the same command again with `--check`, and without `forge`, as the very last step.
+Only if they bring it up themselves: `--folder FOLDER` allows one Git project and no other, and has to be said again whenever you add an agent. `--no-windows` leaves open windows alone, but not with Cursor, because ccu reaches it only through them. `--check` makes the windows they open ask their phone before they change files or run commands. Your own commands ring it too from then on, so connect without it first, and run the same command again with `--check`, and without `forge`, as the very last step.
 
 ## While you do it
 

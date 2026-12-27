@@ -699,7 +699,7 @@ def _unchecked() -> str:
 def print_next() -> None:
     """The one thing to do next. Claude's skill goes by it, so it names the command."""
     from claude_computer_use.hub import connect
-    from claude_computer_use.security import listeners
+    from claude_computer_use.security import listeners, policy
     from claude_computer_use.setup_tools import INSTALLS, by_hand
 
     try:
@@ -729,7 +729,8 @@ def print_next() -> None:
                "The owner approves all of it once on the phone.")
     elif todo == "account":
         why = "ccu was updated, so the agents' account needs renewing" if _was_isolated() else \
-            "messages between open windows work already. To start new agents, those need an account of their own"
+            ("messages between open windows work already. " if policy.load_policy()["hub"]["talk"] else "") + \
+            "Before new agents can be started, they need an account of their own"
         say = (f"{why}. Tell the owner: Agents that get started for you run in their own Windows account, so they can't touch your "
                "files. Windows asks you once, and then a window opens where you sign in to each agent. Then run `ccu isolate`.")
         say = say if IS_WIN else f"{why}. The owner runs `ccu isolate` in a terminal. It asks for their password."
