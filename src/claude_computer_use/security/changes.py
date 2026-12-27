@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from claude_computer_use.security.tiers import CONTROL, DANGEROUS, READ, TIERS, tier_of
 
@@ -364,7 +365,14 @@ def _hub(old: dict, new: dict) -> list[str]:
         out.append("Reduced protection: let agents run under your own account, where they could read "
                    "your files and ccu's own settings")
     if new.get("any_folder") and not old.get("any_folder"):
-        out.append("Let agents on this computer pick the folder when they start another agent: it works on a copy of any of your Git projects")
+        free = any(mode == ALLOW and (new["agents"].get(pair.partition(">")[2]) or {}).get("kind") != "forge"
+                   for pair, mode in new["pairs"].items())
+        out.append("Let agents on this computer pick the folder when they start another agent: it works on a copy of any of your "
+                   "Git projects" + (" WITHOUT asking you" if free else ""))
+    if new.get("any_folder"):  # being on the list and off is what keeps agents out of a folder then
+        listed = {Path(p.get("path") or "") for p in new["projects"].values()}
+        out += [f"Let agents work on copies of {p['path']} again (project {n}, which you turned off)"
+                for n, p in old["projects"].items() if not p.get("enabled") and p.get("path") and Path(p["path"]) not in listed]
     for n, a in new["agents"].items():
         b = old["agents"].get(n) or {}
         if a.get("enabled") and (not b.get("enabled") or a.get("kind") != b.get("kind")):

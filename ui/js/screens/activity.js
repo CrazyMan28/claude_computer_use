@@ -1,7 +1,7 @@
 import { h } from '../dom.js';
 import { details, filterLog, logLine } from '../log.js';
 import { sentence } from '../rules.js';
-import { dateOf, enc, isLive, isToday, nameOf, runWord, splitRuns, timeLeft, timeOf, toSeconds, visible, whoName } from '../view.js';
+import { dateOf, enc, isLive, isToday, nameOf, placeOf, runWord, splitRuns, timeLeft, timeOf, toSeconds, visible, whoName } from '../view.js';
 import { glyph, group, icon, row, seg, text } from '../parts.js';
 
 const day = (t, now) => {

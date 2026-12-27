@@ -1148,7 +1148,8 @@ def cmd_connect(args) -> int:
         say = 'switches on "Let Grok bot in", approves it on the phone, and gives Grok what "Sign in" shows: an address and a code'
         try:
             open_app("grok")
-            print(f"Grok bot: ccu's window is open at Grok bot. The owner {say}. The code is shown only there.")
+            print(f"Grok bot: ccu's window is open at Grok bot. The owner {say}. The code is shown only there. Grok can message then. "
+                  "To let it start agents too, the owner adds a folder in ccu's Settings, because Grok can't pick one.")
         except (OSError, TypeError):
             print(f"Grok bot: the owner opens the ccu app at Agents, Grok bot, {say}.")
     return 0

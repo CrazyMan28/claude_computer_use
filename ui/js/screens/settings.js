@@ -10,7 +10,7 @@ import phones from './phones.js';
 
 export const PARTS = {
   phones: { name: 'Phones', about: 'They approve what your agents ask for.', view: phones, now: (c) => c.st.phones.map((p) => visible(p.name)).join(', ') || 'None is paired yet' },
-  folders: { name: 'Folders agents may work in', about: 'Claude Code and Codex get their own copy of the last commit. Forge works in the real folder.', view: folders, now: (c) => Object.entries(c.st.hub?.projects || {}).filter(([, p]) => p.enabled).map(([n]) => visible(n)).join(', ') || 'None yet' },
+  folders: { name: 'Folders agents may work in', about: 'Claude Code and Codex get their own copy of the last commit. Forge works in the real folder.', view: folders, now: (c) => (c.st.hub?.any_folder ? 'Any of your Git projects. Whoever starts an agent picks one' : '') || Object.entries(c.st.hub?.projects || {}).filter(([, p]) => p.enabled).map(([n]) => visible(n)).join(', ') || 'None yet' },
   limits: { name: 'Messages and limits', about: 'An agent stops by itself when its time is up.', view: limits, now: (c) => { const v = c.st.hub; return !v ? 'Needs a newer ccu' : !v.enabled ? 'Messages between agents are off' : `${v.limits.runs} at the same time, ${hm(v.limits.minutes * 60)} each`; } },
   protection: { name: 'Protection', about: 'Keeps the agents ccu starts out of your own files.', view: protection, now: (c) => (c.st.hub?.isolated ? 'Agents have an account of their own' : c.st.hub?.reduced_protection ? 'Reduced. Agents can reach your files' : 'Not set up yet') },
   tools: { name: 'Tools on this computer', about: 'What ccu found, and what it can install.', view: tools, now: (c) => { const n = wrong(c).length; return !c.s.setup ? 'Looking' : c.s.setup.error ? "Can't be read right now" : n ? `${n} need${n === 1 ? 's' : ''} something` : 'All good'; } },
@@ -46,7 +46,7 @@ function folders(c) {
   if (!c.st.hub) return h('p', { class: 'lead' }, OLD);
   const all = Object.entries(c.st.hub.projects);
   const any = Boolean(c.st.hub.any_folder);
-  return h('div', { class: 'rows' }, switchRow(c, { key: 'any', title: 'Agents pick the folder themselves', sub: any ? 'Whoever starts an agent names one of your Git projects. Grok bot only gets the folders below' : 'Off. Agents only get the folders below', room: 'Whoever starts an agent names one of your Git projects. Grok bot only gets the folders below' },
+  return h('div', { class: 'rows' }, switchRow(c, { key: 'any', title: 'Agents pick the folder themselves', sub: any ? 'Whoever starts an agent names one of your Git projects. Grok bot and Forge only get the folders below' : 'Off. Agents only get the folders below', room: 'Whoever starts an agent names one of your Git projects. Grok bot and Forge only get the folders below' },
     { key: 'any-folder', label: 'Agents pick the folder themselves', on: any, flip: (on) => c.s.change('any-folder', { op: 'any_folder', on }) }), all.map(([name, p]) => {
     const key = `project:${name}`;
     return switchRow(c, { key: name, title: text(name), sub: h('code', {}, text(p.path)), room: visible(p.path) }, { key, label: `Agents may work in ${visible(name)}`, on: p.enabled, flip: (on) => c.s.change(key, { op: 'project_set', name, enabled: on }) },

@@ -232,5 +232,7 @@ for tools `default`), `client_remove {name}` (and what it could start), `hub {en
 `pair_set {caller, target, mode: off, ask or allow}`, `limits {runs?, minutes?, messages?}`,
 `talk_set {sender, receiver, mode: off, ask or allow}`, `window_rules {app, read?, change?, run?}` (allow, ask or deny),
 `reduced_protection {on}`, `any_folder {on}` (a program on this computer that starts an agent names the folder by its path; one that
-comes from outside, like Grok, only gets the owner's `projects`). The server decides what needs approval; the UI never guesses.
+comes from outside, like Grok, only gets the owner's `projects`, and so does Forge, which works in the real folder). With
+`any_folder` a project that is off keeps agents out of every working copy of its repository, so taking it from the list or
+giving it another path needs approval then. The server decides what needs approval; the UI never guesses.
 A change that needs no approval ends every waiting one it contradicts, even if it sets what is set already.

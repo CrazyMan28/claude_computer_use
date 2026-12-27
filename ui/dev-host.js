@@ -161,7 +161,7 @@
       case 'reduced_protection': return [op.on, () => { h.reduced_protection = op.on; }];
       case 'any_folder': return [op.on, () => { h.any_folder = op.on; }];
       case 'project_set': return [op.enabled !== false, () => { h.projects[op.name] = { ...h.projects[op.name], ...(op.path && { path: op.path }), ...(op.tests && { tests: op.tests }), ...('enabled' in op && { enabled: op.enabled }) }; }];
-      case 'project_remove': return [false, () => { delete h.projects[op.name]; }];
+      case 'project_remove': return [Boolean(h.any_folder) && h.projects[op.name]?.enabled === false, () => { delete h.projects[op.name]; }];
       case 'client_remove': return [false, () => { delete state.clients[op.name]; for (const k in h.pairs) if (k.split('>')[0] === op.name) delete h.pairs[k]; }];
       case 'client_add': return [true, () => { state.clients[op.name] = { ...copy(state.clients['claude-code']), loopback_only: false }; }];
       case 'client_rules': {
@@ -183,7 +183,7 @@
     client_rules: () => { const [t, m] = first(o.tiers), [x, d] = first(o.tools); return t ? `Let ${app(o.name)} ${does[t]}${mode(m)}` : x ? `Let ${app(o.name)} use the tool ${x}${mode(d)}` : `Let ${app(o.name)} use ccu again`; },
     window_rules: () => { const { op: _op, app: a, ...rules } = o, [what, m] = first(rules); return `Let your ${app(a)} windows ${does2[what]}${mode(m)}`; },
     limits: () => (o.runs ? `Let ${o.runs} agents work at the same time` : o.minutes ? `Let each agent work for ${o.minutes} minutes` : `Let each agent send ${o.messages} messages, and let each of your windows take ${o.messages} before you type in it again`),
-    agent_set: () => `Turn on the agent ${o.label ? `${o.label} [${o.name}]` : labelled(o.name)}`, project_set: () => `Let agents work in ${o.name}: ${o.path || state.hub.projects[o.name]?.path}`, reduced_protection: () => 'Turn on reduced protection', any_folder: () => 'Let agents on this computer pick the folder when they start another agent: it works on a copy of any of your Git projects',
+    agent_set: () => `Turn on the agent ${o.label ? `${o.label} [${o.name}]` : labelled(o.name)}`, project_set: () => `Let agents work in ${o.name}: ${o.path || state.hub.projects[o.name]?.path}`, project_remove: () => `Let agents work on copies of ${state.hub.projects[o.name]?.path} again`, reduced_protection: () => 'Turn on reduced protection', any_folder: () => 'Let agents on this computer pick the folder when they start another agent: it works on a copy of any of your Git projects',
   }[o.op]());
   let serial = 0;
   const asked = (ops, how) => ask('change', ops.length === 1 ? ops[0].op : `${ops.length} changes`, how, { changes: ops, ...(ops.length === 1 && { op: ops[0].op }), message: ops.map(sentence).join('\n'), limits: { changes: ops.length } });

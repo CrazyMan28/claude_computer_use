@@ -56,6 +56,8 @@ def _stricter(ops: list[dict]) -> list[str]:
            for o in ops if o["op"] in ("pair_set", "talk_set") and o["mode"] == "ask"]
     if "allow" in was:
         out.append("Messages between these agents ask you first from now on")
+    if any(o["op"] == "any_folder" and not o["on"] for o in ops):
+        out.append("Agents don't pick the folder themselves any more: they get only the folders on your list")
     does = {"change": "changes files", "run": "runs commands"}
     return out + [f"In windows you open, {hooks.APPS[o['app']]} asks you before it {' or '.join(does[k] for k in does if k in o)}"
                   for o in ops if o["op"] == "window_rules"]

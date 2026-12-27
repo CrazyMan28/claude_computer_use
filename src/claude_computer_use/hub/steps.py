@@ -36,17 +36,25 @@ def steps(core: Core) -> list[dict]:
 def local(path: str) -> str:
     """Refuses a share on another computer before anything looks at it. Even asking whether it exists sends its
     name there, and on Windows the owner's sign-in."""
-    if path[:2].replace("\\", "/") == "//" or (sys.platform == "win32" and path.startswith(("\\", "/"))):
+    if workspace.elsewhere(path) or (sys.platform == "win32" and path.startswith(("\\", "/"))):
         raise CoreError("that is not a folder on this computer. Use its whole path" + (", like C:\\code\\shop" if sys.platform == "win32" else ""))
     return path
 
 
-def folder(path) -> dict:
-    """What a folder would be called here, and why agents couldn't work in it. Said when it is chosen."""
+def place(path) -> tuple[Path, Optional[str]]:
+    """The project that a folder is in, and the owner's name for it if it has one. Asks no other computer, and not Git."""
     if not isinstance(path, str) or not path or "\0" in path or not Path(local(path)).is_absolute():
         raise CoreError("path is the whole path of a folder")
-    at, there = workspace.project_of(Path(local(str(Path(path).resolve())))), policy.load_policy()["hub"]["projects"]
-    name = next((n for n, p in there.items() if Path(p["path"]) == at), None)
+    try:
+        at = workspace.project_of(workspace.real(path))
+    except (workspace.WorkspaceError, OSError, ValueError) as exc:
+        raise CoreError(str(exc) if isinstance(exc, workspace.WorkspaceError) else "that folder can't be read") from None
+    return at, next((n for n, p in policy.load_policy()["hub"]["projects"].items() if Path(p["path"]) == at), None)
+
+
+def folder(path) -> dict:
+    """What a folder would be called here, and why agents couldn't work in it. Said when it is chosen."""
+    (at, name), there = place(path), policy.load_policy()["hub"]["projects"]
     if name is None:
         base = re.sub(r"[^a-z0-9]+", "-", at.name.lower()).strip("-")[:28] or "project"
         name = next(n for n in (base, *(f"{base}-{i}" for i in range(2, 999))) if n not in there)
@@ -87,6 +95,8 @@ def team(kinds, path=None, rule: Optional[str] = None, grok: bool = False) -> li
             ops.append({"op": "pair_set", "caller": "grok", "target": name, "mode": "ask"})
     if at is None:
         return ops if hub["any_folder"] else [*ops, {"op": "any_folder", "on": True}]
+    if hub["any_folder"]:  # they named this one, so it is the only one from now on
+        ops.append({"op": "any_folder", "on": False})
     there = hub["projects"].get(at["name"])
     if not (there and there.get("enabled")):
         ops.append({"op": "project_set", "name": at["name"], "enabled": True, **({} if there else {"path": at["path"]})})

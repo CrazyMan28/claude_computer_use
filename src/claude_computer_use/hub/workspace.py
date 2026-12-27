@@ -9,6 +9,7 @@ external diff tools are off, and Git itself is contained.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -22,23 +23,31 @@ from claude_computer_use.hub.contain import Contained, clean_env
 MAX_BUNDLE = 1024 * 1024 * 1024
 MAX_PATCH = 10 * 1024 * 1024
 KEEP_DAYS = 7
+LOOK = 15  # seconds Git gets to look at a folder, while an agent or the owner waits for the answer
+NULL = "NUL" if sys.platform == "win32" else "/dev/null"
+NO_PROJECT = "That folder is not a Git project"
+NO_COMMITS = "That project has no commits yet"
+ELSEWHERE = "That project leads to another computer"
 
 
 class WorkspaceError(Exception):
     """Safe to show."""
 
 
+class GitSaidNo(WorkspaceError):
+    """Git ran, and refused. Any other error is about Git itself."""
+
+
 def _git(*args: str, cwd=None, env=None, timeout: float = 300, data: bytes = b"") -> bytes:
     exe = shutil.which("git")
     if not exe or not os.path.isabs(exe):
         raise WorkspaceError("Git is not installed")
-    null = "NUL" if sys.platform == "win32" else "/dev/null"
-    full = clean_env({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": null, "GIT_TERMINAL_PROMPT": "0",
+    full = clean_env({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": NULL, "GIT_TERMINAL_PROMPT": "0",
                       "GIT_OPTIONAL_LOCKS": "0",
                       # A project can name the program that fetches what it is missing, so nothing is ever fetched for it.
                       "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none", **(env or {})})
     try:
-        c = Contained([exe, "-c", f"core.hooksPath={null}", "-c", "core.fsmonitor=false", "-c", "core.longpaths=true",
+        c = Contained([exe, "-c", f"core.hooksPath={NULL}", "-c", "core.fsmonitor=false", "-c", "core.longpaths=true",
                        "-c", "core.autocrlf=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args],
                       cwd=cwd or os.getcwd(), env=full, stderr=subprocess.PIPE, binary=True)
     except OSError:
@@ -50,7 +59,7 @@ def _git(*args: str, cwd=None, env=None, timeout: float = 300, data: bytes = b""
     finally:
         c.kill()
     if c.proc.returncode:
-        raise WorkspaceError(err.decode("utf-8", "replace").strip()[:300] or "Git failed")
+        raise GitSaidNo(err.decode("utf-8", "replace").strip()[:300] or "Git failed")
     return out
 
 
@@ -65,14 +74,14 @@ def _remove(root: Path) -> None:
         shutil.rmtree(root, ignore_errors=True)
 
 
-def _latest_only(path: str) -> bytes:
+def _latest_only(path: Path, here: dict) -> bytes:
     """A bundle of just the last commit's files, for a copy that was cloned without its history."""
     tmp = Path(tempfile.mkdtemp(prefix="ccu-"))
     try:
-        objects = _git("rev-parse", "--path-format=absolute", "--git-path", "objects", cwd=path)
+        objects = _git("rev-parse", "--path-format=absolute", "--git-path", "objects", cwd=path, env=here)
         me = {"GIT_ALTERNATE_OBJECT_DIRECTORIES": objects.decode("utf-8", "surrogateescape").strip(),
               **{f"GIT_{who}_{k}": "ccu" for who in ("AUTHOR", "COMMITTER") for k in ("NAME", "EMAIL")}}
-        tree = _git("rev-parse", "HEAD^{tree}", cwd=path).decode().strip()
+        tree = _git("rev-parse", "HEAD^{tree}", cwd=path, env=here).decode().strip()
         _git("init", "-q", "--bare", str(tmp))
         commit = _git("commit-tree", tree, "-m", "Copied by ccu", cwd=tmp, env=me).decode().strip()
         _git("update-ref", "--no-deref", "HEAD", commit, cwd=tmp, env=me)
@@ -81,21 +90,130 @@ def _latest_only(path: str) -> bytes:
         _remove(tmp)
 
 
-def _check(path: str) -> None:
-    if not Path(path).is_dir():
+# ---- what a folder is, read by ccu itself. Git would follow a name to another computer.
+
+def elsewhere(path: str) -> bool:
+    """A share on another computer. Even asking whether it exists sends its name there, and on Windows the owner's
+    sign-in."""
+    return bool(re.match(r"[\\/]{2}|[\\/]\?\?[\\/]", path))
+
+
+def real(path) -> Path:
+    """The folder itself, with every link on the way followed, but none to another computer."""
+    path, links = Path(os.path.abspath(path)), 0
+    if elsewhere(str(path)):
+        raise WorkspaceError(ELSEWHERE)
+    if sys.platform == "win32" and any(":" in p for p in path.parts[1:]):  # another spelling of the same folder
         raise WorkspaceError("There is no folder there")
-    if not (Path(path) / ".git").exists():
-        raise WorkspaceError("That folder is not a Git project")
-    _git("--version")
+    at, todo = Path(path.anchor), list(reversed(path.parts[1:]))
+    while todo:
+        at /= todo.pop()
+        if at.is_symlink():
+            to, links = os.readlink(at), links + 1
+            to = to[4:] if re.match(r"\\\\\?\\[A-Za-z]:", to) else to  # how Windows writes a link to a drive
+            if elsewhere(to) or links > 40:
+                raise WorkspaceError(ELSEWHERE)
+            goal = Path(os.path.normpath(at.parent / to))
+            at, todo = Path(goal.anchor), todo + list(reversed(goal.parts[1:]))
+    at = at.resolve()  # and a drive letter can stand for a share
+    if elsewhere(str(at)):
+        raise WorkspaceError(ELSEWHERE)
+    return at
+
+
+def _text(file: Path) -> str:
+    with open(file, "rb") as f:
+        return f.read(1024 * 1024).decode("utf-8", "surrogateescape")
+
+
+def _joined(at: Path, to: str) -> Path:
+    if elsewhere(to):
+        raise WorkspaceError(ELSEWHERE)
+    return real(at / to)
+
+
+def _git_folders(at: Path) -> tuple[Path, Path]:
+    """The project's own Git folder, and the one it shares with its other working copies."""
+    git = real(at / ".git")
+    if git.is_file():
+        if not (to := _text(git).rstrip("\r\n")).startswith("gitdir: "):
+            raise WorkspaceError(NO_PROJECT)
+        git = _joined(at, to[8:])
+    more = real(git / "commondir")
+    common = _joined(git, _text(more).rstrip("\r\n")) if more.is_file() else git
+    if not (os.path.lexists(git / "HEAD") and all(real(common / k).is_dir() for k in ("objects", "refs"))):
+        raise WorkspaceError(NO_PROJECT)  # Git would pass over it, and take the project around it
+    return git, common
+
+
+def _settings(file: Path, deep: int = 0) -> None:
+    """Refuses settings that send Git to another computer, also those in the files they include."""
+    at = real(file)
+    if not at.is_file():
+        return
+    if deep > 10:
+        raise WorkspaceError("That project's settings include too many others")
+    # Not from the project's folder, and with none of its own, so that Git reads this one file and nothing else.
+    listed = _git("config", "--file", str(at), "--no-includes", "-z", "--list", cwd=tempfile.gettempdir(),
+                  env={"GIT_DIR": NULL}, timeout=LOOK)
+    for entry in listed.decode("utf-8", "surrogateescape").split("\0"):
+        key, _, value = entry.partition("\n")
+        more = key == "include.path" or (key.startswith("includeif.") and key.endswith(".path"))
+        if (more or key.startswith("core.")) and elsewhere(value):
+            raise WorkspaceError(ELSEWHERE)
+        if more:
+            _settings(file.parent / os.path.expanduser(value), deep + 1)
+
+
+def _borrows(objects: Path, deep: int = 0) -> None:
+    """The same for the folders that a project takes files from."""
+    at = real(objects)
+    list_ = real(at / "info" / "alternates")
+    if deep > 5 or not list_.is_file():  # Git goes no deeper either
+        return
+    for line in _text(list_).split("\n"):
+        if line.startswith('"'):
+            raise WorkspaceError("That project takes files from a folder with an odd name")
+        if line and not line.startswith("#"):
+            _borrows(_joined(at, line), deep + 1)
+
+
+def _check(path) -> tuple[Path, dict]:
+    """The folder, and what tells Git where its project is, so that it doesn't look for itself."""
+    at = real(path)
+    if not at.is_dir():
+        raise WorkspaceError("There is no folder there")
+    git, common = _git_folders(at)
+    here = {"GIT_DIR": str(git), **({"GIT_COMMON_DIR": str(common)} if common != git else {})}
     try:
-        _git("rev-parse", "--verify", "-q", "HEAD^{commit}", cwd=path)
-    except WorkspaceError:
-        raise WorkspaceError("That project has no commits yet") from None
+        for file in (common / "config", git / "config.worktree"):
+            _settings(file)
+        _borrows(common / "objects")
+        # Git looks for itself this once: only then it refuses a project that belongs to another account.
+        said = _git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=at,
+                    env={"GIT_CEILING_DIRECTORIES": str(at.parent)}, timeout=LOOK)
+    except GitSaidNo:
+        raise WorkspaceError("Git can't read that project. It may belong to another account on this computer") from None
+    if real(said.decode("utf-8", "surrogateescape").rstrip("\r\n")) != common:
+        raise WorkspaceError(NO_PROJECT)
+    try:
+        _git("rev-parse", "--verify", "-q", "HEAD^{commit}", cwd=at, env=here, timeout=LOOK)
+    except GitSaidNo:
+        raise WorkspaceError(NO_COMMITS) from None
+    return at, here
 
 
 def project_of(path: Path) -> Path:
     """The Git project that this folder is in, or the folder itself."""
-    return next((p for p in (path, *path.parents) if (p / ".git").exists()), path)
+    return next((p for p in (path, *path.parents) if os.path.lexists(p / ".git")), path)
+
+
+def repository(path: str) -> str:
+    """Which repository a project's folder belongs to: the same for all its working copies. Empty if it has none."""
+    try:
+        return os.path.normcase(_git_folders(real(path))[1])
+    except (WorkspaceError, OSError, ValueError):
+        return ""
 
 
 def folder_problem(path: str) -> str | None:
@@ -104,14 +222,16 @@ def folder_problem(path: str) -> str | None:
         _check(path)
     except WorkspaceError as exc:
         return str(exc)
+    except (OSError, ValueError):
+        return "That folder can't be read"
     return None
 
 
 def make_bundle(path: str) -> bytes:
     """The project's committed history. Uncommitted changes are not included."""
-    _check(path)
-    shallow = _git("rev-parse", "--is-shallow-repository", cwd=path).strip() == b"true"
-    data = _latest_only(path) if shallow else _git("bundle", "create", "-q", "-", "HEAD", cwd=path)
+    at, here = _check(path)
+    shallow = _git("rev-parse", "--is-shallow-repository", cwd=at, env=here).strip() == b"true"
+    data = _latest_only(at, here) if shallow else _git("bundle", "create", "-q", "-", "HEAD", cwd=at, env=here)
     if len(data) > MAX_BUNDLE:
         raise WorkspaceError("That project is too big (over 1 GB of history)")
     return data

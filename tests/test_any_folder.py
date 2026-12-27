@@ -122,6 +122,7 @@ def test_taking_a_turned_off_folder_from_the_list_needs_the_phone(op):
 def test_another_working_copy_of_a_turned_off_project_is_off_too(b, store, tmp_path):
     git(store, "worktree", "add", "-q", "--detach", str(tmp_path / "copy"))
     (store / "part").mkdir()
+    (store / ".git" / "modules").mkdir()
     git(store, "init", "-q", f"--separate-git-dir={store / '.git' / 'modules' / 'part'}", str(store / "part"))
     git(store / "part", "commit", "-q", "--allow-empty", "-m", "one")
     for at in (tmp_path / "copy", store / "part"):

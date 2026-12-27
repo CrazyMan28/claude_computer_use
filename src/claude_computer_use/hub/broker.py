@@ -8,14 +8,15 @@ says is kept as untrusted text.
 from __future__ import annotations
 
 import base64
+import os
 import secrets
 import time
-from collections import OrderedDict, deque
+from collections import Counter, OrderedDict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
-from claude_computer_use.hub import steps
+from claude_computer_use.hub import steps, workspace
 from claude_computer_use.hub.common import HubError, Unreadable, redact
 from claude_computer_use.hub.talk import WHY, Talk
 from claude_computer_use.hub.windows import Windows
@@ -27,6 +28,8 @@ from claude_computer_use.security.signing import MAX_MESSAGE, ApprovalError
 ASK_TTL = 600
 MAX_ASKS, ASKS_TIME = 20, 600  # how often one caller may ring the phone, and in how many seconds
 MAX_WAITING = 5  # requests one caller may have waiting on the phone
+MAX_LOOKS = 4  # folders that are looked at for one caller at the same time
+OFF = "no such project, or it is turned off"
 MAX_QUESTIONS = 20
 BLIND = 3  # seconds the settings may be unreadable before runs are ended
 START_TIMEOUT = 120
@@ -63,6 +66,7 @@ class Run:
     sends: dict = field(default_factory=dict)
     texting: bool = False
     path: str = ""
+    repo: str = ""  # which repository a folder was that the caller named, when they asked
     missing: int = 0
     inbox: deque = field(default_factory=deque)  # messages from other agents it hasn't seen
     partners: set = field(default_factory=set)  # the runs it exchanged messages with
@@ -83,6 +87,8 @@ class Broker:
         self._batch: tuple[int, list[dict]] = (int(time.time()), [])  # the last orders given, and their number
         self._blind = 0.0  # since when the settings can't be read
         self._rang: dict[str, deque] = {}
+        self._repos: dict[str, str] = {}  # folder -> the repository it belongs to
+        self._looks: Counter = Counter()
         self.wake: Callable[[], None] = lambda: None
         self.bridges: dict = {}  # kind -> what runs it, for agents the runner doesn't
         self.talk = Talk(self)
@@ -101,7 +107,7 @@ class Broker:
         """The project, if this caller may use this agent there now."""
         p = self._project(self._may(caller, target), caller, target, project)
         if not p or not p.get("enabled"):
-            raise HubError("no such project, or it is turned off")
+            raise HubError(OFF)
         return p
 
     @staticmethod
@@ -119,27 +125,55 @@ class Broker:
         there = pol["hub"]["projects"]
         if project in there or not (self._any_folder(pol, caller, target) and Path(project).is_absolute()):
             return there.get(project)
-        return next((p for p in there.values() if Path(p["path"]) == Path(project)), {"path": project, "enabled": True})
+        listed = next((p for p in there.values() if Path(p["path"]) == Path(project)), None)
+        return listed or {"path": project, "enabled": not self._kept_out(there, project)}
+
+    def _kept_out(self, there: dict, project: str) -> bool:
+        """Whether the owner turned off another working copy of the same repository, or the one it is a part of."""
+        mine = self._repo(project)
+        off = {self._repo(p["path"]) for p in there.values() if not p.get("enabled")} - {""}
+        return any(mine == r or mine.startswith(r + os.sep) for r in off)
+
+    def _repo(self, path: str) -> str:
+        if path not in self._repos:
+            self._repos[path] = workspace.repository(path)
+        return self._repos[path]
 
     def _place(self, caller: str, target: str, project: str) -> str:
-        """What a run calls its project: the owner's name for it, or the whole path of a folder that has none."""
+        """What a run calls its project: the owner's name for it, or the whole path of a folder that has none.
+        Reads the disk and asks Git, so never with the lock, and not on the server's own thread."""
         if not isinstance(project, str) or not Path(project).is_absolute():
             return project
         pol = self._may(caller, target)
         if not self._is_here(pol, caller):
             return project  # nobody has a project of that name, and more is not said
+        with self._lock:
+            if self._looks[caller] >= MAX_LOOKS:
+                raise HubError("ccu is still looking at the last folders you named; try again in a moment")
+            self._looks[caller] += 1
         try:
-            at = steps.folder(project)
+            return self._look(pol, caller, target, project)
         except CoreError as exc:
             raise HubError(str(exc)) from None
-        if at["name"] in pol["hub"]["projects"]:
-            return at["name"]
+        finally:
+            with self._lock:
+                self._looks[caller] -= 1
+
+    def _look(self, pol: dict, caller: str, target: str, project: str) -> str:
+        there, (at, name) = pol["hub"]["projects"], steps.place(project)
+        if name in there:
+            return name
         if not self._any_folder(pol, caller, target):
             raise HubError(f"the owner chose the folders that {target} may work in; agent_profiles lists them as projects")
-        if at["problem"]:
-            raise HubError(f"{at['path']}: {at['problem']}. An agent works on a copy that Git makes of a project's last commit. "
-                           "Name another folder, or ask the owner whether you should make this one a Git project with a first commit")
-        return at["path"]
+        for path in (str(at), *(p["path"] for p in there.values() if not p.get("enabled"))):
+            self._repos[path] = workspace.repository(path)  # as it is now, and not when it was last looked at
+        if self._kept_out(there, str(at)):
+            raise HubError(OFF)
+        if why := workspace.folder_problem(str(at)):
+            raise HubError(f"{at}: {why}. An agent works on a copy that Git makes of a project's last commit. Name another folder"
+                           + (", or ask the owner whether you should make this one a Git project with a first commit"
+                              if why in (workspace.NO_PROJECT, workspace.NO_COMMITS) else ""))
+        return str(at)
 
     def _may(self, caller: str, target: str) -> dict:
         """The rules, if this caller may use this agent at all right now."""
@@ -212,9 +246,9 @@ class Broker:
                 "projects": [n for n, p in hub["projects"].items() if p.get("enabled")] if agents else []}
 
     def start(self, caller: str, target: str, project: str, message: str, key: str) -> dict:
-        project = self._place(caller, target, project)  # asks Git, so without the lock
+        self._text(message, key)
+        project = self._place(caller, target, project)
         with self._lock:
-            self._text(message, key)
             message = audit.clean(message)
             p = self._check(caller, target, project)
             what = (target, project, message)
@@ -230,7 +264,8 @@ class Broker:
                 raise HubError(f"{MAX_WAITING} of your requests are already waiting for the owner")
             self._ring(caller, target)
             run = Run(id="run_" + secrets.token_urlsafe(9), caller=caller, target=target, project=project,
-                      kind=hub["agents"][target]["kind"], created=time.time(), touched=time.time())
+                      kind=hub["agents"][target]["kind"], created=time.time(), touched=time.time(),
+                      repo=self._repos.get(project, ""))
             self._runs[run.id] = run
             self._starts[(caller, key)] = (what, run.id)
             self._trim()
@@ -368,7 +403,9 @@ class Broker:
             run = self._any(run_id)
             if run.status != "starting":
                 raise HubError("the run is not starting")
-            path = run.path
+            path, repo = run.path, run.repo
+        if repo and workspace.repository(path) != repo:
+            raise HubError("that folder is another project now than when it was asked for")
         return self._make_bundle(path)
 
     def events(self, events: list[dict]) -> None:

@@ -159,7 +159,7 @@ export async function addFolder(c) {
 }
 export const editFolder = (c, name) => { const p = c.st.hub.projects[name]; c.open({ kind: 'folder', form: { old: name, name, path: p.path || '', tests: (p.tests || []).join('\n') } }); };
 function folder(c, { form: f }) {
-  const key = f.old ? `folder:${f.old}` : 'project-new', set = (more) => go(c, { form: { ...c.ui.sheet.form, ...more } }), taken = !f.old && Boolean(own(c.st.hub.projects, f.name.trim())), p = c.pending(key);
+  const key = f.old ? `folder:${f.old}` : 'project-new', set = (more) => go(c, { form: { ...c.ui.sheet.form, ...more } }), taken = !f.old && Boolean(own(c.st.hub.projects, f.name.trim())), p = c.pending(key), any = Boolean(c.st.hub.any_folder);
   const asked = p && f.old && opsOf(c.waiting.find((r) => r.id === p.id) || {}).find((o) => o.op === 'project_set')?.tests;
   return sheet(c, { id: 'folder', title: f.old ? visible(f.old) : 'Add this folder?', wide: true },
     h('form', { class: 'form', key: 'form', on: { submit: (e) => {
@@ -172,7 +172,8 @@ function folder(c, { form: f }) {
     !f.old && field({ id: 'name', label: 'Name', hint: 'Lowercase letters, digits, - and _', value: f.name, on: { input: (e) => set({ name: e.target.value }) } }), taken && note('taken', 'bad', 'There is already a folder with this name. Give this one another name.'),
     field({ id: 'tests', label: 'Commands agents may run here without asking', hint: 'One per line, for example: npm test. Leave it empty to be asked.', tag: 'textarea', rows: 3, value: f.tests, on: { input: (e) => set({ tests: e.target.value }) } }), Array.isArray(asked) && h('p', { class: 'wn', key: 'asked' }, 'You asked for these. They wait for your phone: ', code(asked.join(', '))),
     btn(p ? 'Waiting. Press to take it back' : f.old ? 'Save' : 'Ask my phone', null, { type: 'submit', on: {}, cls: 'w wide', disabled: c.offline || c.s.busy.has(key) || (!p && (Boolean(f.problem) || taken || !f.name.trim())) }), said(c, key)),
-    f.old && sure(c, { words: `Remove ${visible(f.old)}`, label: `Remove ${visible(f.old)}`, lost: `Agents can't work in ${visible(f.old)} any more. The folder itself stays.`, cls: 'r wide', run: () => c.s.change(`rm:${key}`, { op: 'project_remove', name: f.old }) }));
+    f.old && any && !c.st.hub.projects[f.old]?.enabled && note('stays', '', 'This one is off, and it stays on the list. It keeps agents out of this folder while they may pick any other.'),
+    f.old && !(any && !c.st.hub.projects[f.old]?.enabled) && sure(c, { words: `Remove ${visible(f.old)}`, label: `Remove ${visible(f.old)}`, lost: any ? 'Agents can still pick it, because they may pick any of your Git projects. To keep them out, switch it off instead.' : `Agents can't work in ${visible(f.old)} any more. The folder itself stays.`, cls: 'r wide', run: () => c.s.change(`rm:${key}`, { op: 'project_remove', name: f.old }) }));
 }
 
 // ---- the rest

@@ -209,6 +209,10 @@ def register(mcp, client_name, run=lambda: None) -> None:
         def tool(**kw):
             return call(client_name(), fn.__name__, kw, run())
 
+        if fn is agent_start:  # it looks at a folder, which can take as long as the disk does
+            async def tool(**kw):
+                return await asyncio.to_thread(call, client_name(), fn.__name__, kw, run())
+
         sig = inspect.signature(fn, eval_str=True)
         tool.__signature__ = sig.replace(parameters=list(sig.parameters.values())[1:],
                                          return_annotation=dict)
