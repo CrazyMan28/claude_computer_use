@@ -555,8 +555,11 @@ def test_slow_bodies_only_push_each_other_out(link, tmp_path, many):
         await raw(app, b"7.7.7.7", quick)[1]  # it has asked core once
         slow = [raw(app, f"6.6.{i if many else 6}.6".encode(), never) for i in range(100 if many else 20)]
         tasks = [asyncio.create_task(c) for _, c in slow]
-        await asyncio.sleep(0.1)
-        refused = sum(bool(s) and s[0]["status"] == 429 for s, _ in slow)
+        for _ in range(200):  # a slow computer needs longer than any fixed time
+            await asyncio.sleep(0.01)
+            refused = sum(bool(s) and s[0]["status"] == 429 for s, _ in slow)
+            if refused >= (70 if many else 15):
+                break
 
         sent, call = raw(app, b"7.7.7.7", quick)
         await call

@@ -116,8 +116,11 @@ def test_slow_uploads_to_the_phone_door_push_out_only_their_own():
 
     async def go():
         slow = [asyncio.create_task(one("100.64.0.9", never)) for _ in range(50)]
-        await asyncio.sleep(0.05)
-        refused = sum(t.done() for t in slow)
+        for _ in range(200):  # a slow computer needs longer than any fixed time
+            await asyncio.sleep(0.01)
+            refused = sum(t.done() and t.result() == 429 for t in slow)
+            if refused >= 40:
+                break
         phone = await one("100.64.0.2", quick)
         return refused, phone, await asyncio.gather(*slow)
 
