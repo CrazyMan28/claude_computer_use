@@ -262,6 +262,23 @@ def test_events_say_when_something_changed(core):
     assert core._listeners == []
 
 
+def test_events_say_when_another_program_finished_a_step(core):
+    """`ccu isolate` runs as administrator, in a program of its own. Nothing in this one is told."""
+    steps = [{"id": "account", "done": False}]
+    core.state_parts["steps"] = lambda: [dict(s) for s in steps]
+
+    async def go():
+        gen = device_api.event_stream(core, heartbeat=0.2, look=0.02)
+        assert "ready" in await anext(gen)
+        assert "still here" in await asyncio.wait_for(anext(gen), 2)  # quiet as long as nothing is new
+        steps[0]["done"] = True
+        assert "changed" in await asyncio.wait_for(anext(gen), 2)
+        assert "still here" in await asyncio.wait_for(anext(gen), 2)
+        await gen.aclose()
+
+    asyncio.run(go())
+
+
 # ---- listener
 
 def test_certificate_is_kept_and_its_fingerprint_matches(core):

@@ -32,7 +32,7 @@ const TODO = ['Pair your phone', 'Choose who works together', 'Give agents an ac
 function claude(c, at, next) {
   const open = Boolean(c.s.setup?.open);
   return step(open ? 'opened' : 'claude', open ? 'Go on in Claude Code' : 'Let Claude set it up',
-    open ? 'Answer its questions in the window that opened. If it asks first whether you trust the folder, say yes. It is an empty one that ccu made.' : 'Claude Code opens and asks you a few questions. Then it connects your agents with each other. You approve it on your phone.',
+    open ? 'Answer its questions in the window that opened. If it first asks whether you trust the folder, choose Yes with the arrow keys, because No may be marked. It is an empty folder that ccu made.' : 'Claude Code opens and asks you a few questions. Then it connects your agents with each other. You approve it on your phone.',
     open && h('div', { class: 'rows', key: 'todo' }, TODO.map((title, i) => row({ key: i, title: next === 'signin' && i === at ? 'Sign in to your agents' : title, sub: i < at ? 'Done' : i === at ? 'Now' : 'Later' }))),
     h('div', { class: 'fin' }, !open && btn('Set up with Claude', () => openClaude(c), { cls: 'y', disabled: c.offline || c.s.busy.has(claudeKey) }), btn('Do it by hand', () => c.set({ hand: true }))),
     said(c, claudeKey), noClaude(c));

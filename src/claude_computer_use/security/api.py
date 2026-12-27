@@ -99,19 +99,29 @@ def state(core: Core, me: str, tools: list[str]) -> dict:
     return out
 
 
-async def event_stream(core: Core, heartbeat: float = 25):
+async def event_stream(core: Core, heartbeat: float = 25, look: float = 3):
     """Server-sent events. "changed" means: fetch /v1/state again."""
     loop, wake = asyncio.get_running_loop(), asyncio.Event()
     off = core.on_event(lambda: loop.call_soon_threadsafe(wake.set))
+
+    def steps():  # `ccu isolate` is another program, so what it did has to be looked for
+        return core.state_parts.get("steps", list)()
+
     try:
         yield "event: ready\ndata: {}\n\n"
+        seen, said = steps(), time.monotonic()
         while True:
             try:
-                await asyncio.wait_for(wake.wait(), heartbeat)
+                await asyncio.wait_for(wake.wait(), look)
                 wake.clear()
-                yield "event: changed\ndata: {}\n\n"
             except asyncio.TimeoutError:
-                yield ": still here\n\n"
+                if steps() == seen:
+                    if time.monotonic() - said >= heartbeat:
+                        said = time.monotonic()
+                        yield ": still here\n\n"
+                    continue
+            seen, said = steps(), time.monotonic()
+            yield "event: changed\ndata: {}\n\n"
     finally:
         off()
 
