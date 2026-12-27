@@ -34,7 +34,7 @@ import java.io.IOException
  * anything on it, is refused, so nothing here can reach the network by itself.
  */
 @SuppressLint("ViewConstructor", "RequiresFeature") // supported() is checked before this is made
-class WebUi(context: Context, private val scope: CoroutineScope, private val bridge: UiBridge, private val crashed: () -> Unit) : WebView(context) {
+class WebUi(context: Context, private val scope: CoroutineScope, private val bridge: UiBridge, start: Float, private val crashed: () -> Unit) : WebView(context) {
     private var page: JavaScriptReplyProxy? = null
 
     /** Called when the page moved, so the back gesture knows whether there is somewhere to go. */
@@ -59,12 +59,12 @@ class WebUi(context: Context, private val scope: CoroutineScope, private val bri
         webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) = request.deny()
         }
-        connect()
+        connect(start)
         loadUrl(PAGE)
     }
 
     /** How much of the page the system's own bar at the bottom lies over, in the page's measure. The page keeps its buttons above that. */
-    var room = 0f
+    var room = start
         set(value) {
             if (field == value) return
             field = value
@@ -87,7 +87,7 @@ class WebUi(context: Context, private val scope: CoroutineScope, private val bri
         page?.postMessage(Json.write(mapOf("event" to event)))
     }
 
-    private fun connect() {
+    private fun connect(start: Float) {
         WebViewCompat.addWebMessageListener(this, "ccuNative", setOf(ORIGIN)) { _, message, origin, mainFrame, reply ->
             if (mainFrame && origin == ORIGIN.toUri()) {
                 page = reply
@@ -99,7 +99,7 @@ class WebUi(context: Context, private val scope: CoroutineScope, private val bri
                 }
             }
         }
-        WebViewCompat.addDocumentStartJavaScript(this, HOST_SCRIPT, setOf(ORIGIN))
+        WebViewCompat.addDocumentStartJavaScript(this, HOST_SCRIPT.replace("'ROOM'", start.toString()), setOf(ORIGIN))
     }
 
     private fun blockServiceWorkers() {
@@ -184,6 +184,7 @@ private const val HOST_SCRIPT = """
   };
   Object.defineProperty(window, 'ccu', { value: Object.freeze({
     platform: 'phone',
+    room: 'ROOM', // as [room], for the first picture of the page. Later changes come as an event
     call: (method, path, body) => new Promise((resolve) => {
       const id = ++last;
       waiting.set(id, resolve);

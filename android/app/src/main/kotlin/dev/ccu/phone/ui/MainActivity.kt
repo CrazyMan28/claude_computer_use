@@ -40,8 +40,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -49,6 +50,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import dev.ccu.phone.CcuApp
@@ -92,8 +95,14 @@ class MainActivity : SecureActivity(ignoreCovered = false) {
         var web by remember { mutableStateOf<WebUi?>(null) }
         var dim by remember { mutableStateOf(false) }
         val dark by animateColorAsState(if (dim) SCRIM else Color.Transparent, tween(200), label = "dim")
+        val safe = WindowInsets.safeDrawing
         Column(Modifier.fillMaxSize().background(palette.wall).windowInsetsPadding(WindowInsets.ime)
-            .drawWithContent { drawContent(); drawRect(dark, size = Size(size.width, size.height - (web?.height ?: 0))) }
+            .drawWithContent {
+                drawContent()
+                // Everything but the page, which goes dark by itself. On its side the phone has room left and right of it too.
+                val left = safe.getLeft(this, layoutDirection).toFloat()
+                clipRect(left, size.height - (web?.height ?: 0), left + (web?.width ?: 0), size.height, ClipOp.Difference) { drawRect(dark) }
+            }
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
             // What a press next to a panel does: it closes the panel.
             ComputerBar(active.label, status) { if (dim && web?.canGoBack() == true) web?.goBack() else open(ComputersActivity::class.java) }
@@ -121,7 +130,8 @@ class MainActivity : SecureActivity(ignoreCovered = false) {
         }
         key(crashes) {
             AndroidView({ context ->
-                WebUi(context, lifecycleScope, UiBridge(app.api(computer)::call, ::open, ::copy, dim)) { crashes++ }.also { view ->
+                val bar = ViewCompat.getRootWindowInsets(window.decorView)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+                WebUi(context, lifecycleScope, UiBridge(app.api(computer)::call, ::open, ::copy, dim), bar / resources.displayMetrics.density) { crashes++ }.also { view ->
                     view.onHistory = { canGoBack = view.canGoBack() }
                     made(view)
                 }
@@ -169,7 +179,7 @@ fun ComputerBar(label: String, status: Link.Status, open: () -> Unit) {
         else -> "Not connected" to palette.bad
     }
     Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Computers and settings", role = Role.Button, onClick = open).semantics { stateDescription = words }
-        .heightIn(min = 48.dp).padding(horizontal = 20.dp, vertical = 6.dp),
+        .heightIn(min = 48.dp).padding(horizontal = 18.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.size(9.dp).background(dot, CircleShape))
         Text(label, Modifier.weight(1f), color = palette.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
