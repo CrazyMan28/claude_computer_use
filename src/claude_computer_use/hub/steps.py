@@ -69,7 +69,8 @@ def projects(most: int = 4) -> list[str]:
     except (OSError, ValueError, KeyError, TypeError):  # no Claude Code yet, or a file we don't understand
         return []
     out: list[str] = []
-    for _, at in sorted(seen, reverse=True)[:12]:  # Git is asked about each one, so not about hundreds
+    each = dict.fromkeys(at for _, at in sorted(seen, reverse=True))  # on Windows C:/shop and c:/shop are one folder
+    for at in list(each)[:12]:  # Git is asked about each one, so not about hundreds
         if len(out) < most and not workspace.folder_problem(str(at)):
             out.append(str(at))
     return out

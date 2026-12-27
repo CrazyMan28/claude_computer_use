@@ -104,7 +104,7 @@ def used(at, *folders):
     (at / ".claude.json").write_text(json.dumps({"projects": {str(f).replace("\\", "/"): {} for f in folders}}))
     for age, f in enumerate(folders):
         seen = at / "projects" / re.sub("[^a-zA-Z0-9]", "-", str(f))
-        seen.mkdir()
+        seen.mkdir(exist_ok=True)
         os.utime(seen, (1e9 - age, 1e9 - age))
 
 
@@ -119,6 +119,14 @@ def test_the_projects_claude_code_was_last_used_in_are_offered_if_agents_can_wor
     for broken in ("{", "[]", '{"projects": []}', '{"projects": {"a\\u0000b": {}}}'):
         (tmp_path / "cc" / ".claude.json").write_text(broken)
         assert steps.projects() == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere these are two folders")
+def test_a_folder_that_claude_code_knows_by_two_names_is_offered_once(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    shop, blog = project(tmp_path, "shop"), project(tmp_path, "blog")
+    used(tmp_path / "cc", shop, str(shop)[0].swapcase() + str(shop)[1:], blog)  # as C: and as c:, which VS Code writes
+    assert len(steps.projects()) == 2 and steps.projects(1) == steps.projects()[:1]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows allows no such name")
