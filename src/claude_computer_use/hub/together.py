@@ -46,23 +46,16 @@ def _rules(kinds: list[str], joined: list[str], rule: Optional[str], windows: bo
     return ops
 
 
-def _put_all(edits: list[tuple[Path, Callable[[], None]]]) -> None:
-    """Each edit changes one file. If one can't, those before it are put back as they were."""
-    done: list[tuple[Path, Optional[bytes], bytes]] = []
-    try:
-        for path, edit in edits:
-            before = path.read_bytes() if path.exists() else None
-            edit()
-            done.append((path, before, path.read_bytes()))
-    except Exception:
-        for path, before, after in reversed(done):
-            if path.read_bytes() != after:
-                continue  # somebody else wrote it meanwhile
-            if before is None:
-                path.unlink()
-            else:
-                hooks.put(path, before)
-        raise
+def _stricter(ops: list[dict]) -> list[str]:
+    """What asks from now on and did not before. It needs no approval, but the owner reads it with the rest."""
+    hub, out = policy.load_policy()["hub"], []
+    was = [hub["pairs"].get(f"{o['caller']}>{o['target']}") if o["op"] == "pair_set" else hub["talk"].get(f"{o['sender']}>{o['receiver']}")
+           for o in ops if o["op"] in ("pair_set", "talk_set") and o["mode"] == "ask"]
+    if "allow" in was:
+        out.append("Messages between these agents ask you first from now on")
+    does = {"change": "changes files", "run": "runs commands"}
+    return out + [f"In windows you open, {hooks.APPS[o['app']]} asks you before it {' or '.join(does[k] for k in does if k in o)}"
+                  for o in ops if o["op"] == "window_rules"]
 
 
 def afterwards(kinds: list[str], windows: bool, check: bool) -> list[str]:
@@ -95,7 +88,7 @@ def ask(core: Core, actor: str, kinds, folder=None, rule=None, windows=False, ch
         ops.insert(0, {"op": "hub", "enabled": True})
 
     edits: list[tuple[Path, Callable[[], None]]] = []
-    notes, fresh = [], [k for k in kinds if k in CONNECTED and not connect.connected(k)]
+    files, notes, fresh = [], [], [k for k in kinds if k in CONNECTED and not connect.connected(k)]
     for name in fresh:
         token = policy.new_token()
         entry = connect.entry_for(name, token)
@@ -109,9 +102,9 @@ def ask(core: Core, actor: str, kinds, folder=None, rule=None, windows=False, ch
            if on and not hooks.current(app, hook)]
     for app, hook in add:
         edits.append((hooks.file_of(app).resolve(), lambda app=app, hook=hook: hooks._write(app, hook, True)))
-        notes.append(f'ccu adds its hook "{hooks.LABELS[hook]}" for {hooks.APPS[app]} to {hooks.file_of(app)}')
+        files.append(f'ccu adds its hook "{hooks.LABELS[hook]}" for {hooks.APPS[app]} to {hooks.file_of(app)}')
     if add:
-        notes.append(f"Each hook runs {hooks.program()}. ccu saves a copy of these files first and changes nothing else in them")
+        notes.append(f"Each hook runs {hooks.program()}. ccu saves a copy of the files with the hooks first, and changes nothing else in them")
 
     core.withdraw(_asked)
     if not ops and not edits:
@@ -120,7 +113,8 @@ def ask(core: Core, actor: str, kinds, folder=None, rule=None, windows=False, ch
         core.withdraw(connect._asked.pop(name, ""))
     for which in add:
         core.withdraw(hooks._asked.pop(which, ""))
-    got = core.change(actor, {"changes": ops}, first=lambda: _put_all(edits), note="\n".join(notes))
+    got = core.change(actor, {"changes": ops}, first=lambda: hooks.put_all(edits), files=files,
+                      stricter=_stricter(ops), note="\n".join(notes))
     if _asked := got.get("id", ""):
         connect._asked.update(dict.fromkeys(fresh, _asked))
         hooks._asked.update(dict.fromkeys(add, _asked))

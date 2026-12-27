@@ -152,10 +152,12 @@ class Windows:
         with self.talk.b._lock:
             self._window(app, session, cwd)
         rule, why = decide(policy.load_policy(), app, tool, source)
+        # Any server can be called ccu, and the owner sees only the name.
+        shown = f"{tool} (not ccu's own)" if source not in ("", "user") and re.match("mcp__.*ccu", tool, re.I) else tool
         if rule == "ask":
             asked: list[str] = []
             answer = await self.core.ask(
-                app, tool, args, policy.load_policy(), kind="window_tool", project=audit.clean(cwd)[:300], asked=asked,
+                app, shown, args, policy.load_policy(), kind="window_tool", project=audit.clean(cwd)[:300], asked=asked,
                 still=lambda: decide(policy.load_policy(), app, tool, source)[0] == "ask")
             if answer == "approved" and decide(policy.load_policy(), app, tool, source)[0] != "deny":
                 return {"decision": "allow", "reason": "approved on the phone"}
@@ -164,7 +166,7 @@ class Windows:
                 return {"decision": "deny", "reason": why}
         elif rule == "allow":
             return {}
-        audit.record(app, tool, "denied", why, {"folder": cwd})
+        audit.record(app, shown, "denied", why, {"folder": cwd})
         return {"decision": "deny", "reason": why}
 
     # ---- windows that went away

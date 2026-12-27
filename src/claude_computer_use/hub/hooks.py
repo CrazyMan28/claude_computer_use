@@ -12,7 +12,7 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from claude_computer_use import config as cfgmod
 from claude_computer_use.hub.common import only_once, same_style
@@ -196,6 +196,30 @@ def put(path: Path, data: bytes, how: int = os.O_TRUNC) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | how | getattr(os, "O_BINARY", 0), 0o600)
     with os.fdopen(fd, "wb") as f:
         f.write(data)
+
+
+def put_all(edits: list[tuple[Path, Callable[[], None]]]) -> Callable[[], None]:
+    """Each edit changes one file. If one can't, those before it are put back as they were. Returns what puts all of them back."""
+    done: list[tuple[Path, Optional[bytes], bytes]] = []
+
+    def back() -> None:
+        for path, before, after in reversed(done):
+            if path.read_bytes() != after:
+                continue  # somebody else wrote it meanwhile
+            if before is None:
+                path.unlink()
+            else:
+                put(path, before)
+
+    try:
+        for path, edit in edits:
+            before = path.read_bytes() if path.exists() else None
+            edit()
+            done.append((path, before, path.read_bytes()))
+    except Exception:
+        back()
+        raise
+    return back
 
 
 def _keep(path: Path, raw: bytes) -> None:

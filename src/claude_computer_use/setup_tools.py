@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -42,6 +43,13 @@ INSTALLS: dict[str, list[str]] = {
     "claude": ["npm", "install", "-g", "@anthropic-ai/claude-code"],
     "codex": ["npm", "install", "-g", "@openai/codex"],
 }
+
+
+def by_hand(tool: str) -> str:
+    """The install command as a person types it. A path with backslashes would not survive Bash."""
+    return subprocess.list2cmdline([Path(INSTALLS[tool][0]).stem, *INSTALLS[tool][1:]])
+
+
 _LINUX_HELP = {"tailscale": "Install it from tailscale.com/download/linux",
                "git": "Install it with your package manager, for example: sudo apt install git"}
 _APP_NAMES = {"claude_app": "Claude app", "codex_app": "Codex app", "forge_app": "Forge", "grok_app": "Grok"}
@@ -120,10 +128,13 @@ def _claude_with_the_skill() -> tuple[list[str], dict, Path]:
     cmd = agent_command("claude")
     if not cmd:
         raise ValueError("Claude Code is not installed")
-    cli.install_skill()
+    if not cli.install_skill():
+        raise ValueError("Claude Code has another skill called ccu already. Rename that one, then try again")
     at = cfgmod.data_dir() / "claude"  # an empty folder, so no project's rules get mixed in
     at.mkdir(parents=True, exist_ok=True)
-    path = [os.environ.get("PATH", ""), str(Path.home() / ".local" / "bin"), str(Path(sys.executable).parent)]
+    if any(at.iterdir()):
+        at = Path(tempfile.mkdtemp(prefix="claude-", dir=at.parent))
+    path = [os.environ.get("PATH", ""), str(Path(cmd[0]).parent), str(Path.home() / ".local" / "bin"), str(Path(sys.executable).parent)]
     keep = {k: v for k, v in os.environ.items() if k == "CLAUDE_CONFIG_DIR"}
     return [*cmd, "/ccu"], {**keep, "PATH": os.pathsep.join(path)}, at
 

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Optional
 
 from claude_computer_use import config as cfgmod
-from claude_computer_use.hub import agents
+from claude_computer_use.hub import agents, hooks
 from claude_computer_use.hub.common import only_once, same_style
 from claude_computer_use.security import policy
 from claude_computer_use.security.core import Core, CoreError
@@ -157,7 +157,7 @@ def connect(core: Core, actor: str, name, on=True) -> dict:
     entry = entry_for(name, token)
     if name != "forge":
         write(name, entry, save=False)  # find out now, not after the owner approved
-    got = core.change(actor, add(name, token), first=lambda: write(name, entry) if name != "forge" else None,
+    got = core.change(actor, add(name, token), first=lambda: hooks.put_all([(file_of(name).resolve(), lambda: write(name, entry))] if name != "forge" else []),
                       note="Whatever it was allowed on this computer before is taken away."
                            + (f" ccu adds its entry to {file_of(name)}." if name != "forge" else ""))
     _asked[name] = got["id"]
