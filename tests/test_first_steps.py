@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from claude_computer_use import cli, setup_tools
+from claude_computer_use import cli
 from claude_computer_use.hub import agents, connect, isolation, service, steps, workspace
 from claude_computer_use.security import listeners, policy
 from fakephone import Phone
