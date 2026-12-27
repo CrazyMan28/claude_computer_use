@@ -44,7 +44,8 @@ data class ApprovalRequest(
             // The computer writes one sentence per change, in security/changes.py.
             Kind.CHANGE -> listOfNotNull(
                 Warning.REDUCED.takeIf { target == "reduced_protection" || message.lines().any { it.startsWith("Reduced protection", ignoreCase = true) } },
-                Warning.WITHOUT_ASKING.takeIf { message.lines().any(NO_ASKING::containsMatchIn) })
+                Warning.WITHOUT_ASKING.takeIf { message.lines().any(NO_ASKING::containsMatchIn) },
+                Warning.SETTINGS_FILE.takeIf { "ccu adds its " in message })
             // A name with an @ is a window that the owner opened (hub.talk in docs/api.md).
             Kind.AGENT_MESSAGE -> if (target.startsWith("@")) listOf(Warning.YOUR_WINDOW) else emptyList()
             Kind.HOOK_ON -> listOf(Warning.SETTINGS_FILE)

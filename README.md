@@ -23,7 +23,7 @@ Claude installs ccu, its app and its MCP server, and then goes through the rest 
 - Linux: `curl -fsSL https://raw.githubusercontent.com/CrazyMan28/claude_computer_use/main/install.sh | CCU_SETUP_ARGS=--no-open bash`
 - If you may not pipe a download into a shell, download the script first, read it, and run the file.
 
-Afterwards run `ccu doctor` (it is in `~/.local/bin`). Its last line is always the one next step. Do it, run `ccu doctor` again, and go on until it says everything is set up. The installer also leaves you a skill for this: `~/.claude/skills/ccu/SKILL.md`. Read it now.
+Afterwards run `ccu doctor` (it is in `~/.local/bin`). It ends with `Next:` and the one next step. Do that, run `ccu doctor` again, and go on until it says everything is set up. The installer also leaves you a skill for this: `~/.claude/skills/ccu/SKILL.md`. Read it now.
 
 ## Download the apps
 
@@ -59,7 +59,7 @@ That's it. The installer:
    - registers it with Claude Code as the MCP server **`ccu`**, and adds the skill for "set up ccu"
    - sets up Chrome pairing and opens `chrome://extensions`
 5. installs the desktop app of the same release
-6. runs `ccu doctor`, which shows what's working and, on its last line, what to do next
+6. runs `ccu doctor`, which shows what's working and ends with what to do next
 
 Then start `claude` and type `/mcp`. You should see **`ccu` connected**. Try:
 
@@ -210,7 +210,7 @@ Claude Code asks your permission before each tool call, as with any MCP server. 
 | Command | What it does |
 |---|---|
 | `ccu setup` | One-time setup, safe to re-run. Options: `--port N`, `--rotate-token`, `--no-autostart`, `--no-claude`, `--no-chrome`, `--no-open` |
-| `ccu doctor` | Checks the server, Claude Code registration, pairing host and extension. Its last line is the next step |
+| `ccu doctor` | Checks the server, Claude Code registration, pairing host and extension. It ends with the next step |
 | `ccu start` / `ccu stop` | Start or stop the background server |
 | `ccu serve` | Run the server in the foreground (for debugging) |
 | `ccu pair [--show]` | Chrome pairing help; `--show` prints the port and token |

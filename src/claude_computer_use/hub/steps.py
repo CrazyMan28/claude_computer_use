@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -35,9 +35,17 @@ def steps(core: Core) -> list[dict]:
     ]
 
 
+def local(path: str) -> str:
+    """Refuses a share on another computer before anything looks at it. Even asking whether it exists sends its
+    name there, and on Windows the owner's sign-in."""
+    if path[:2].replace("\\", "/") == "//" or (sys.platform == "win32" and path.startswith(("\\", "/"))):
+        raise CoreError("that is not a folder on this computer. Use its whole path" + (", like C:\\code\\shop" if sys.platform == "win32" else ""))
+    return path
+
+
 def folder(path) -> dict:
     """What a folder would be called here, and why agents couldn't work in it. Said when it is chosen."""
-    if not isinstance(path, str) or not path or "\0" in path or not Path(path).is_absolute():
+    if not isinstance(path, str) or not path or "\0" in path or not Path(local(path)).is_absolute():
         raise CoreError("path is the whole path of a folder")
     at, there = Path(path).resolve(), policy.load_policy()["hub"]["projects"]
     name = next((n for n, p in there.items() if Path(p["path"]) == at), None)
@@ -56,7 +64,7 @@ def projects(most: int = 4) -> list[str]:
         known = json.loads(((home if own else Path.home()) / ".claude.json").read_text(encoding="utf-8"))["projects"]
         for name in known:
             at, notes = Path(name), home / "projects" / re.sub("[^a-zA-Z0-9]", "-", name)
-            if ".claude" not in at.parts and at.is_dir() and notes.is_dir():
+            if name.isprintable() and ".claude" not in at.parts and at.is_dir() and notes.is_dir():
                 seen.append((notes.stat().st_mtime, at))
     except (OSError, ValueError, KeyError, TypeError):  # no Claude Code yet, or a file we don't understand
         return []
@@ -70,14 +78,13 @@ def projects(most: int = 4) -> list[str]:
 def team(kinds, path, rule: Optional[str] = None) -> list[dict]:
     """Everything it takes until Claude Code may message these agents in this folder. Empty if it may already.
     Without a ``rule`` one that exists stays as it is, and a new one asks."""
-    from claude_computer_use.setup_tools import INSTALLS
+    from claude_computer_use.setup_tools import by_hand
 
     if not isinstance(kinds, list) or not kinds or not all(k in ("claude", "codex") for k in kinds):
         raise CoreError("name one or both of: claude, codex")
     for kind in kinds:
         if not agents.command(kind):
-            raise CoreError(f"{changes.APPS[kind]} is not installed. Install it, then try again: "
-                            f"{subprocess.list2cmdline(INSTALLS[kind])}")
+            raise CoreError(f"{changes.APPS[kind]} is not installed. Install it, then try again: {by_hand(kind)}")
     at = folder(path)
     if why := at["problem"]:
         raise CoreError(f"{at['path']}: {why}" + (". Agents work on a copy that Git makes, so it has to be a Git "

@@ -95,8 +95,9 @@ Approve uses the approval key, deny the session key.
 Claude Code message a Codex or another Claude Code that ccu starts in `folder` (needed for these two), and gives Codex
 and Cursor their entry for ccu. With `windows` messages also reach the windows the owner has open, and with `check`
 those windows ask before they change files or run commands: for both ccu adds its hooks. `rule` is how messages go.
-Without it a rule that exists stays, and a new one asks. The phone shows each rule, and each file ccu will edit. If one
-of the files can't be edited, those before it are put back and no rule changes. If there is nothing left to do the
+Without it a rule that exists stays, and a new one asks. The phone shows each rule, also one that gets
+stricter, and each file ccu will edit. If one of the files can't be edited, or the rules can't be saved, every file is
+put back and no rule changes. A folder on another computer (`\\server\share`) is refused before anything looks for it. If there is nothing left to do the
 answer is `{status:"done", nothing: true}`. A second call replaces a request that still waits.
 
 ### Connecting Codex, Cursor and Forge

@@ -11,7 +11,7 @@ import asyncio
 import copy
 import json
 import threading
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 
 from claude_computer_use import config as cfgmod
 from claude_computer_use.security import audit, changes, policy
@@ -223,13 +223,16 @@ class Core:
             return True
         return any(a[:len(b)] == b[:len(a)] for a in places for b in changes.touched(new, after))
 
-    def change(self, actor: str, body: dict, first: Callable[[], None] = lambda: None, note: str = "") -> dict:
+    def change(self, actor: str, body: dict, first: Callable[[], Optional[Callable[[], None]]] = lambda: None, note: str = "",
+               files: Sequence[str] = (), stricter: Sequence[str] = ()) -> dict:
         """One operation, or ``{"changes": [...]}``: all or nothing, with one approval.
 
-        ``first`` runs once it is approved, just before it is saved, and may raise to refuse.
-        ``note`` is what else the owner signs, such as a file that ``first`` edits. With one, it always asks."""
+        ``first`` runs once it is approved, just before it is saved, and may raise to refuse. It returns what takes
+        it back, in case saving fails. ``files`` says what it edits, one sentence for each, and ``note`` what else
+        there is to know. With either, it always asks. ``stricter`` is read with the rest, if it has to ask."""
         ops = body["changes"] if set(body) == {"changes"} else [body]
-        if not isinstance(ops, list) or not (0 if note else 1) <= len(ops) <= MAX_CHANGES:
+        always = bool(note or files)
+        if not isinstance(ops, list) or not (0 if always else 1) <= len(ops) <= MAX_CHANGES:
             raise CoreError(f"changes is a list of 1 to {MAX_CHANGES} operations")
         with self.lock:
             if policy.forced():  # nothing may be built on a file that can't be read
@@ -243,10 +246,19 @@ class Core:
             except ValueError as exc:
                 raise CoreError(str(exc)) from None
             what = str(ops[0]["op"]) if len(ops) == 1 else f"{len(ops)} changes"
-            if not loosens and not note:
-                first()
+
+            def save(make: Callable[[], dict]) -> None:
+                back = first()
+                try:
+                    policy.save_policy(make())
+                except Exception:
+                    if back:
+                        back()
+                    raise
+
+            if not loosens and not always:
                 undone = [rid for rid, i in self._info.items() if i["ops"] and self._undone(i["ops"], ops)]
-                policy.save_policy(new)
+                save(lambda: new)
                 for rid in undone:
                     self.withdraw(rid)
                 self._permissions_changed()
@@ -263,18 +275,17 @@ class Core:
                     return False
 
             def done(outcome: str) -> None:
-                if outcome == "approved":  # added to what is there now, not to what was there when asked
-                    first()
-                    policy.save_policy(self._planned(ops)[0])
+                if outcome == "approved":
+                    save(lambda: self._planned(ops)[0])  # added to what is there now, not to what was there when asked
                     self._permissions_changed()
 
             shown = {"changes": [{k: v for k, v in op.items() if k != "token_sha256"} for op in ops]}
             if len(ops) == 1:
                 shown["op"] = what
+            each, notes = [*loosens, *files, *stricter], note.splitlines()
             try:
-                rid = self.request(kind="change", actor=actor, target=what, ttl=CHANGE_TTL,
-                                   limits={"changes": len(loosens) or len(note.splitlines())},
-                                   message="\n".join([*loosens, *([note] if note else [])]), on_done=done, still=still, shown=shown, ops=ops)
+                rid = self.request(kind="change", actor=actor, target=what, ttl=CHANGE_TTL, limits={"changes": len(each) or len(notes)},
+                                   message="\n".join([*each, *notes]), on_done=done, still=still, shown=shown, ops=ops)
             except ApprovalError as exc:
                 raise CoreError(str(exc)) from None
             return {"status": "awaiting_approval", "id": rid}

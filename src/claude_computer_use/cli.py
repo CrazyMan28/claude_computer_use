@@ -393,7 +393,7 @@ def stop_server() -> bool:
     pid_file().unlink(missing_ok=True)  # first, so the hooks that wait see it is on purpose, and end
     try:
         if IS_WIN:
-            _run(["taskkill", "/PID", str(pid), "/T", "/F"])
+            _run(["taskkill", "/PID", str(pid), "/F"])  # not the windows it opened: Claude Code in one may have run this
         else:
             import signal
 
@@ -443,14 +443,15 @@ def _skill_is_ours() -> bool:
         return False
 
 
-def install_skill() -> None:
-    """So that "set up ccu" is enough in any Claude on this computer."""
+def install_skill() -> bool:
+    """So that "set up ccu" is enough in any Claude on this computer. False if the owner has one with that name."""
     if _skill().parent.exists() and not _skill_is_ours():
         _warn(f"{_skill().parent} is a skill of your own, so ccu's was not added")
-        return
+        return False
     _skill().parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(skill_source(), _skill())
     _ok('Claude Code knows what to do when you say "set up ccu"')
+    return True
 
 
 def remove_skill() -> None:
@@ -662,28 +663,44 @@ def cmd_doctor(args) -> int:
         _info(f"Grok can't connect yet: {isolation.problem()}")
     else:
         _ok("agents and Grok's server run under their own accounts")
+    if say := _unchecked():
+        _info(say)
     print()
     if bad:
-        print(f"{bad} problem(s) found.\nNext: run `ccu setup`. It repairs what it can.")
+        print(f"{bad} problem(s) found.\nNext: run `ccu setup --no-open`. It repairs what it can.")
         return 1
     print_next()
     return 0
 
 
+def _unchecked() -> str:
+    """Cursor runs Claude Code's hooks too, so it may look as if one check were enough for both."""
+    from claude_computer_use.hub import connect, hooks
+    from claude_computer_use.security.core import CoreError
+
+    try:
+        if connect.found()["cursor"] and hooks.current("claude-code", "check") and not hooks.current("cursor", "check"):
+            return ("Claude Code asks ccu before it uses its tools, but Cursor doesn't. "
+                    "If the owner wants that too: `ccu connect cursor --windows --check`")
+    except CoreError:  # one of the files can't be read, which the app says
+        pass
+    return ""
+
+
 def print_next() -> None:
-    """The one thing to do next. Claude's skill goes by this line, so it names the command."""
+    """The one thing to do next. Claude's skill goes by it, so it names the command."""
     from claude_computer_use.hub import connect, steps as first
     from claude_computer_use.security import listeners
-    from claude_computer_use.setup_tools import INSTALLS
+    from claude_computer_use.setup_tools import INSTALLS, by_hand
 
     try:
         steps = {s["id"]: s for s in _core("GET", "/v1/state")["steps"]}
     except (Exception, SystemExit):  # noqa: BLE001 - whatever is wrong, setup starts a new server
-        return print("Next: ccu's server gives no answer. Run `ccu setup`.")
+        return print("Next: ccu's server gives no answer. Run `ccu setup --no-open`.")
     todo = next((k for k, s in steps.items() if not s["done"]), None)
     if todo == "phone":
         if not listeners.tailscale_exe():
-            how = f"Run: {subprocess.list2cmdline(INSTALLS['tailscale'])}" if "tailscale" in INSTALLS else \
+            how = f"Run: {by_hand('tailscale')}" if "tailscale" in INSTALLS else \
                 "See https://tailscale.com/download/linux"
             say = ("install Tailscale. It connects the phone to this computer, and nobody else gets in. "
                    f"{how}\nThen the owner signs in to it, here and on the phone, with the same account.")
@@ -884,15 +901,17 @@ def cmd_pair_phone(args) -> int:
     from claude_computer_use.security import listeners
 
     before = {p["id"] for p in _ask_core("GET", "/v1/state")["phones"]}
-    if _app() and not args.here:  # what a terminal shows, the agent that runs it can read
-        if not listeners.tailscale_ip():
-            raise SystemExit("ccu: Tailscale is off on this computer. Turn it on, then try again")
-        open_app("phones")
-        print("ccu's window shows a code. In the ccu app on the phone, press Pair and scan it.", flush=True)
-        return 0 if args.no_wait else _wait_for_phone(before, time.time() + 540)
-    p = _ask_core("POST", "/v1/pair/start")
-    if not p["host"]:
+    if not listeners.tailscale_ip():
         raise SystemExit("ccu: Tailscale is off on this computer. Turn it on, then try again")
+    if not args.here:  # what a terminal shows, the agent that runs it can read, and the first phone needs no other approval
+        if _app():
+            open_app("phones")
+            print("ccu's window shows a code. In the ccu app on the phone, press Pair and scan it.", flush=True)
+            return 0 if args.no_wait else _wait_for_phone(before, time.time() + 540)
+        if not sys.stdout.isatty():
+            raise SystemExit("ccu: the ccu app isn't here to show the code, and whoever reads it can pair a phone. "
+                             "So the owner opens a terminal and runs there: ccu pair-phone")
+    p = _ask_core("POST", "/v1/pair/start")
     link = "ccu://pair?" + urlencode({"h": p["host"], "p": p["port"], "f": p["fingerprint"],
                                       "c": p["code"], "i": p["computer"]})
     if hasattr(sys.stdout, "reconfigure"):
@@ -1082,7 +1101,13 @@ def cmd_lock(args) -> int:
 
 def _team(kinds: list[str], folder: str | None, **more) -> int:
     """Everything the owner chose for these agents, in one approval."""
-    body = {"kinds": kinds, **({"folder": str(Path(folder).resolve())} if folder else {}), **more}
+    from claude_computer_use.hub import steps
+    from claude_computer_use.security.core import CoreError
+
+    try:
+        body = {"kinds": kinds, **({"folder": str(Path(steps.local(folder)).resolve())} if folder else {}), **more}
+    except CoreError as exc:
+        raise SystemExit(f"ccu: {exc}") from None
     got = _ask_core("POST", "/v1/team", body, 60)
     if got.get("nothing"):
         print("That is already set up.")

@@ -34,7 +34,9 @@ def _git(*args: str, cwd=None, env=None, timeout: float = 300, data: bytes = b""
         raise WorkspaceError("Git is not installed")
     null = "NUL" if sys.platform == "win32" else "/dev/null"
     full = clean_env({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": null, "GIT_TERMINAL_PROMPT": "0",
-                      "GIT_OPTIONAL_LOCKS": "0", **(env or {})})
+                      "GIT_OPTIONAL_LOCKS": "0",
+                      # A project can name the program that fetches what it is missing, so nothing is ever fetched for it.
+                      "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none", **(env or {})})
     try:
         c = Contained([exe, "-c", f"core.hooksPath={null}", "-c", "core.fsmonitor=false", "-c", "core.longpaths=true",
                        "-c", "core.autocrlf=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args],
@@ -123,12 +125,13 @@ class Workspace:
         ws.work.mkdir()
         f = root / "project.bundle"
         f.write_bytes(bundle)
+        ours = {"GIT_ALLOW_PROTOCOL": "file"}  # from the bundle we just made
         _git("init", "-q", str(ws.work))
-        _git("fetch", "-q", str(f), "HEAD", cwd=ws.work)
+        _git("fetch", "-q", str(f), "HEAD", cwd=ws.work, env=ours)
         _git("checkout", "-q", "-b", "agent", "FETCH_HEAD", cwd=ws.work)
         (ws.work / ".git" / "FETCH_HEAD").unlink(missing_ok=True)
         _git("init", "-q", "--bare", str(ws._meta))
-        _git("fetch", "-q", str(f), "HEAD:refs/heads/base", cwd=ws._meta)
+        _git("fetch", "-q", str(f), "HEAD:refs/heads/base", cwd=ws._meta, env=ours)
         ws._base = _git("rev-parse", "refs/heads/base^{commit}", cwd=ws._meta).decode().strip()
         f.unlink()
         return ws
