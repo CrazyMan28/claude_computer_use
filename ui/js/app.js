@@ -102,7 +102,7 @@ function start(root, ccu) {
       const out = root.querySelector('.output'), follow = !out || out.scrollHeight - out.scrollTop - out.clientHeight < 60;
       if (sentId && ![...s.pending.values()].some((p) => p.id === sentId)) { sentId = null; if (ui.said === SENT) ui.said = ''; } // the phone has answered
       if (s.state) { news(); if (ui.sheet?.kind === 'waits') ui.kept = [...ui.kept, ...c.waiting.filter((r) => !ui.kept.some((k) => k.id === r.id))]; }
-      const pairing = !c.phone && (ui.screen === 'setup' || (ui.screen === 'settings' && ui.id === 'phones'));
+      const pairing = !c.phone && ((ui.screen === 'setup' && Boolean(ui.hand || s.state?.locked)) || (ui.screen === 'settings' && ui.id === 'phones'));
       if (pairing) noteCode(c);
       cover(Boolean(s.state) && ((pairing && codeShows(c)) || forgeShows(c)));
       patch(root, shell(c));
@@ -217,7 +217,7 @@ function start(root, ccu) {
   s.sent = (id) => { if (!c.phone && ui.screen !== 'setup') { sentId = id; c.say(SENT); } };
   s.listen();
   ccu.onEvent((e) => { if (e?.type === 'room' && c.phone && e.bottom >= 0) { document.documentElement.style.setProperty('--room', `${e.bottom}px`); bounds(); } });
-  ccu.onEvent((e) => { if (e?.type === 'changed' && !(ui.screen === 'activity' && ui.id)) load(); else if (e?.type === 'page' && e.name === 'waits') { if (ui.sheet?.kind === 'waits') return; if (c.waiting.length) c.open({ kind: 'waits', from: ui.sheet }); else if (!ui.sheet) location.hash = '#home'; } else if (e?.type === 'page' && /^[a-z]+$/.test(e.name)) location.hash = `#${e.name}`; });
+  ccu.onEvent((e) => { if (e?.type === 'changed' && !(ui.screen === 'activity' && ui.id)) load(); else if (e?.type === 'page' && e.name === 'waits') { if (ui.sheet?.kind === 'waits') return; if (c.waiting.length) c.open({ kind: 'waits', from: ui.sheet }); else if (!ui.sheet) location.hash = '#home'; } else if (e?.type === 'page' && e.name === 'phones' && firstPhone()) { ui.hand = 'phone'; if (ui.screen === 'setup') draw(true); else location.hash = '#setup'; } else if (e?.type === 'page' && /^[a-z]+$/.test(e.name)) location.hash = `#${e.name}`; });
   addEventListener('hashchange', () => route(false));
   // A row with a switch is easier to hit than the switch alone.
   if (c.phone) root.addEventListener('click', (e) => {
@@ -246,11 +246,14 @@ function start(root, ccu) {
   readInstall(c);
   s.refresh();
 
+  /** The first phone is paired in the setup, so that it goes on from there. */
+  function firstPhone() { return !c.phone && Boolean(s.state) && missing(s.state).includes('phone') && !s.state.locked; }
+
   /** Once ccu answers for the first time, also when it was only installed now. Nothing can be approved without a phone, so a new computer starts with the setup. */
   function begin() {
     if (begun || !s.state) return;
     begun = true;
-    if (!c.phone && missing(s.state).includes('phone') && !s.state.locked && ['', '#home', '#phones'].includes(location.hash)) { if (location.hash === '#phones') ui.hand = 'phone'; history.replaceState(null, '', '#setup'); route(true); }
+    if (firstPhone() && ['', '#home', '#phones'].includes(location.hash)) { if (location.hash === '#phones') ui.hand = 'phone'; history.replaceState(null, '', '#setup'); route(true); }
     document.title = `${title(c).name} - ccu`;
   }
 }

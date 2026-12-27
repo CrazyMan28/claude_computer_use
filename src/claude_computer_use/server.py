@@ -365,7 +365,7 @@ async def first_agents(request: Request):
                                    body.get("rule"), body.get("windows", False), body.get("check", False))
 
 
-_setup = Setup(lambda: bridge.connected)
+_setup = Setup(lambda: bridge.connected, lambda: _whole_core().notify())
 
 
 @app.get("/v1/setup")

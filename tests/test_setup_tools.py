@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -114,11 +115,24 @@ def test_claude_code_is_opened_with_the_skill_and_nothing_else(box, monkeypatch,
     assert at == tmp_path / "data" / "claude" and list(at.iterdir()) == []  # no project of theirs, and nothing in it
     assert set(env) == {"CLAUDE_CONFIG_DIR", "PATH"} and env["PATH"].split(os.pathsep)[-1] == str(Path(sys.executable).parent)
     assert "`ccu doctor`" in (tmp_path / "cc/skills/ccu/SKILL.md").read_text(encoding="utf-8")
+    assert box.scan()["open"] is True
     with pytest.raises(ValueError, match="open already"):
         box.start("setup_claude")
     over[0] = 0
+    assert box.scan()["open"] is False
     box.start("setup_claude")
     assert len(opened) == 2
+
+
+def test_the_page_hears_about_it_when_a_window_closes(box, monkeypatch):
+    closed, heard = threading.Event(), threading.Event()
+    window = type("Window", (), {"poll": lambda self: 0 if closed.is_set() else None, "wait": lambda self: closed.wait(5)})()
+    monkeypatch.setattr(st, "_open", lambda *a: window)
+    del box.found["claude"]
+    st.Setup(changed=heard.set).start("install_claude")
+    assert not heard.wait(0.2)
+    closed.set()
+    assert heard.wait(5)
 
 
 def test_without_claude_code_there_is_nothing_to_open(box, monkeypatch):

@@ -9,7 +9,7 @@ import { showHook, startAgent } from '../sheets.js';
 
 const ABOUT = {
   grok: 'You talk to it in its own app. It comes in over the internet, only while you let it.', 'claude-code': 'The Claude Code windows on this computer.',
-  codex: 'The Codex windows on this computer.', forge: 'The Forge app on this computer.',
+  codex: 'The Codex windows on this computer.', cursor: 'The Cursor windows on this computer. In Cursor, ccu has to be on under Settings, MCP.', forge: 'The Forge app on this computer.',
 };
 export function about(c, id) {
   const at = connection(c.st, id, c.now), client = own(c.st.clients, id), until = client?.expires_at && toSeconds(client.expires_at) > c.now && `Its key works until ${clock(client.expires_at, c.now)}.`;

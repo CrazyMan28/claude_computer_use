@@ -79,9 +79,9 @@ host (null if Tailscale is off), port, fingerprint}`; `POST /v1/devices/{id}/rem
 `POST /v1/folder {path}` -> `{path, name, problem}`: what a folder would be called as a project, and why agents couldn't
 work in it, or null; `POST /v1/team {kinds: [codex, claude, cursor], folder?, rule?: ask or allow, windows?, check?}`: everything
 the owner chose for these agents, as one `change`, below;
-`GET /v1/setup` -> `{items:[{id, name, type: cli or app, found, version, signed_in (true, false or null),
+`GET /v1/setup` -> `{open, items:[{id, name, type: cli or app, found, version, signed_in (true, false or null),
 detail, actions:[{id, label, command}]}]}`; `POST /v1/setup/setup_claude` opens the owner's Claude Code in a window,
-with ccu's skill started; `POST /v1/setup/{action id}` -> `{status:"started"}`,
+with ccu's skill started, and `open` is true until that window is closed; `POST /v1/setup/{action id}` -> `{status:"started"}`,
 progress shows up in the next `GET /v1/setup` as `busy` and `last_result`;
 `POST /v1/hooks {app, hook, on}` and `GET /v1/hooks/{app}/{hook}`, below.
 
