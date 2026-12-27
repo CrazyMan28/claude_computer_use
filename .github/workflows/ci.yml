@@ -120,6 +120,35 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # For whoever reviews a change to the page. Releases take none of this.
+  pictures:
+    name: pictures of every page
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - run: |
+          node e2e/serve.js &
+          until curl -sf http://127.0.0.1:8899/dev.html > /dev/null; do sleep 1; done
+          mkdir "$RUNNER_TEMP/pictures"
+          node e2e/shots.js "$RUNNER_TEMP/pictures"
+        timeout-minutes: 10
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/pictures
+          retention-days: 7
+
   android:
     name: Android app
     runs-on: ubuntu-latest
