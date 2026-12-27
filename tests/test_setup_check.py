@@ -21,13 +21,13 @@ def home(tmp_path, monkeypatch):
     policy._cache = None
 
 
-def setup(monkeypatch, problem=None, started=True):
+def setup(monkeypatch, problem=None, started=True, no_claude=True):
     monkeypatch.setattr(cli, "stop_server", lambda: False)
     monkeypatch.setattr(cli, "choose_port", lambda p: p)
     monkeypatch.setattr(cli, "close_files", lambda: False)
     monkeypatch.setattr(cli, "start_server", lambda port: started)
     monkeypatch.setattr(cli, "server_problem", lambda port, token: problem)
-    return cli.cmd_setup(argparse.Namespace(port=None, rotate_token=False, no_autostart=True, no_claude=True,
+    return cli.cmd_setup(argparse.Namespace(port=None, rotate_token=False, no_autostart=True, no_claude=no_claude,
                                             no_chrome=True, no_open=True))
 
 
@@ -37,6 +37,17 @@ def test_setup_succeeds_only_when_a_tool_call_worked(home, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "an older ccu is still running" in out
     assert out.count("Done.") == 1
+
+
+def test_setup_says_that_claude_code_has_ccu_only_when_it_does(home, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "install_skill", lambda: True)
+    monkeypatch.setattr(cli, "register_claude", lambda port, token: True)
+    assert setup(monkeypatch, no_claude=False) == 0
+    assert "from now on have ccu" in capsys.readouterr().out
+    monkeypatch.setattr(cli, "register_claude", lambda port, token: False)
+    assert setup(monkeypatch, no_claude=False) == 0  # ccu itself works, and the installer must not take it back
+    out = capsys.readouterr().out
+    assert "from now on have ccu" not in out and "Claude Code doesn't have ccu yet" in out
 
 
 def test_setup_fails_when_the_server_does_not_start(home, monkeypatch):
