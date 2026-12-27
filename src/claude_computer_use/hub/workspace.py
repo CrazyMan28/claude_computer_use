@@ -93,6 +93,11 @@ def _check(path: str) -> None:
         raise WorkspaceError("That project has no commits yet") from None
 
 
+def project_of(path: Path) -> Path:
+    """The Git project that this folder is in, or the folder itself."""
+    return next((p for p in (path, *path.parents) if (p / ".git").exists()), path)
+
+
 def folder_problem(path: str) -> str | None:
     """Why no agent could work on a copy of this folder, or None. Better said when it is chosen than at the first message."""
     try:

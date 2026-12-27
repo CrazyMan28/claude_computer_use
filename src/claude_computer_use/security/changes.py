@@ -132,6 +132,10 @@ def _reduced(pol, on) -> None:
     pol["hub"]["reduced_protection"] = _bool(on)
 
 
+def _any_folder(pol, on) -> None:
+    pol["hub"]["any_folder"] = _bool(on)
+
+
 def _agent_set(pol, name, kind=None, label=None, enabled=None) -> None:
     a = pol["hub"]["agents"].setdefault(_name(name), {"enabled": False})
     if kind is not None:
@@ -234,7 +238,7 @@ def _limits(pol, runs=None, minutes=None, messages=None) -> None:
 
 OPS = {"lock": _lock, "unlock": _unlock, "client_add": _client_add,
        "client_remove": _client_remove, "client_rules": _client_rules,
-       "hub": _hub_on, "reduced_protection": _reduced, "agent_set": _agent_set,
+       "hub": _hub_on, "reduced_protection": _reduced, "any_folder": _any_folder, "agent_set": _agent_set,
        "agent_remove": _agent_remove, "project_set": _project_set, "project_remove": _project_remove,
        "pair_set": _pair_set, "talk_set": _talk_set, "window_rules": _window_rules, "limits": _limits}
 
@@ -359,6 +363,8 @@ def _hub(old: dict, new: dict) -> list[str]:
     if new.get("reduced_protection") and not old.get("reduced_protection"):
         out.append("Reduced protection: let agents run under your own account, where they could read "
                    "your files and ccu's own settings")
+    if new.get("any_folder") and not old.get("any_folder"):
+        out.append("Let agents on this computer pick the folder when they start another agent: it works on a copy of any of your Git projects")
     for n, a in new["agents"].items():
         b = old["agents"].get(n) or {}
         if a.get("enabled") and (not b.get("enabled") or a.get("kind") != b.get("kind")):
@@ -386,7 +392,7 @@ def _hub(old: dict, new: dict) -> list[str]:
                     ("messages", "Let each agent send {0} messages, and let each of your windows take {0} before you type in it again")):
         if new["limits"][k] > old["limits"][k]:
             out.append(what.format(new["limits"][k]))
-    known = {"enabled", "reduced_protection", "agents", "projects", "pairs", "talk", "windows", "limits"}
+    known = {"enabled", "reduced_protection", "any_folder", "agents", "projects", "pairs", "talk", "windows", "limits"}
     out += [f"Change hub setting {k}" for k in sorted({*old, *new} - known) if old.get(k) != new.get(k)]
     return out
 

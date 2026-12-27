@@ -570,6 +570,26 @@ test('folders: picked in the computer\'s own window, switched, edited and remove
   expect(await sent(page)).toEqual([{ op: 'project_set', name: 'notes', path: 'C:\\code\\notes', tests: ['npm test', 'npm run lint'], enabled: true }, { op: 'project_set', name: 'website', enabled: false }, { op: 'project_remove', name: 'photo-import' }]);
 });
 
+test('agents may pick the folder themselves, and the owner can take that back', async ({ page }) => {
+  await open(page, 'settings/folders');
+  const any = sw(page, 'Agents pick the folder themselves');
+  await expect(any).toHaveAttribute('aria-checked', 'false');
+  await any.click();
+  await settle(page, 'approved');
+  await expect(any).toHaveAttribute('aria-checked', 'true');
+  await beat(page);
+  await any.click(); // stricter needs no phone
+  await expect(any).toHaveAttribute('aria-checked', 'false');
+  expect(await sent(page, '/v1/change')).toEqual([{ op: 'any_folder', on: true }, { op: 'any_folder', on: false }]);
+});
+
+test('work in a folder that has no name here goes by the last part of its path', async ({ page }) => {
+  await open(page, 'activity/run_done');
+  await change(page, (s) => { s.runs.find((r) => r.id === 'run_done').project = 'C:\\code\\shop'; });
+  await expect(page.locator('main h1, .bar h1').first()).toContainText('on shop');
+  await expect(page.locator('main')).toContainText('C:\\code\\shop'); // the whole one is there too
+});
+
 test('a folder that agents can not work in says why before anything is asked', async ({ page }) => {
   await open(page, 'settings/folders');
   await dev(page, () => { ccuDev.folder = { path: 'C:\\pictures', name: 'pictures', problem: 'This is not a Git project' }; });
@@ -716,12 +736,10 @@ test('a new computer starts with the setup, and it goes on by itself to the end'
   await expect(page.getByRole('navigation')).toHaveCount(0); // nothing else to get lost in
   await change(page, (s) => { s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); });
   await expect(title).toHaveText('Who may Claude Code message?');
-  await expect(button(page, 'Ask my phone')).toBeDisabled(); // there is no folder yet
-  await button(page, 'Choose a folder').click();
-  await expect(page.locator('main')).toContainText('C:\\code\\website');
+  await expect(page.locator('main')).not.toContainText(/folder:|choose/i); // nobody has to pick one
   await button(page, 'Ask my phone').click();
   await expect(title).toHaveText('Approve it on your phone');
-  expect(await sent(page, '/v1/team')).toEqual([{ kinds: ['codex'], folder: 'C:\\code\\website' }]);
+  expect(await sent(page, '/v1/team')).toEqual([{ kinds: ['codex'], windows: true }]);
   await beat(page);
   await button(page, 'Change it').click(); // and back again
   await expect(title).toHaveText('Who may Claude Code message?');
@@ -743,7 +761,6 @@ test('each step of the setup has the focus at its start, and never the hidden sk
   await byHand(page);
   await change(page, (s) => { s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); });
   const at = () => dev(page, () => document.activeElement.id || document.activeElement.className || document.activeElement.tagName), title = page.locator('main h1');
-  await button(page, 'Choose a folder').click();
   await button(page, 'Ask my phone').click();
   await expect(title).toHaveText('Approve it on your phone');
   await expect.poll(at).toBe('main'); // not on "Change it", where a second Enter would undo the step

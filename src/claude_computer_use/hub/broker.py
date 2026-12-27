@@ -12,14 +12,16 @@ import secrets
 import time
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable, Optional
 
+from claude_computer_use.hub import steps
 from claude_computer_use.hub.common import HubError, Unreadable, redact
 from claude_computer_use.hub.talk import WHY, Talk
 from claude_computer_use.hub.windows import Windows
 from claude_computer_use.security import audit, files, policy
-from claude_computer_use.security.changes import labels
-from claude_computer_use.security.core import Core
+from claude_computer_use.security.changes import ALWAYS_ASK, labels
+from claude_computer_use.security.core import Core, CoreError
 from claude_computer_use.security.signing import MAX_MESSAGE, ApprovalError
 
 ASK_TTL = 600
@@ -96,6 +98,46 @@ class Broker:
         return hub["pairs"].get(f"{caller}>{target}", "off") if agent.get("enabled") else "off"
 
     def _check(self, caller: str, target: str, project: str) -> dict:
+        """The project, if this caller may use this agent there now."""
+        p = self._project(self._may(caller, target), caller, project)
+        if not p or not p.get("enabled"):
+            raise HubError("no such project, or it is turned off")
+        return p
+
+    @staticmethod
+    def _names_folders(pol: dict, caller: str) -> bool:
+        """Only a program on this computer, which can see its folders anyway. Never one that comes from outside."""
+        return caller not in ALWAYS_ASK and bool((pol["clients"].get(caller) or {}).get("loopback_only"))
+
+    def _project(self, pol: dict, caller: str, project: str) -> Optional[dict]:
+        """By the owner's name for it or, if they allow any, by its path. One they turned off stays off."""
+        there = pol["hub"]["projects"]
+        if project in there or not (pol["hub"]["any_folder"] and self._names_folders(pol, caller) and Path(project).is_absolute()):
+            return there.get(project)
+        return next((p for p in there.values() if Path(p["path"]) == Path(project)), {"path": project, "enabled": True})
+
+    def _place(self, caller: str, target: str, project: str) -> str:
+        """What a run calls its project: the owner's name for it, or the whole path of a folder that has none."""
+        if not isinstance(project, str) or not Path(project).is_absolute():
+            return project
+        pol = self._may(caller, target)
+        if not self._names_folders(pol, caller):
+            return project  # nobody has a project of that name, and more is not said
+        try:
+            at = steps.folder(project)
+        except CoreError as exc:
+            raise HubError(str(exc)) from None
+        if at["name"] in pol["hub"]["projects"]:
+            return at["name"]
+        if not pol["hub"]["any_folder"]:
+            raise HubError("the owner chose the folders that agents may work in; agent_profiles lists them")
+        if at["problem"]:
+            raise HubError(f"{at['path']}: {at['problem']}. An agent works on a copy that Git makes of a project's last commit. "
+                           "Name another folder, or ask the owner whether you should make this one a Git project with a first commit")
+        return at["path"]
+
+    def _may(self, caller: str, target: str) -> dict:
+        """The rules, if this caller may use this agent at all right now."""
         try:
             pol = policy.load_policy()
         except Exception:  # noqa: BLE001
@@ -112,13 +154,12 @@ class Broker:
         if why := files.exposed():
             raise HubError(why)
         if not (hub["reduced_protection"] or self.isolated()):
-            raise HubError("agents need a separate account first (or the owner's OK to run without one)")
+            raise HubError("agents need a separate account first, so that they can't reach the owner's files. On this computer the "
+                           "command `ccu isolate` sets it up: tell the owner that Windows asks for permission, and that a "
+                           "window then opens where they sign in to each agent. Then try again")
         if self._mode(caller, target) == "off":
             raise HubError(f"{caller} is not allowed to use {target}")
-        p = hub["projects"].get(project)
-        if not p or not p.get("enabled"):
-            raise HubError("no such project, or it is turned off")
-        return p
+        return pol
 
     @staticmethod
     def _text(message, key) -> None:
@@ -155,15 +196,18 @@ class Broker:
     # ---- what callers can do
 
     def profiles(self, caller: str) -> dict:
-        hub = policy.load_policy()["hub"]
+        hub = (pol := policy.load_policy())["hub"]
         if not hub["enabled"]:
             return {"agents": [], "projects": []}
         agents = [{"name": n, "label": a.get("label", n), "asks_owner": self._mode(caller, n) == "ask"}
                   for n, a in hub["agents"].items() if self._mode(caller, n) != "off"]
+        anywhere = agents and hub["any_folder"] and self._names_folders(pol, caller)
         return {"agents": agents, "minutes": hub["limits"]["minutes"],
+                **({"folders": "any Git project on this computer, by its full path"} if anywhere else {}),
                 "projects": [n for n, p in hub["projects"].items() if p.get("enabled")] if agents else []}
 
     def start(self, caller: str, target: str, project: str, message: str, key: str) -> dict:
+        project = self._place(caller, target, project)  # asks Git, so without the lock
         with self._lock:
             self._text(message, key)
             message = audit.clean(message)

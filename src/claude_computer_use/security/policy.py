@@ -64,7 +64,7 @@ DEFAULT_POLICY: dict = {
     "max_pending_per_client": 3,
     "allowed_networks": list(DEFAULT_NETWORKS),
     "clients": {},
-    "hub": {"enabled": False, "reduced_protection": False, "agents": {}, "projects": {}, "pairs": {}, "talk": {},
+    "hub": {"enabled": False, "reduced_protection": False, "any_folder": False, "agents": {}, "projects": {}, "pairs": {}, "talk": {},
             "windows": {app: {"read": ALLOW, "change": ALLOW, "run": ALLOW} for app in changes.WINDOWS},
             "limits": {"runs": 2, "minutes": 30, "messages": 20}},
 }

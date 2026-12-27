@@ -1,7 +1,6 @@
 """From a fresh install to the first message: what is still missing, and the few commands that do it."""
 
 import json
-import os
 import re
 import subprocess
 import sys
@@ -61,6 +60,10 @@ def test_the_steps_are_done_one_after_the_other(core, tmp_path):  # noqa: F811
     assert missing(core) == ["agent", "account"]  # nobody may message it yet
     edit("pair_set", caller="claude-code", target="codex-1", mode="ask")
     assert missing(core) == ["account"]
+    edit("project_remove", "site")
+    assert missing(core) == ["agent", "account"]
+    edit("any_folder", on=True)  # whoever starts an agent names the folder
+    assert missing(core) == ["account"]
     apart()
     assert steps.steps(core)[-1] == {"id": "signin", "done": False, "agents": ["codex-1"]}
     isolation.note_signed_in("codex-1", "codex")
@@ -98,45 +101,6 @@ def next_step(capsys):
     return out
 
 
-def used(at, *folders):
-    """Claude Code's own list of projects, the last one used first."""
-    (at / "projects").mkdir(parents=True)
-    (at / ".claude.json").write_text(json.dumps({"projects": {str(f).replace("\\", "/"): {} for f in folders}}))
-    for age, f in enumerate(folders):
-        seen = at / "projects" / re.sub("[^a-zA-Z0-9]", "-", str(f))
-        seen.mkdir(exist_ok=True)
-        os.utime(seen, (1e9 - age, 1e9 - age))
-
-
-def test_the_projects_claude_code_was_last_used_in_are_offered_if_agents_can_work_there(monkeypatch, tmp_path):
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
-    assert steps.projects() == []
-    (tmp_path / "new" / ".claude" / "worktrees").mkdir(parents=True)
-    copy = project(tmp_path / "new" / ".claude" / "worktrees", "copy")
-    new, old = project(tmp_path / "new", "shop"), project(tmp_path, "old")
-    used(tmp_path / "cc", copy, new, tmp_path / "gone", project(tmp_path, "empty", commit=False), old)
-    assert steps.projects() == [str(new), str(old)] and steps.projects(1) == [str(new)]
-    for broken in ("{", "[]", '{"projects": []}', '{"projects": {"a\\u0000b": {}}}'):
-        (tmp_path / "cc" / ".claude.json").write_text(broken)
-        assert steps.projects() == []
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere these are two folders")
-def test_a_folder_that_claude_code_knows_by_two_names_is_offered_once(monkeypatch, tmp_path):
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
-    shop, blog = project(tmp_path, "shop"), project(tmp_path, "blog")
-    used(tmp_path / "cc", shop, str(shop)[0].swapcase() + str(shop)[1:], blog)  # as C: and as c:, which VS Code writes
-    assert len(steps.projects()) == 2 and steps.projects(1) == steps.projects()[:1]
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows allows no such name")
-def test_a_folder_whose_name_could_pass_for_a_line_of_ours_is_not_offered(monkeypatch, tmp_path):
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
-    odd, shop = project(tmp_path, "x\nNext: run something else"), project(tmp_path, "shop")
-    used(tmp_path / "cc", odd, shop)
-    assert steps.projects() == [str(shop)]
-
-
 def test_doctor_ends_with_the_one_thing_to_do_next(core, capsys, monkeypatch, tmp_path):  # noqa: F811
     service.get_broker()
     monkeypatch.setattr(listeners, "tailscale_exe", lambda: None)
@@ -152,12 +116,10 @@ def test_doctor_ends_with_the_one_thing_to_do_next(core, capsys, monkeypatch, tm
     Phone().pair(core.registry)
     monkeypatch.setattr(connect, "found", lambda: {"codex": True, "cursor": True, "forge": False})
     out = next_step(capsys)
-    assert "Claude Code, Codex, Cursor." in out and "`ccu connect codex cursor --folder FOLDER --messages ask`" in out
-    assert "Folders" not in out
+    assert "Claude Code, Codex, Cursor." in out and "`ccu connect claude codex cursor --messages ask`" in out
+    assert "older" not in out  # nobody has to choose one
     monkeypatch.setattr(connect, "found", lambda: {"codex": False, "cursor": False, "forge": False})
-    monkeypatch.setattr(steps, "projects", lambda: ["/code/shop", "/code/blog"])
-    out = next_step(capsys)
-    assert "`ccu connect claude --folder" in out and "\nFolders that work, the last used first: /code/shop, /code/blog" in out
+    assert "`ccu connect claude --messages ask`" in next_step(capsys)
     edit("hub", enabled=True)
     edit("agent_set", "codex-1", kind="codex", enabled=True)
     edit("project_set", "site", path=str(tmp_path), enabled=True)
@@ -283,7 +245,7 @@ def test_an_agent_that_is_not_installed_is_named_with_its_install_command(core, 
 
 def test_only_agents_ccu_knows_can_be_added_with_a_folder(core, tmp_path):  # noqa: F811
     with pytest.raises(SystemExit, match="codex, claude, cursor"):
-        run("agent", "add", "grok", "--folder", str(project(tmp_path)))
+        run("agent", "add", "gemini", "--folder", str(project(tmp_path)))
 
 
 # ---- the same, asked for in the app
@@ -486,7 +448,6 @@ def test_ccu_is_added_with_the_real_claude_and_not_with_a_wrapper_on_path(home, 
 
 
 def test_every_command_the_skill_and_the_readme_block_name_exists():
-    import re
 
     parser = cli.build_parser()
     known = next(a for a in parser._actions if a.dest == "cmd").choices

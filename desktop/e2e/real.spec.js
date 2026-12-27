@@ -58,7 +58,7 @@ test('every page works against the real server', async () => {
 
     // The setup's own calls. Nothing here has an agent yet, and the folder is only looked at.
     expect((await call('POST', '/v1/folder', { path: dir })).status).toBe(403);
-    expect((await call('POST', '/v1/team', { kinds: ['codex'], folder: dir })).status).toBe(400);
+    expect((await call('POST', '/v1/team', { kinds: ['codex'], folder: dir })).status).toBe(403);
 
     // Refusals come from the real server, in its own words.
     expect((await call('POST', '/v1/remote', { on: true, minutes: 30 })).status).toBe(400);

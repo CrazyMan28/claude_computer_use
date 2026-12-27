@@ -239,7 +239,7 @@ export function addAgent(s, { kind, label, modes }) {
 
 // ---- what is waiting, for each control
 
-const OWNER = { hub: 'hub', reduced_protection: 'reduced', unlock: 'lock' };
+const OWNER = { hub: 'hub', reduced_protection: 'reduced', any_folder: 'any-folder', unlock: 'lock' };
 
 function controls(s, o) {
   switch (o.op) {
@@ -261,14 +261,14 @@ function controls(s, o) {
 
 /** Whether somebody could be messaged once this is approved: the second step of the setup. */
 function makesTeam(s, ops) {
-  const agents = { ...s.hub?.agents }, pairs = { ...s.hub?.pairs }, folders = { ...s.hub?.projects };
+  const agents = { ...s.hub?.agents }, pairs = { ...s.hub?.pairs }, folders = { ...s.hub?.projects }, any = s.hub?.any_folder || ops.some((o) => o.op === 'any_folder' && o.on);
   for (const o of ops) {
     if (o.op === 'agent_set') agents[o.name] = { ...own(agents, o.name), ...o };
     else if (o.op === 'pair_set') pairs[`${o.caller}>${o.target}`] = o.mode;
     else if (o.op === 'project_set') folders[o.name] = { ...own(folders, o.name), ...o };
   }
   if (ops.some((o) => o.op === 'talk_set' && isMode(o.mode) !== 'off')) return true; // windows the owner opens need no folder
-  return ops.some((o) => ['agent_set', 'pair_set', 'project_set'].includes(o.op)) && Object.values(folders).some((f) => f?.enabled)
+  return ops.some((o) => ['agent_set', 'pair_set', 'project_set', 'any_folder'].includes(o.op)) && (any || Object.values(folders).some((f) => f?.enabled))
     && Object.entries(agents).some(([n, a]) => ['claude', 'codex'].includes(a?.kind) && a.enabled && isMode(own(pairs, `claude-code>${n}`)) !== 'off');
 }
 
@@ -304,7 +304,7 @@ export function settingOf(s, key) {
   const value = own({
     pair: () => own(s.hub?.pairs, rest), talk: () => own(s.hub?.talk, rest), window: () => windowMode(s, a, b), tier: () => own(s.clients, a)?.tiers?.[b], tool: () => own(s.clients, a)?.tools?.[b],
     client: () => client?.enabled, level: () => level(s, rest), connect: () => s.connect.find((x) => x.name === rest)?.connected, agent: () => own(s.hub?.agents, rest)?.enabled, project: () => own(s.hub?.projects, rest), folder: () => own(s.hub?.projects, rest), limit: () => own(s.hub?.limits, rest),
-    hub: () => s.hub?.enabled, reduced: () => s.hub?.reduced_protection, lock: () => s.locked, remote: () => s.remote?.on, screen: () => s.screen?.on, hook: () => { const [app, id] = rest.split('/'); return hookState(s, app, id); },
+    hub: () => s.hub?.enabled, reduced: () => s.hub?.reduced_protection, 'any-folder': () => s.hub?.any_folder, lock: () => s.locked, remote: () => s.remote?.on, screen: () => s.screen?.on, hook: () => { const [app, id] = rest.split('/'); return hookState(s, app, id); },
   }, kind)?.();
   return JSON.stringify([value ?? null, s.phones.length > 0]);
 }

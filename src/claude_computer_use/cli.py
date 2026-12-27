@@ -698,7 +698,7 @@ def _unchecked() -> str:
 
 def print_next() -> None:
     """The one thing to do next. Claude's skill goes by it, so it names the command."""
-    from claude_computer_use.hub import connect, steps as first
+    from claude_computer_use.hub import connect
     from claude_computer_use.security import listeners
     from claude_computer_use.setup_tools import INSTALLS, by_hand
 
@@ -723,17 +723,15 @@ def print_next() -> None:
     elif todo == "agent":
         here = connect.found()
         names = [label for name, label in connect.APPS.items() if here[name]]
+        run = " ".join(["claude", *(n for n in ("codex", "cursor") if here[n])])
         say = (f"ask the owner which agents should work together. On this computer: {', '.join(['Claude Code', *names])}. "
-               "Ask too whether they want to approve each message, and in which folder agents may work. "
-               f"Then run `ccu connect {' '.join(n for n in ('codex', 'cursor') if here[n]) or 'claude'} --folder FOLDER --messages ask`. "
-               "`ccu connect --help` says what else can be chosen. The owner approves all of it once on the phone.")
-        if there := first.projects():
-            say += f"\nFolders that work, the last used first: {', '.join(there)}"
+               f"Ask too whether they want to approve each message. Then run `ccu connect {run} --messages ask`. "
+               "The owner approves all of it once on the phone.")
     elif todo == "account":
         why = "ccu was updated, so the agents' account needs renewing" if _was_isolated() else \
-            "give agents an account of their own, so they can't reach the owner's files"
-        say = (f"{why}. Tell the owner that Windows will ask for permission once, and that a window then opens where "
-               "they sign in to each agent. Then run `ccu isolate`.")
+            "messages between open windows work already. To start new agents, those need an account of their own"
+        say = (f"{why}. Tell the owner: Agents that get started for you run in their own Windows account, so they can't touch your "
+               "files. Windows asks you once, and then a window opens where you sign in to each agent. Then run `ccu isolate`.")
         say = say if IS_WIN else f"{why}. The owner runs `ccu isolate` in a terminal. It asks for their password."
     elif todo == "signin":
         say = f"sign in to {' and '.join(steps['signin']['agents'])} in the window that `ccu isolate` opens. Run it."
@@ -1129,7 +1127,7 @@ def cmd_connect(args) -> int:
 
     if not args.names:
         return _connections()
-    names, forge = [n for n in args.names if n != "forge"], "forge" in args.names
+    names, forge, grok = [n for n in args.names if n != "forge"], "forge" in args.names, "grok" in args.names
     if names:
         rule = {"rule": args.messages} if args.messages else {}
         if _team(names, args.folder, windows=args.windows, check=args.check, **rule):
@@ -1143,7 +1141,22 @@ def cmd_connect(args) -> int:
                   "what it shows into Forge. It has a key, so it is shown only there.")
         except (OSError, TypeError):  # the app isn't installed, or there is no screen
             print("Forge: open the ccu app at Agents, Forge, and press Connect. It shows what to paste into Forge.")
+    if grok and not _apart():
+        print("Grok bot: it comes in from the internet, so agents need an account of their own first. Run `ccu isolate`, then `ccu connect grok`.")
+    elif grok:
+        say = 'switches on "Let Grok bot in", approves it on the phone, and gives Grok what "Sign in" shows: an address and a code'
+        try:
+            open_app("grok")
+            print(f"Grok bot: ccu's window is open at Grok bot. The owner {say}. The code is shown only there.")
+        except (OSError, TypeError):
+            print(f"Grok bot: the owner opens the ccu app at Agents, Grok bot, {say}.")
     return 0
+
+
+def _apart() -> bool:
+    from claude_computer_use.hub import isolation
+
+    return not isolation.problem()
 
 
 def _connections() -> int:
@@ -1161,6 +1174,8 @@ def _connections() -> int:
         mode = hub["pairs"].get(f"claude-code>{name}", "off")
         how = {"ask": "after you approve each message", "allow": "without asking you"}.get(mode, "not yet")
         print(f"{a.get('label', name)} in the background ({name}): {'on' if a.get('enabled') else 'off'}. Claude Code may message it: {how}")
+    if hub["any_folder"]:
+        print("Folders: any Git project on this computer. Whoever starts an agent names it")
     for name, p in hub["projects"].items():
         print(f"Folder {p['path']} ({name}): {'on' if p.get('enabled') else 'off'}")
     return 0
@@ -1282,16 +1297,19 @@ def build_parser() -> argparse.ArgumentParser:
     co = sub.add_parser("connect", help="connect your agents with each other (one approval on your phone)", formatter_class=argparse.RawDescriptionHelpFormatter,
                         description="""Connect your agents, all of them with one approval on the phone. Without names: show what is connected.
 
-  codex    Claude Code may message a Codex that ccu starts in the background, and your Codex may use ccu
-  claude   Claude Code may message another Claude Code that ccu starts in the background
+  claude   Claude Code may start other Claude Codes and message them
+  codex    Claude Code may start Codex and message it, and your Codex may use ccu
   cursor   your Cursor may use ccu
   forge    ccu's window shows what to paste into Forge
+  grok     Grok bot may message them too. You approve each message, and ccu's window shows how to let it in
 
+Messages also reach the windows you have open. An agent that gets started works on a copy of a Git project,
+and the agent that starts it says which one.
 None of them may use your screen, mouse or keyboard through ccu until you allow it in the ccu app.""")
-    co.add_argument("names", nargs="*", metavar="NAME", choices=[[], "codex", "claude", "cursor", "forge"], help="codex, claude, cursor, forge")
-    co.add_argument("--folder", help="the Git project where the background agents work, each on a copy (for codex and claude)")
+    co.add_argument("names", nargs="*", metavar="NAME", choices=[[], "claude", "codex", "cursor", "forge", "grok"], help="claude, codex, cursor, forge, grok")
+    co.add_argument("--folder", help="allow only this Git project, instead of whichever one the agent that starts another names")
     co.add_argument("--messages", choices=["ask", "allow"], help="ask: you approve each message (default). allow: they go without asking you")
-    co.add_argument("--windows", action="store_true", help="messages also reach the Claude Code, Codex and Cursor windows you have open")
+    co.add_argument("--windows", action=argparse.BooleanOptionalAction, default=True, help="messages also reach the Claude Code, Codex and Cursor windows you have open")
     co.add_argument("--check", action="store_true", help="those windows ask your phone before they change files or run commands")
     co.set_defaults(fn=cmd_connect)
 

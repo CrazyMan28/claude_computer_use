@@ -45,11 +45,13 @@ export function noClaude(c) {
 function folders(c) {
   if (!c.st.hub) return h('p', { class: 'lead' }, OLD);
   const all = Object.entries(c.st.hub.projects);
-  return h('div', { class: 'rows' }, all.map(([name, p]) => {
+  const any = Boolean(c.st.hub.any_folder);
+  return h('div', { class: 'rows' }, switchRow(c, { key: 'any', title: 'Agents pick the folder themselves', sub: any ? 'Whoever starts an agent names one of your Git projects. Grok bot only gets the folders below' : 'Off. Agents only get the folders below', room: 'Whoever starts an agent names one of your Git projects. Grok bot only gets the folders below' },
+    { key: 'any-folder', label: 'Agents pick the folder themselves', on: any, flip: (on) => c.s.change('any-folder', { op: 'any_folder', on }) }), all.map(([name, p]) => {
     const key = `project:${name}`;
     return switchRow(c, { key: name, title: text(name), sub: h('code', {}, text(p.path)), room: visible(p.path) }, { key, label: `Agents may work in ${visible(name)}`, on: p.enabled, flip: (on) => c.s.change(key, { op: 'project_set', name, enabled: on }) },
       btn(says('', c.pending(`folder:${name}`) ? 'Waiting' : 'Edit', 'Waiting'), () => editFolder(c, name), { id: `folder-${name}`, 'aria-label': `Edit ${visible(name)}`, disabled: c.offline }));
-  }), row({ key: 'add', id: 'add-folder', title: 'Add a folder', sub: all.length ? null : 'Agents have nowhere to work until you add one', off: c.offline, on: () => addFolder(c) }, c.pending('project-new') && val('off', true)));
+  }), row({ key: 'add', id: 'add-folder', title: 'Add a folder', sub: all.length || any ? null : 'Agents have nowhere to work until you add one', off: c.offline, on: () => addFolder(c) }, c.pending('project-new') && val('off', true)));
 }
 
 // ---- messages and limits

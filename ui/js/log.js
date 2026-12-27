@@ -15,7 +15,7 @@ const YOU = (id) => ['desktop', 'cli', 'phone'].includes(id) || String(id ?? '')
 const CHANGED = {
   pair_set: 'who may message whom', talk_set: 'who may message whom', client_rules: 'what an agent may use', client_add: 'who may connect', client_remove: 'who may connect',
   hub: 'messages between agents', agent_set: 'an agent', agent_remove: 'an agent', project_set: 'a project', project_remove: 'a project', limits: 'the limits',
-  window_rules: 'what an app may do in your own windows', reduced_protection: 'reduced protection', unlock: 'the lock', lock: 'the lock',
+  window_rules: 'what an app may do in your own windows', reduced_protection: 'reduced protection', any_folder: 'who picks the folder', unlock: 'the lock', lock: 'the lock',
 };
 const REMOTE = { on: 'Grok bot was let in from the internet', extended: 'Grok bot may stay longer', off: 'Grok bot was shut out', failed: 'Grok bot could not be let in', warning: 'Something odd came from the internet', alarm: 'Internet access was closed for safety', 'signed out': 'Grok bot was signed out' };
 const RAN = { done: 'finished', failed: 'failed', stopped: 'was stopped', denied: 'did not start' };

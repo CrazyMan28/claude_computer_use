@@ -78,14 +78,15 @@ _seen = {"runner": 0.0}
 
 Run = Annotated[str, Field(description="Run id")]
 Key = Annotated[str, Field(description="Any unique text; repeat it only to retry the same request")]
+Project = Annotated[str, Field(description="Full path of the project's folder, the one you work in unless told otherwise. Or a name from agent_profiles")]
 
 
 def agent_profiles(caller):
-    """Coding agents and projects you may use."""
+    """Coding agents you may start, and the projects they may work on."""
     return get_broker().profiles(caller)
 
 
-def agent_start(caller, agent: str, project: str, message: str, key: Key):
+def agent_start(caller, agent: str, project: Project, message: str, key: Key):
     """Start a coding agent on its own copy of a project. Returns at once. If the status is
     awaiting_approval the owner must approve on their phone first; check agent_status, about once a minute."""
     return get_broker().start(caller, agent, project, message, key)

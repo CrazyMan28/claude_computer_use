@@ -5,8 +5,6 @@ Worked out here once, for the app and for the ``ccu`` command. In the order the 
 
 from __future__ import annotations
 
-import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -23,7 +21,7 @@ def steps(core: Core) -> list[dict]:
     hub = policy.load_policy()["hub"]
     on = {n: a for n, a in hub["agents"].items() if a.get("enabled")}
     may = {t for pair, mode in hub["pairs"].items() if mode != "off" and (t := pair.partition(">")[2]) in on}
-    folder = any(p.get("enabled") for p in hub["projects"].values())
+    folder = hub["any_folder"] or any(p.get("enabled") for p in hub["projects"].values())
     apart = service.isolated()
     talks = any(mode != "off" for mode in hub["talk"].values())  # between windows the owner opens, which need no account
     todo = [n for n in isolation.accounts(on) if n not in isolation.signed_in()] if apart else []
@@ -47,7 +45,7 @@ def folder(path) -> dict:
     """What a folder would be called here, and why agents couldn't work in it. Said when it is chosen."""
     if not isinstance(path, str) or not path or "\0" in path or not Path(local(path)).is_absolute():
         raise CoreError("path is the whole path of a folder")
-    at, there = Path(path).resolve(), policy.load_policy()["hub"]["projects"]
+    at, there = workspace.project_of(Path(local(str(Path(path).resolve())))), policy.load_policy()["hub"]["projects"]
     name = next((n for n, p in there.items() if Path(p["path"]) == at), None)
     if name is None:
         base = re.sub(r"[^a-z0-9]+", "-", at.name.lower()).strip("-")[:28] or "project"
@@ -55,30 +53,10 @@ def folder(path) -> dict:
     return {"path": str(at), "name": name, "problem": workspace.folder_problem(str(at))}
 
 
-def projects(most: int = 4) -> list[str]:
-    """Where agents could work: Git projects that Claude Code knows on this computer, the last used first."""
-    own = os.environ.get("CLAUDE_CONFIG_DIR")
-    home = Path(own) if own else Path.home() / ".claude"
-    seen: list[tuple[float, Path]] = []
-    try:
-        known = json.loads(((home if own else Path.home()) / ".claude.json").read_text(encoding="utf-8"))["projects"]
-        for name in known:
-            at, notes = Path(name), home / "projects" / re.sub("[^a-zA-Z0-9]", "-", name)
-            if name.isprintable() and ".claude" not in at.parts and at.is_dir() and notes.is_dir():
-                seen.append((notes.stat().st_mtime, at))
-    except (OSError, ValueError, KeyError, TypeError):  # no Claude Code yet, or a file we don't understand
-        return []
-    out: list[str] = []
-    each = dict.fromkeys(at for _, at in sorted(seen, reverse=True))  # on Windows C:/shop and c:/shop are one folder
-    for at in list(each)[:12]:  # Git is asked about each one, so not about hundreds
-        if len(out) < most and not workspace.folder_problem(str(at)):
-            out.append(str(at))
-    return out
-
-
-def team(kinds, path, rule: Optional[str] = None) -> list[dict]:
-    """Everything it takes until Claude Code may message these agents in this folder. Empty if it may already.
-    Without a ``rule`` one that exists stays as it is, and a new one asks."""
+def team(kinds, path=None, rule: Optional[str] = None, grok: bool = False) -> list[dict]:
+    """Everything it takes until Claude Code may start and message these agents. Empty if it may already.
+    Without a ``path`` whoever starts one names the folder. Without a ``rule`` one that exists stays as it is, and
+    a new one asks. ``grok`` may message them too then, and always asks."""
     from claude_computer_use.setup_tools import by_hand
 
     if not isinstance(kinds, list) or not kinds or not all(k in ("claude", "codex") for k in kinds):
@@ -86,8 +64,8 @@ def team(kinds, path, rule: Optional[str] = None) -> list[dict]:
     for kind in kinds:
         if not agents.command(kind):
             raise CoreError(f"{changes.APPS[kind]} is not installed. Install it, then try again: {by_hand(kind)}")
-    at = folder(path)
-    if why := at["problem"]:
+    at = folder(path) if path else None
+    if at and (why := at["problem"]):
         raise CoreError(f"{at['path']}: {why}" + (". Agents work on a copy that Git makes, so it has to be a Git "
                                                   "project with a commit" if Path(at["path"]).is_dir() else ""))
     hub, ops = policy.load_policy()["hub"], []
@@ -105,6 +83,10 @@ def team(kinds, path, rule: Optional[str] = None) -> list[dict]:
         now = hub["pairs"].get(f"{changes.LOCAL_CLIENT}>{name}", "off")
         if now != (want := rule or ("ask" if now == "off" else now)):
             ops.append({"op": "pair_set", "caller": changes.LOCAL_CLIENT, "target": name, "mode": want})
+        if grok and f"grok>{name}" not in hub["pairs"]:
+            ops.append({"op": "pair_set", "caller": "grok", "target": name, "mode": "ask"})
+    if at is None:
+        return ops if hub["any_folder"] else [*ops, {"op": "any_folder", "on": True}]
     there = hub["projects"].get(at["name"])
     if not (there and there.get("enabled")):
         ops.append({"op": "project_set", "name": at["name"], "enabled": True, **({} if there else {"path": at["path"]})})

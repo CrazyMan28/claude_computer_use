@@ -26,7 +26,7 @@
     tools: Object.fromEntries(Object.entries(tiers).flatMap(([t, l]) => l.map((x) => [x, t]))),
     phones: [{ id: 'dev_pixel', name: 'Pixel 9', added: now - 20 * 86400, mark: '1a2b3c4d' }],
     hub: {
-      enabled: true, reduced_protection: false, isolated: true, running: true, problem: null,
+      enabled: true, reduced_protection: false, any_folder: false, isolated: true, running: true, problem: null,
       agents: {
         claude: { kind: 'claude', label: 'Claude Code', enabled: true, can: own }, 'codex-1': { kind: 'codex', label: 'Codex (work)', enabled: true, can: own },
         'codex-2': { kind: 'codex', label: 'Codex (personal)', enabled: true, can: own }, forge: { kind: 'forge', label: 'Forge', enabled: true, can: ["Work in the project's real folder, not a copy", "Do what Forge's own settings allow without asking", 'Ask you on your phone whenever Forge would ask'] },
@@ -136,7 +136,7 @@
   const steps = () => {
     const h = state.hub, on = h ? Object.keys(h.agents).filter((n) => h.agents[n].enabled && h.agents[n].kind !== 'forge') : [], todo = [...new Set(on.map((n) => (h.agents[n].kind === 'claude' ? 'claude' : n)))].filter((n) => !dev.signedIn.includes(n));
     const may = Object.entries(h?.pairs || {}).some(([k, m]) => m !== 'off' && h.agents[k.split('>')[1]]?.enabled), talks = Object.values(h?.talk || {}).some((m) => m !== 'off');
-    const agent = Boolean(h?.enabled) && ((may && Object.values(h.projects).some((x) => x.enabled)) || talks), ran = Boolean(h?.isolated || h?.reduced_protection || (talks && !on.length));
+    const agent = Boolean(h?.enabled) && ((may && (h.any_folder || Object.values(h.projects).some((x) => x.enabled))) || talks), ran = Boolean(h?.isolated || h?.reduced_protection || (talks && !on.length));
     return [{ id: 'phone', done: state.phones.length > 0 }, { id: 'agent', done: agent }, { id: 'account', done: ran }, { id: 'signin', done: !h?.isolated || !todo.length, agents: h?.isolated ? todo : [] }];
   };
   const listeners = [], outcomes = {}, apply = {};
@@ -159,6 +159,7 @@
       case 'window_rules': { const { op: _op, app, ...rules } = op, w = h.windows[app]; return [Object.entries(rules).some(([k, v]) => rank[v] > rank[w[k]]), () => { Object.assign(w, rules); }]; }
       case 'limits': { const { op: _op, ...max } = op; return [Object.entries(max).some(([k, v]) => v > h.limits[k]), () => { Object.assign(h.limits, max); }]; }
       case 'reduced_protection': return [op.on, () => { h.reduced_protection = op.on; }];
+      case 'any_folder': return [op.on, () => { h.any_folder = op.on; }];
       case 'project_set': return [op.enabled !== false, () => { h.projects[op.name] = { ...h.projects[op.name], ...(op.path && { path: op.path }), ...(op.tests && { tests: op.tests }), ...('enabled' in op && { enabled: op.enabled }) }; }];
       case 'project_remove': return [false, () => { delete h.projects[op.name]; }];
       case 'client_remove': return [false, () => { delete state.clients[op.name]; for (const k in h.pairs) if (k.split('>')[0] === op.name) delete h.pairs[k]; }];
@@ -182,7 +183,7 @@
     client_rules: () => { const [t, m] = first(o.tiers), [x, d] = first(o.tools); return t ? `Let ${app(o.name)} ${does[t]}${mode(m)}` : x ? `Let ${app(o.name)} use the tool ${x}${mode(d)}` : `Let ${app(o.name)} use ccu again`; },
     window_rules: () => { const { op: _op, app: a, ...rules } = o, [what, m] = first(rules); return `Let your ${app(a)} windows ${does2[what]}${mode(m)}`; },
     limits: () => (o.runs ? `Let ${o.runs} agents work at the same time` : o.minutes ? `Let each agent work for ${o.minutes} minutes` : `Let each agent send ${o.messages} messages, and let each of your windows take ${o.messages} before you type in it again`),
-    agent_set: () => `Turn on the agent ${o.label ? `${o.label} [${o.name}]` : labelled(o.name)}`, project_set: () => `Let agents work in ${o.name}: ${o.path || state.hub.projects[o.name]?.path}`, reduced_protection: () => 'Turn on reduced protection',
+    agent_set: () => `Turn on the agent ${o.label ? `${o.label} [${o.name}]` : labelled(o.name)}`, project_set: () => `Let agents work in ${o.name}: ${o.path || state.hub.projects[o.name]?.path}`, reduced_protection: () => 'Turn on reduced protection', any_folder: () => 'Let agents on this computer pick the folder when they start another agent: it works on a copy of any of your Git projects',
   }[o.op]());
   let serial = 0;
   const asked = (ops, how) => ask('change', ops.length === 1 ? ops[0].op : `${ops.length} changes`, how, { changes: ops, ...(ops.length === 1 && { op: ops[0].op }), message: ops.map(sentence).join('\n'), limits: { changes: ops.length } });
@@ -264,7 +265,7 @@
       how(); end(body.changes || [body]); return done();
     }
     if (p === '/v1/team') {
-      const ops = [{ op: 'hub', enabled: true }, ...body.kinds.flatMap((kind) => { const name = kind === 'codex' ? 'codex-1' : kind; return [{ op: 'agent_set', name, kind, label: names[kind], enabled: true }, { op: 'pair_set', caller: 'claude-code', target: name, mode: 'ask' }]; }), { op: 'project_set', name: dev.folder.name, enabled: true, path: body.folder }];
+      const ops = [{ op: 'hub', enabled: true }, ...body.kinds.flatMap((kind) => { const name = kind === 'codex' ? 'codex-1' : kind; return [{ op: 'agent_set', name, kind, label: names[kind], enabled: true }, { op: 'pair_set', caller: 'claude-code', target: name, mode: 'ask' }]; }), { op: 'any_folder', on: true }];
       return asked(ops, () => ops.forEach((o) => plan(o)[1]()));
     }
     if (p === '/v1/connect') {

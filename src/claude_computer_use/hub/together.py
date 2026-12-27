@@ -1,4 +1,4 @@
-"""Everything the owner chose for their agents, in one approval: who may be messaged and where, which apps
+"""Everything the owner chose for their agents, in one approval: who may be started and messaged, which apps
 use ccu, and whether their open windows get messages and ask first.
 
 ``ccu connect`` and the app's first steps both go through here.
@@ -14,7 +14,7 @@ from claude_computer_use.security import policy
 from claude_computer_use.security.changes import LOCAL_CLIENT, WINDOWS
 from claude_computer_use.security.core import Core, CoreError
 
-APPS = {"codex": "Codex", "claude": "another Claude Code", "cursor": "Cursor"}
+APPS = {"codex": "Codex", "claude": "another Claude Code", "cursor": "Cursor", "grok": "Grok bot"}
 STARTED = ("claude", "codex")  # ccu can start these in the background
 CONNECTED = ("codex", "cursor")  # and these get an entry for ccu in their own settings
 _asked = ""  # the request that waits on the phone
@@ -38,6 +38,9 @@ def _rules(kinds: list[str], joined: list[str], rule: Optional[str], windows: bo
                 want = rule or ("ask" if now == "off" else now)
                 if (a != b or (a == LOCAL_CLIENT and "claude" in kinds)) and now != want:
                     ops.append({"op": "talk_set", "sender": f"@{a}", "receiver": f"@{b}", "mode": want})
+        for b in joined if "grok" in kinds else []:
+            if f"@grok>@{b}" not in hub["talk"]:
+                ops.append({"op": "talk_set", "sender": "@grok", "receiver": f"@{b}", "mode": "ask"})
     if check:
         for app in joined:
             loose = [k for k in ("change", "run") if hub["windows"][app][k] == "allow"]
@@ -72,16 +75,15 @@ def afterwards(kinds: list[str], windows: bool, check: bool) -> list[str]:
 
 
 def ask(core: Core, actor: str, kinds, folder=None, rule=None, windows=False, check=False) -> dict:
-    """``rule`` is how messages go: ask or allow. Without it a rule that exists stays, and a new one asks."""
+    """``rule`` is how messages go: ask or allow. Without it a rule that exists stays, and a new one asks. Without
+    a ``folder`` the agent that starts another one picks it. Grok can't, because it comes in from the internet."""
     global _asked
     kinds = _chosen(kinds, rule, windows, check)
     started = [k for k in kinds if k in STARTED]
-    if started and not folder:
-        raise CoreError("say in which folder they may work: --folder FOLDER")
     here = connect.found()
     if "cursor" in kinds and not here["cursor"]:
         raise CoreError("Cursor is not on this computer. Install it and open it once, then try again")
-    ops = steps.team(started, folder, rule) if started else []
+    ops = steps.team(started, folder, rule, "grok" in kinds) if started else []
     joined = [LOCAL_CLIENT, *(k for k in kinds if k in WINDOWS)]
     ops += _rules(kinds, joined, rule, windows, check)
     if windows and not policy.load_policy()["hub"]["enabled"] and not started:

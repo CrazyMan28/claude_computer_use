@@ -20,6 +20,8 @@ export function shown(value) {
   return out;
 }
 export const visible = (value) => shown(value).map((p) => p.text).join('');
+/** A project in a few words: the owner's name for it, or the last part of its path if whoever started the agent picked the folder. */
+export const placeOf = (project) => String(project ?? '').split(/[\\/]/).filter(Boolean).at(-1) ?? '';
 
 export const own = (o, k) => (o && Object.hasOwn(o, k) ? o[k] : undefined);
 export const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);

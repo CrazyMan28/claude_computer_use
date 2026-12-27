@@ -8,6 +8,10 @@ const { titles } = JSON.parse(readFileSync(new URL('./titles.json', import.meta.
 
 const raw = (o) => Buffer.from(JSON.stringify(o)).toString('base64');
 
+test('a folder without a name goes by the last part of its path', () => {
+  for (const [project, short] of [['music-app', 'music-app'], ['C:\\code\\shop', 'shop'], ['/home/me/shop/', 'shop'], ['', ''], [undefined, '']]) assert.equal(v.placeOf(project), short);
+});
+
 test('names come from the hub, then known names, then the id made safe', () => {
   const s = v.normalize(base());
   assert.equal(v.nameOf(s, 'codex-1'), 'Codex (work)');

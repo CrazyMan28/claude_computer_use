@@ -5,8 +5,7 @@
 import { h } from '../dom.js';
 import { missing, pairMode, sentence, targets, toSignIn } from '../rules.js';
 import { own, toName } from '../view.js';
-import { btn, code, note, row, said, text, tick, toggle } from '../parts.js';
-import { pickFolder } from '../sheets.js';
+import { btn, note, row, said, tick, toggle } from '../parts.js';
 import { added, paired, pairing } from './phones.js';
 import { agentName, claudeKey, isolateButton, isolateProblem, isolating, noClaude, openClaude, WINDOWS } from './settings.js';
 
@@ -32,7 +31,7 @@ const TODO = ['Pair your phone', 'Choose who works together', 'Give agents an ac
 function claude(c, at, next) {
   const open = Boolean(c.s.setup?.open);
   return step(open ? 'opened' : 'claude', open ? 'Go on in Claude Code' : 'Let Claude set it up',
-    open ? 'Answer its questions in the window that opened. If it first asks whether you trust the folder, choose Yes with the arrow keys, because No may be marked. It is an empty folder that ccu made.' : 'Claude Code opens and asks you a few questions. Then it connects your agents with each other. You approve it on your phone.',
+    open ? 'Answer its questions in the window that opened. If it first asks whether you trust the folder, choose Yes with the arrow keys, because No may be marked. It is an empty folder that ccu made.' : 'Claude Code opens and asks you two things: which agents should work together, and whether they ask you before each message. You approve it on your phone.',
     open && h('div', { class: 'rows', key: 'todo' }, TODO.map((title, i) => row({ key: i, title: next === 'signin' && i === at ? 'Sign in to your agents' : title, sub: i < at ? 'Done' : i === at ? 'Now' : 'Later' }))),
     h('div', { class: 'fin' }, !open && btn('Set up with Claude', () => openClaude(c), { cls: 'y', disabled: c.offline || c.s.busy.has(claudeKey) }), btn('Do it by hand', () => c.set({ hand: true }))),
     said(c, claudeKey), noClaude(c));
@@ -40,19 +39,17 @@ function claude(c, at, next) {
 
 const phone = (c) => step('phone', 'Pair your phone', 'It says yes or no to your agents, with your fingerprint.', pairing(c));
 
-// ---- whom Claude Code may message, and where
+// ---- whom Claude Code may start and message
 
 const OFFER = [['codex', 'Codex'], ['claude', 'Another Claude Code']];
 function team(c) {
-  const items = c.s.setup?.items, there = (k) => items?.find((i) => i.id === k)?.found, picked = c.ui.picked || { codex: there('codex') !== false, claude: there('codex') === false }, f = c.ui.folder;
+  const items = c.s.setup?.items, there = (k) => items?.find((i) => i.id === k)?.found, picked = c.ui.picked || { codex: there('codex') !== false, claude: there('codex') === false };
   const kinds = OFFER.map(([k]) => k).filter((k) => picked[k] && there(k) !== false);
-  const go = async () => { const r = await c.s.ask('team', 'POST', '/v1/team', { kinds, folder: f.path }); if (r?.ok) c.s.refresh(); };
-  const choose = async () => { const x = await pickFolder(c); if (x) c.set({ folder: x }); };
+  const go = async () => { const r = await c.s.ask('team', 'POST', '/v1/team', { kinds, windows: true }); if (r?.ok) c.s.refresh(); };
   const none = items && OFFER.every(([k]) => there(k) === false);
-  return step('agent', 'Who may Claude Code message?', 'ccu starts it in the background, on a copy of your folder. You approve each message.',
+  return step('agent', 'Who may Claude Code message?', 'Claude Code can start it, and message the windows you have open. You approve each message.',
     h('div', { class: 'rows', key: 'who' }, OFFER.map(([k, name]) => row({ key: k, title: name, sub: there(k) === false ? 'Not installed on this computer' : 'You sign in to it in the last step' }, toggle(c, { key: `pick-${k}`, label: name, on: Boolean(picked[k]) && there(k) !== false, off: there(k) === false, flip: (on) => c.set({ picked: { ...picked, [k]: on } }) })))),
-    h('div', { class: 'rows', key: 'where' }, row({ key: 'folder', title: 'Folder', sub: f ? (f.problem ? h('span', { class: 'bad' }, text(f.problem)) : code(f.path)) : 'Where it may work. It has to be a Git project' }, btn(f ? 'Change' : 'Choose', choose, { 'aria-label': f ? 'Change the folder' : 'Choose a folder' }))),
-    h('div', { class: 'fin' }, btn('Ask my phone', go, { cls: 'y', disabled: c.offline || !kinds.length || !f || Boolean(f.problem) || c.s.busy.has('team') }), h('p', { class: 'sb' }, 'One fingerprint for all of it')), said(c, 'team'),
+    h('div', { class: 'fin' }, btn('Ask my phone', go, { cls: 'y', disabled: c.offline || !kinds.length || c.s.busy.has('team') }), h('p', { class: 'sb' }, 'One fingerprint for all of it')), said(c, 'team'),
     none && note('none', '', 'Neither of them is on this computer. Install one of them first. ', h('a', { href: '#settings/tools' }, 'See your tools')));
 }
 const approve = (c, p) => step('approve', 'Approve it on your phone', 'It shows everything you just chose.', h('div', { class: 'fin' }, btn(c.ui.hand === true ? 'Change it' : 'Take it back', () => c.waits('team', p), { disabled: c.offline || c.s.busy.has('team') }), h('p', { class: 'wn' }, 'Waiting for your phone')));

@@ -77,7 +77,7 @@ Desktop only: `GET /v1/runs/{id}/patch`, the run's changes as `text/plain`, byte
 below; `POST /v1/requests/{id}/deny`; `POST /v1/pair/start` -> `{code, expires, computer,
 host (null if Tailscale is off), port, fingerprint}`; `POST /v1/devices/{id}/remove`;
 `POST /v1/folder {path}` -> `{path, name, problem}`: what a folder would be called as a project, and why agents couldn't
-work in it, or null; `POST /v1/team {kinds: [codex, claude, cursor], folder?, rule?: ask or allow, windows?, check?}`: everything
+work in it, or null; `POST /v1/team {kinds: [codex, claude, cursor, grok], folder?, rule?: ask or allow, windows?, check?}`: everything
 the owner chose for these agents, as one `change`, below;
 `GET /v1/setup` -> `{open, items:[{id, name, type: cli or app, found, version, signed_in (true, false or null),
 detail, actions:[{id, label, command}]}]}`; `POST /v1/setup/setup_claude` opens the owner's Claude Code in a window,
@@ -92,8 +92,8 @@ Approve uses the approval key, deny the session key.
 ### Everything at once
 
 `POST /v1/team` is what `ccu connect` and the first steps in the app use. In one approval it turns the hub on, lets
-Claude Code message a Codex or another Claude Code that ccu starts in `folder` (needed for these two), and gives Codex
-and Cursor their entry for ccu. With `windows` messages also reach the windows the owner has open, and with `check`
+Claude Code start and message a Codex or another Claude Code, and gives Codex and Cursor their entry for ccu. They may work
+in any Git project (`any_folder`), or only in `folder` if there is one. `grok` may message all of them too, and always asks. With `windows` messages also reach the windows the owner has open, and with `check`
 those windows ask before they change files or run commands: for both ccu adds its hooks. `rule` is how messages go.
 Without it a rule that exists stays, and a new one asks. The phone shows each rule, also one that gets
 stricter, and each file ccu will edit. If one of the files can't be edited, or the rules can't be saved, every file is
@@ -157,7 +157,7 @@ Code window that sits idle can be woken again once it has finished its next turn
   "phones": [{"id": "dev_x", "name": "Pixel", "added": 1790000000.0, "mark": "1a2b3c4d"}],
   "connect": [{"name": "codex", "label": "Codex", "found": true, "connected": false, "pending": false}],
   "hub": {
-    "enabled": true, "reduced_protection": false, "isolated": false, "running": true, "problem": null,
+    "enabled": true, "reduced_protection": false, "any_folder": false, "isolated": false, "running": true, "problem": null,
     "agents": {"claude": {"kind": "claude", "label": "Claude Code", "enabled": true, "can": ["Edit files in its own copy", "..."]},
                "codex-1": {"kind": "codex", "label": "Codex (work)", "enabled": false, "can": []}},
     "projects": {"music-app": {"path": "C:\\code\\music-app", "tests": ["npm test"], "enabled": true}},
@@ -231,5 +231,6 @@ for tools `default`), `client_remove {name}` (and what it could start), `hub {en
 `agent_remove {name}` (and who could start it), `project_set {name, path?, tests?, enabled?}`, `project_remove {name}`,
 `pair_set {caller, target, mode: off, ask or allow}`, `limits {runs?, minutes?, messages?}`,
 `talk_set {sender, receiver, mode: off, ask or allow}`, `window_rules {app, read?, change?, run?}` (allow, ask or deny),
-`reduced_protection {on}`. The server decides what needs approval; the UI never guesses.
+`reduced_protection {on}`, `any_folder {on}` (a program on this computer that starts an agent names the folder by its path; one that
+comes from outside, like Grok, only gets the owner's `projects`). The server decides what needs approval; the UI never guesses.
 A change that needs no approval ends every waiting one it contradicts, even if it sets what is set already.
