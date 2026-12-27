@@ -772,9 +772,12 @@ test('Claude Code sets it up: one press opens it, and the page goes on by itself
   const title = page.locator('main h1');
   await button(page, 'Set up with Claude').click();
   await expect(title).toHaveText('Go on in Claude Code');
+  const steps = page.locator('main .rows .row');
+  await expect(steps).toHaveText([/^Pair your phone\s*Now$/, /^Choose who works together\s*Later$/, /Later$/]);
   expect((await posts(page)).map(([p]) => p)).toEqual(['/v1/setup/setup_claude']);
   await change(page, (s) => { s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); });
   await expect(page.getByRole('progressbar', { name: 'Setup' })).toHaveAttribute('aria-valuenow', '1');
+  await expect(steps).toHaveText([/Done$/, /Now$/, /Later$/]);
   await expect(title).toHaveText('Go on in Claude Code');
   await byHand(page); // and nobody has to go on with Claude
   await expect(title).toHaveText('Who may Claude Code message?');

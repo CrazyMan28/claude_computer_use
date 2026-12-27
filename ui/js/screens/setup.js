@@ -20,15 +20,17 @@ export default function setup(c) {
   const [next] = missing(c.st), at = next === 'signin' ? 2 : next ? PARTS.indexOf(next) : 3, waits = next === 'agent' && c.pending('team');
   return h('div', { class: 'wizard' },
     h('div', { class: 'prog', role: 'progressbar', 'aria-label': 'Setup', 'aria-valuemin': 0, 'aria-valuemax': 3, 'aria-valuenow': at }, PARTS.map((x, i) => h('i', { key: x, class: i < at ? 'd' : null }))),
-    waits ? approve(c, waits) : next && c.ui.hand !== true && c.ui.hand !== next ? claude(c) : { phone, agent: team, account, signin }[next]?.(c) || ready(c), now && paired(c, now));
+    waits ? approve(c, waits) : next && c.ui.hand !== true && c.ui.hand !== next ? claude(c, at) : { phone, agent: team, account, signin }[next]?.(c) || ready(c), now && paired(c, now));
 }
 
 // ---- Claude does it, or the owner step by step
 
-function claude(c) {
+const TODO = ['Pair your phone', 'Choose who works together', 'Keep them out of your files'];
+function claude(c, at) {
   const open = c.ui.hand === 'claude';
   return step(open ? 'opened' : 'claude', open ? 'Go on in Claude Code' : 'Let Claude set it up',
-    open ? 'Answer its questions in the window that opened. This page goes on by itself.' : 'Claude Code opens and asks you a few questions. Then it connects Codex, Cursor and your other agents. You approve it on your phone.',
+    open ? 'Answer its questions in the window that opened. If it asks first whether you trust the folder, say yes. It is an empty one that ccu made.' : 'Claude Code opens and asks you a few questions. Then it connects Codex, Cursor and your other agents. You approve it on your phone.',
+    open && h('div', { class: 'rows', key: 'todo' }, TODO.map((title, i) => row({ key: i, title, sub: i < at ? 'Done' : i === at ? 'Now' : 'Later' }))),
     h('div', { class: 'fin' }, btn(open ? 'Open it again' : 'Set up with Claude', () => openClaude(c, () => c.set({ hand: 'claude' })), { cls: open ? 'w' : 'y', disabled: c.offline || c.s.busy.has(claudeKey) }), btn('Do it by hand', () => c.set({ hand: true }))),
     said(c, claudeKey), noClaude(c));
 }
