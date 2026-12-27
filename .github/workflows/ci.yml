@@ -185,10 +185,13 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          # Without this, one of the two tools below follows XDG_CONFIG_HOME and the other doesn't, and they look in different places.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd" && mkdir -p "$ANDROID_AVD_HOME"
           image='system-images;android-36;google_apis;x86_64'
           sdkmanager --install emulator "$image" > /dev/null < <(yes 2>/dev/null)
           avdmanager create avd -n phone -k "$image" -d pixel_7 < /dev/null
           emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          sleep 5 && kill -0 $! || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
           if ! timeout 420 adb wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done'; then tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; fi
           ./gradlew connectedDebugAndroidTest
           adb emu kill

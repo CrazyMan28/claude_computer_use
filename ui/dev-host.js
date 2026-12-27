@@ -311,7 +311,7 @@
   }
 
   window.ccu = {
-    platform,
+    platform, room: Number(q.get('room')) || 0,
     async call(method, path, body) {
       dev.calls.push({ method, path, body });
       if (s === 'loading') return new Promise(() => {});

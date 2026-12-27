@@ -3,6 +3,7 @@ package dev.ccu.phone.ui
 import android.content.ComponentName
 import android.graphics.Bitmap
 import android.view.View
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -28,6 +29,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasParent
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
@@ -49,7 +51,10 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.drawToBitmap
 import androidx.test.core.app.ApplicationProvider
 import dev.ccu.phone.CcuApp
@@ -231,6 +236,33 @@ class ScreensTest {
         assertEquals(0, paired)
         compose.onNodeWithText("Pair").performScrollTo().performClick()
         assertEquals(1, paired)
+    }
+
+    @Test fun `the back gesture leads from the question to the code, but not while it is pairing`() {
+        var back = 0
+        var busy by mutableStateOf(false)
+        val link = PairingLink("100.101.2.3", 8834, "ab12".repeat(16), "c".repeat(32), "pc_x")
+        show("pair-back") { PairScreen(PairState.Check(link, busy = busy), {}, { back++ }, {}, { _, _ -> }, {}) }
+        val gesture = { compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle() }
+        gesture()
+        assertEquals(1, back)
+        assertTrue("pairing goes on", !compose.activity.isFinishing)
+        busy = true
+        compose.waitForIdle()
+        gesture()
+        assertEquals(1, back)
+    }
+
+    @Test fun `text stays out of the system's bars and the keyboard while it scrolls`() {
+        show("bars") { PairScreen(PairState.Find(), {}, {}, {}, { _, _ -> }, {}) }
+        val bars = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(0, 90, 0, 60))
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 900)).build()
+        compose.runOnUiThread { ViewCompat.dispatchApplyWindowInsets(compose.activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0), bars) }
+        compose.waitForIdle()
+        val page = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val moves = compose.onNode(hasScrollAction()).fetchSemanticsNode().boundsInRoot
+        assertTrue("$moves starts under the clock", moves.top >= 90f)
+        assertTrue("$moves ends above the keyboard in $page", moves.bottom <= page.bottom - 900f)
     }
 
     @Test fun `the other phone's key is shown`() {
