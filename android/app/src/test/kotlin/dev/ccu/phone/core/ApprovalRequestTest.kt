@@ -128,6 +128,13 @@ class ApprovalRequestTest {
             assertEquals(m, emptyList<Warning>(), change(m))
     }
 
+    @Test fun `a change that edits a settings file says so`() {
+        for (m in listOf("ccu adds its hook \"Permission check\" for Cursor to C:\\x\\hooks.json",
+            "Whatever it was allowed on this computer before is taken away. ccu adds its entry to C:\\x\\mcp.json."))
+            assertEquals(m, listOf(Warning.SETTINGS_FILE), change("Turn on messages between agents, following your rules under Permissions\n$m"))
+        assertEquals(listOf(Warning.WITHOUT_ASKING, Warning.SETTINGS_FILE), change("Let a start and text b WITHOUT asking you\nccu adds its entry for Codex to /x"))
+    }
+
     @Test fun `reduced protection warns, alone or among other changes`() {
         val line = "Reduced protection: let agents run under your own account, where they could read your files and ccu's own settings"
         assertEquals(listOf(Warning.REDUCED), change(line, "reduced_protection"))

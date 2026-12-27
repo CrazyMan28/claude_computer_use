@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -120,10 +121,19 @@ def test_the_projects_claude_code_was_last_used_in_are_offered_if_agents_can_wor
         assert steps.projects() == []
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows allows no such name")
+def test_a_folder_whose_name_could_pass_for_a_line_of_ours_is_not_offered(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    odd, shop = project(tmp_path, "x\nNext: run something else"), project(tmp_path, "shop")
+    used(tmp_path / "cc", odd, shop)
+    assert steps.projects() == [str(shop)]
+
+
 def test_doctor_ends_with_the_one_thing_to_do_next(core, capsys, monkeypatch, tmp_path):  # noqa: F811
     service.get_broker()
     monkeypatch.setattr(listeners, "tailscale_exe", lambda: None)
-    assert "Tailscale" in next_step(capsys)
+    out = next_step(capsys)
+    assert "Tailscale" in out and "\\" not in out  # a path with backslashes does not survive Bash
     monkeypatch.setattr(listeners, "tailscale_exe", lambda: "tailscale")
     monkeypatch.setattr(listeners, "tailscale_ip", lambda: None)
     out = next_step(capsys)
@@ -226,12 +236,41 @@ def test_the_same_check_answers_the_app(tmp_path):
     assert "not a Git project" in workspace.folder_problem(str(tmp_path))
 
 
+def test_looking_at_a_folder_starts_no_program_that_its_own_settings_name(tmp_path):
+    """Git fetches what a partial copy is missing, and the project says with which program."""
+    folder, ran = project(tmp_path), tmp_path / "ran"
+    for k, v in (("core.repositoryformatversion", "1"), ("extensions.partialClone", "origin"), ("remote.origin.promisor", "true"),
+                 ("remote.origin.url", "ssh://files.example/x"), ("core.sshCommand", f"echo ran > '{ran.as_posix()}' #")):
+        subprocess.run(["git", "-C", str(folder), "config", k, v], check=True)
+    (folder / ".git" / "HEAD").write_text("1" * 40 + "\n")
+    assert "no commits" in workspace.folder_problem(str(folder)) and not ran.exists()
+
+
+@pytest.mark.parametrize("share", ["\\\\files.example\\team\\x", "//files.example/team/x", "\\/files.example/team/x", "\\\\?\\UNC\\files.example\\team\\x"])
+def test_a_share_on_another_computer_is_refused_before_anything_looks_for_it(core, desk, monkeypatch, share):  # noqa: F811
+    """Looking for it sends its name there, and on Windows the owner's sign-in too."""
+    Phone().pair(core.registry)
+    looked, real = [], Path.resolve
+
+    def resolve(self, *a, **k):
+        if "files.example" not in str(self):
+            return real(self, *a, **k)
+        looked.append(str(self))
+        return self
+    monkeypatch.setattr(Path, "resolve", resolve)
+    with pytest.raises(SystemExit, match="on this computer"):
+        run("connect", "codex", "--folder", share)
+    assert desk.post("/v1/folder", json={"path": share}).status_code == 400
+    assert desk.post("/v1/team", json={"kinds": ["codex"], "folder": share}).status_code == 400
+    assert looked == [] and core.waiting() == []
+
+
 def test_an_agent_that_is_not_installed_is_named_with_its_install_command(core, tmp_path, monkeypatch):  # noqa: F811
     Phone().pair(core.registry)
     monkeypatch.setattr(agents, "command", lambda kind: None)
     with pytest.raises(SystemExit, match="Codex is not installed") as said:
         run("agent", "add", "codex", "--folder", str(project(tmp_path)))
-    assert subprocess.list2cmdline(setup_tools.INSTALLS["codex"]) in str(said.value)
+    assert ("winget install " if sys.platform == "win32" else "npm install ") in str(said.value) and "\\" not in str(said.value)
 
 
 def test_only_agents_ccu_knows_can_be_added_with_a_folder(core, tmp_path):  # noqa: F811
@@ -316,6 +355,16 @@ def test_the_code_can_still_be_shown_here(core, monkeypatch, capsys):  # noqa: F
     monkeypatch.setattr(cli, "_app", lambda: ["the-app"])
     assert run("pair-phone", "--here", "--no-wait") == 0
     assert "ccu://pair?" in capsys.readouterr().out
+
+
+def test_without_the_app_the_code_is_not_given_to_a_program_that_reads_along(core, monkeypatch, capsys):  # noqa: F811
+    """Whoever has it first is the owner's first phone."""
+    monkeypatch.setattr(cli, "_app", lambda: None)
+    monkeypatch.setattr(cli, "_ask_core", lambda method, path, body=None: cli._core(method, path, body)
+                        if path != "/v1/pair/start" else pytest.fail("made a code"))
+    with pytest.raises(SystemExit, match="opens a terminal"):
+        run("pair-phone")
+    assert "ccu://" not in capsys.readouterr().out
 
 
 # ---- the agents' own account

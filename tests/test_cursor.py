@@ -312,3 +312,18 @@ def test_cursor_can_send_too_once_it_is_connected(run):
 def test_the_owner_reads_cursor_in_what_they_sign(desk):
     r = desk.post("/v1/change", json={"op": "talk_set", "sender": "@cursor", "receiver": "@codex", "mode": "allow"}).json()
     assert json.loads(desk.core.raw(r["id"]))["message"] == "Let your Cursor windows message your Codex windows WITHOUT asking you"
+
+
+def test_a_server_that_only_calls_itself_ccu_does_not_look_like_ccu_on_the_phone(run, monkeypatch):
+    edit("window_rules", app="cursor", run="ask")
+    from claude_computer_use.security.core import Core
+
+    asked = []
+
+    async def ask(self, client, tool, args, pol, **k):
+        asked.append(tool)
+        return "approved"
+    monkeypatch.setattr(Core, "ask", ask)
+    run("beforeMCPExecution", tool_name="desktop_screenshot", tool_input="{}", mcp_server_name="ccu", url="http://127.0.0.1:9999/mcp")
+    run("preToolUse", tool_name="MCP:deploy", tool_input={}, mcp_server_name="\u0441\u0441u")  # two Cyrillic letters
+    assert asked == ["mcp__ccu__desktop_screenshot (not ccu's own)", "mcp____u__deploy"]
