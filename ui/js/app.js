@@ -31,7 +31,7 @@ const SENT = 'Sent to your phone. Approve it there.';
 
 function start(root, ccu) {
   const s = createStore(ccu), pages = PAGES[s.platform], first = Object.keys(pages)[0];
-  const ui = { screen: first, id: null, part: null, way: 'sway', sheet: null, sel: null, minutes: 60, level: 'look', screenMinutes: 5, kept: [], news: '', fresh: new Set(), query: '', show: 'all', pair: null, codes: 0, patch: null, said: '', copied: null, pressing: null, shut: null, seen: null, updated: null, starting: null, install: null, installing: null, login: null, isolating: null, later: false, picked: null, folder: null };
+  const ui = { screen: first, id: null, part: null, way: 'sway', sheet: null, sel: null, minutes: 60, level: 'look', screenMinutes: 5, kept: [], news: '', fresh: new Set(), query: '', show: 'all', pair: null, codes: 0, patch: null, said: '', copied: null, pressing: null, shut: null, seen: null, updated: null, starting: null, install: null, installing: null, login: null, isolating: null, later: false, picked: null, folder: null, hand: null };
   let queued = false, theirs = false, opened = 0, ticks = 0, wish = null, unsay = null, drawn = null, known = null, hush = null, sentId = null, after = null, leaving = false, begun = false, dimmed = false;
   const spots = new Map(); // how far each page was scrolled
   const holds = {};
@@ -250,7 +250,7 @@ function start(root, ccu) {
   function begin() {
     if (begun || !s.state) return;
     begun = true;
-    if (!c.phone && missing(s.state).includes('phone') && !s.state.locked && ['', '#home', '#phones'].includes(location.hash)) { history.replaceState(null, '', '#setup'); route(true); }
+    if (!c.phone && missing(s.state).includes('phone') && !s.state.locked && ['', '#home', '#phones'].includes(location.hash)) { if (location.hash === '#phones') ui.hand = 'phone'; history.replaceState(null, '', '#setup'); route(true); }
     document.title = `${title(c).name} - ccu`;
   }
 }

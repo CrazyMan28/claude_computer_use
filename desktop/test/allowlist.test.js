@@ -6,7 +6,7 @@ const yes = [
   ['GET', '/v1/state'], ['GET', '/v1/audit?limit=200'], ['GET', '/v1/audit'], ['GET', '/v1/requests/req_x-1'],
   ['GET', '/v1/runs/run_x/output'], ['GET', '/v1/runs/run_x/output?after=abc%3D1'], ['GET', '/v1/setup'],
   ['POST', '/v1/stop'], ['POST', '/v1/runs/run_x/stop'], ['POST', '/v1/requests/req_x/deny'],
-  ['POST', '/v1/pair/start'], ['POST', '/v1/devices/dev_x/remove'], ['POST', '/v1/setup/install_codex'],
+  ['POST', '/v1/pair/start'], ['POST', '/v1/devices/dev_x/remove'], ['POST', '/v1/setup/install_codex'], ['POST', '/v1/setup/setup_claude'],
   ['POST', '/v1/setup/signin_codex:codex-1'], ['POST', '/v1/setup/signin_codex%3Acodex-1'],
   ['POST', '/v1/change', { changes: [{ op: 'hub', enabled: true }, { op: 'agent_set', name: 'claude' }] }],
   ['POST', '/v1/connect', { name: 'codex' }], ['POST', '/v1/connect', { name: 'cursor' }], ['POST', '/v1/connect', { name: 'forge', on: false }],

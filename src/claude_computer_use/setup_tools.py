@@ -63,14 +63,14 @@ def _run(argv: list[str], env: Optional[dict] = None) -> Optional[str]:
     return (r.stdout or r.stderr) if r.returncode == 0 else None
 
 
-def _open(argv: list[str], env: dict) -> subprocess.Popen:
+def _open(argv: list[str], env: dict, cwd: Optional[Path] = None) -> subprocess.Popen:
     """In its own window, because installs and sign-ins talk to the owner."""
     if WIN:
-        return subprocess.Popen(argv, env=clean_env(env), creationflags=subprocess.CREATE_NEW_CONSOLE)
+        return subprocess.Popen(argv, env=clean_env(env), cwd=cwd, creationflags=subprocess.CREATE_NEW_CONSOLE)
     term = next((t for t in ("x-terminal-emulator", "gnome-terminal", "konsole", "xterm") if shutil.which(t)), None)
     lead = {"gnome-terminal": ["--wait", "--"]}.get(term or "", ["-e"])
     keep = {k: v for k, v in os.environ.items() if k in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}
-    return subprocess.Popen([term, *lead, *argv] if term else argv, env=clean_env({**keep, **env}))
+    return subprocess.Popen([term, *lead, *argv] if term else argv, env=clean_env({**keep, **env}), cwd=cwd)
 
 
 def _which(name: str) -> Optional[str]:
@@ -110,6 +110,21 @@ def _version(text: Optional[str]) -> Optional[str]:
 
 def codex_home(agent: str) -> Path:
     return cfgmod.config_dir() / "agents" / agent
+
+
+def _claude_with_the_skill() -> tuple[list[str], dict, Path]:
+    """The owner's own Claude Code, which goes through the setup with them. It asks them before anything else it runs."""
+    from claude_computer_use import cli
+
+    cmd = agent_command("claude")
+    if not cmd:
+        raise ValueError("Claude Code is not installed")
+    cli.install_skill()
+    at = cfgmod.data_dir() / "claude"  # an empty folder, so no project's rules get mixed in
+    at.mkdir(parents=True, exist_ok=True)
+    path = [os.environ.get("PATH", ""), str(Path.home() / ".local" / "bin"), str(Path(sys.executable).parent)]
+    keep = {k: v for k, v in os.environ.items() if k == "CLAUDE_CONFIG_DIR"}
+    return [*cmd, "/ccu"], {**keep, "PATH": os.pathsep.join(path)}, at
 
 
 class Setup:
@@ -214,7 +229,12 @@ class Setup:
     def start(self, action: str) -> None:
         verb, _, target = str(action).partition("_")
         env: dict[str, str] = {}
-        if verb == "install" and target in INSTALLS:
+        cwd = None
+        if action == "setup_claude":
+            if self._job("setup")["busy"]:
+                raise ValueError("Claude Code is open already. Look for its window")
+            item, (argv, env, cwd) = "setup", _claude_with_the_skill()
+        elif verb == "install" and target in INSTALLS:
             item, argv = target, INSTALLS[target]
         elif action == "signin_claude" and agent_command("claude"):
             item, argv = "claude", [*agent_command("claude"), "auth", "login"]
@@ -228,4 +248,4 @@ class Setup:
         if self._job(item)["busy"]:
             raise ValueError("that is already running")
         self._results.pop(item, None)
-        self._jobs[item] = (action, _open(argv, env))
+        self._jobs[item] = (action, _open(argv, env, cwd))

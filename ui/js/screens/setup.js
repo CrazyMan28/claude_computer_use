@@ -8,7 +8,7 @@ import { own, toName } from '../view.js';
 import { btn, code, note, row, said, text, tick, toggle } from '../parts.js';
 import { pickFolder } from '../sheets.js';
 import { added, paired, pairing } from './phones.js';
-import { agentName, isolateButton, isolateProblem, isolating, WINDOWS } from './settings.js';
+import { agentName, claudeKey, isolateButton, isolateProblem, isolating, noClaude, openClaude, WINDOWS } from './settings.js';
 
 const PARTS = ['phone', 'agent', 'account'];
 const step = (key, title, about, ...more) => h('section', { class: 'step', key, 'aria-labelledby': 'step' }, h('h1', { id: 'step' }, title), about && h('p', { class: 'lead' }, about), more);
@@ -20,7 +20,17 @@ export default function setup(c) {
   const [next] = missing(c.st), at = next === 'signin' ? 2 : next ? PARTS.indexOf(next) : 3, waits = next === 'agent' && c.pending('team');
   return h('div', { class: 'wizard' },
     h('div', { class: 'prog', role: 'progressbar', 'aria-label': 'Setup', 'aria-valuemin': 0, 'aria-valuemax': 3, 'aria-valuenow': at }, PARTS.map((x, i) => h('i', { key: x, class: i < at ? 'd' : null }))),
-    waits ? approve(c, waits) : { phone, agent: team, account, signin }[next]?.(c) || ready(c), now && paired(c, now));
+    waits ? approve(c, waits) : next && c.ui.hand !== true && c.ui.hand !== next ? claude(c) : { phone, agent: team, account, signin }[next]?.(c) || ready(c), now && paired(c, now));
+}
+
+// ---- Claude does it, or the owner step by step
+
+function claude(c) {
+  const open = c.ui.hand === 'claude';
+  return step(open ? 'opened' : 'claude', open ? 'Go on in Claude Code' : 'Let Claude set it up',
+    open ? 'Answer its questions in the window that opened. This page goes on by itself.' : 'Claude Code opens and asks you a few questions. Then it connects Codex, Cursor and your other agents. You approve it on your phone.',
+    h('div', { class: 'fin' }, btn(open ? 'Open it again' : 'Set up with Claude', () => openClaude(c, () => c.set({ hand: 'claude' })), { cls: open ? 'w' : 'y', disabled: c.offline || c.s.busy.has(claudeKey) }), btn('Do it by hand', () => c.set({ hand: true }))),
+    said(c, claudeKey), noClaude(c));
 }
 
 const phone = (c) => step('phone', 'Pair your phone', 'It says yes or no to your agents, with your fingerprint.', pairing(c));
