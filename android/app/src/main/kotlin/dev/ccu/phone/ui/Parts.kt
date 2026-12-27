@@ -80,11 +80,13 @@ fun Emblem(glyph: Glyph, color: Color) = Mark(glyph, color, 56.dp, Modifier.offs
 /** A scrolling page with a readable width. */
 @Composable
 fun Page(content: @Composable ColumnScope.() -> Unit) {
-    Box(Modifier.fillMaxSize().background(palette.wall), contentAlignment = Alignment.TopCenter) {
+    // The room for the system's bars and the keyboard is outside of what scrolls: so nothing slides under the clock,
+    // and the field that is being typed in comes into view.
+    Box(Modifier.fillMaxSize().background(palette.wall).windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime)),
+        contentAlignment = Alignment.TopCenter) {
         Column(
             Modifier.verticalScroll(rememberScrollState())
-                .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime))
-                .widthIn(max = 620.dp).fillMaxWidth().padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 28.dp),
+                .widthIn(max = 620.dp).fillMaxWidth().padding(start = 18.dp, top = 20.dp, end = 18.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
     }
 }

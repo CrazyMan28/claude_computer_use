@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -211,6 +212,7 @@ private fun Find(state: PairState.Find, found: (String) -> Unit, close: () -> Un
 
 @Composable
 private fun Check(state: PairState.Check, pair: (String, String) -> Unit, back: () -> Unit, fixFingerprint: () -> Unit) {
+    BackHandler(!state.busy, back) // to the code, not out of pairing
     var phone by rememberSaveable { mutableStateOf(Build.MODEL.orEmpty()) }
     var label by rememberSaveable { mutableStateOf("My computer") }
     Title("Pair with this computer?")

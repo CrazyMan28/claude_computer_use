@@ -45,7 +45,7 @@ function start(root, ccu) {
     pending: (key) => c.marks.get(key) || s.pending.get(key) || null,
     say(words, copied = null) { c.set({ said: words, copied }); clearTimeout(unsay); unsay = setTimeout(() => c.set({ said: '', copied: null }), 4000); },
     /** On the phone the back gesture closes what is open, so it gets a place in the history. */
-    open(sheet) { if (c.phone && !ui.sheet) history.pushState({ sheet: true }, ''); c.set({ sheet: { ...sheet, nr: ++opened }, kept: c.waiting }); hold(300); },
+    open(sheet) { if (c.phone && !ui.sheet) { trail = [...trail, null]; history.pushState({ sheet: true, trail }, ''); } c.set({ sheet: { ...sheet, nr: ++opened }, kept: c.waiting }); hold(300); },
     /** For an answer that comes later: it may only change or close the sheet that asked for it. */
     mine() {
       const nr = ui.sheet?.nr, here = () => Boolean(nr) && ui.sheet?.nr === nr;
@@ -183,6 +183,15 @@ function start(root, ccu) {
     }
   }
 
+  /** The phone's way to this page, kept with each place in the history: the pages behind it, and null for what was open over one.
+   *  A link to one of them goes back to it, or else the back gesture would walk through all of them once more. */
+  let trail = history.state?.trail || [location.hash || `#${first}`];
+  function walk() {
+    if (!c.phone || history.state?.trail) return;
+    trail = [...trail, location.hash || `#${first}`];
+    history.replaceState({ trail }, '');
+  }
+
   /** Page, what is open in it, and a part of that: #agents/codex/more, #activity/<run>, #settings/phones. */
   function route(start) {
     if (!start) { s.leave(); hold(500); }
@@ -216,15 +225,19 @@ function start(root, ccu) {
   s.watch(() => { begin(); draw(); });
   s.sent = (id) => { if (!c.phone && ui.screen !== 'setup') { sentId = id; c.say(SENT); } };
   s.listen();
-  ccu.onEvent((e) => { if (e?.type === 'room' && c.phone && e.bottom >= 0) { document.documentElement.style.setProperty('--room', `${e.bottom}px`); bounds(); } });
+  const room = (px) => { if (c.phone && px >= 0) { document.documentElement.style.setProperty('--room', `${px}px`); bounds(); } };
+  room(ccu.room);
+  ccu.onEvent((e) => { if (e?.type === 'room') room(e.bottom); });
   ccu.onEvent((e) => { if (e?.type === 'changed' && !(ui.screen === 'activity' && ui.id)) load(); else if (e?.type === 'page' && e.name === 'waits') { if (ui.sheet?.kind === 'waits') return; if (c.waiting.length) c.open({ kind: 'waits', from: ui.sheet }); else if (!ui.sheet) location.hash = '#home'; } else if (e?.type === 'page' && e.name === 'phones' && firstPhone()) { ui.hand = 'phone'; if (ui.screen === 'setup') draw(true); else location.hash = '#setup'; } else if (e?.type === 'page' && /^[a-z]+$/.test(e.name)) location.hash = `#${e.name}`; });
-  addEventListener('hashchange', () => route(false));
+  addEventListener('hashchange', () => { walk(); route(false); });
   // A row with a switch is easier to hit than the switch alone.
   if (c.phone) root.addEventListener('click', (e) => {
+    const to = e.target.closest('a[href^="#"]')?.getAttribute('href'), n = to ? trail.lastIndexOf(to) : -1;
+    if (n >= 0) { e.preventDefault(); if (n < trail.length - 1) history.go(n - trail.length + 1); return; }
     const at = e.target.closest('.row'), all = at?.querySelectorAll('button') || [];
     if (at?.tagName === 'DIV' && all.length === 1 && all[0].role === 'switch' && !e.target.closest('button') && !root.classList.contains('held')) all[0].click();
   });
-  addEventListener('popstate', () => { leaving = false; if (ui.sheet && !history.state?.sheet) { c.set({ sheet: null }, after); after = null; } });
+  addEventListener('popstate', () => { leaving = false; trail = history.state?.trail || trail; if (ui.sheet && !history.state?.sheet) { c.set({ sheet: null }, after); after = null; } });
   setInterval(() => {
     if (document.hidden) return;
     ticks++;
@@ -241,7 +254,7 @@ function start(root, ccu) {
   addEventListener('resize', measure);
   document.addEventListener('visibilitychange', measure); // the owner may come back from the phone's settings
   if (document.readyState === 'complete') measure(); else addEventListener('load', measure);
-  if (c.phone && history.state?.sheet) history.replaceState(null, '');
+  if (c.phone) history.replaceState({ trail }, '');
   route(true);
   readInstall(c);
   s.refresh();
@@ -287,7 +300,7 @@ function down(c) {
   return { title, about: start && c.phone ? 'Your agents are not running either. Start ccu on your computer.' : about, acts: [
     start && !c.phone && h('button', { key: 'start', class: 'btn sm w', disabled: c.ui.starting === true, on: { click: () => startServer(c) } }, c.ui.starting === true ? 'Starting ccu' : 'Start ccu'),
     need === 'update' && act('Update ccu'),
-    h('button', { key: 'again', class: 'btn sm', on: { click: () => c.s.refresh() } }, 'Try again')],
+    h('button', { key: 'again', class: c.phone ? 'btn' : 'btn sm', on: { click: () => c.s.refresh() } }, 'Try again')],
   problem: failed(c) || typeof c.ui.starting === 'string' && h('p', { class: 'note bad', role: 'status' }, text(c.ui.starting)) };
 }
 const failed = (c) => typeof c.ui.installing === 'string' && h('p', { class: 'note bad', role: 'status' }, text(c.ui.installing));

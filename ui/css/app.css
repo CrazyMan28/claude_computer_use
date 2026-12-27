@@ -347,18 +347,21 @@ p.box { font: 400 16.5px/1.5 var(--serif); }
 .ph { --foot: max(14px, calc(var(--room, 0px) + 6px)); }
 .ph .top { padding: 2px 18px 8px; }
 /* "Stop all" is in the first line of every page, next to the way back or else next to the name. */
-.ph :is(.line1, .head) { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0 6px; overflow-wrap: break-word; }
+.ph :is(.line1, .head) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 6px; overflow-wrap: break-word; }
 .ph .head > div { min-width: min-content; }
-.ph .head:not(.line1 + *) > div { padding-top: 6px; }
 .ph .head h1 { font-size: clamp(24px, 8vw, 30px); }
 .ph .back { position: relative; z-index: 1; min-height: 48px; margin: 0 0 0 -6px; font-size: 16px; }
 .ph .pg { padding: 8px 18px 28px; }
 .ph .cl, .ph .pg { gap: 24px; }
-.ic { display: inline-flex; align-items: center; gap: 7px; min-height: 48px; margin-right: -10px; padding: 0 12px; border-radius: 13px; color: var(--red); font-weight: 500; }
+.ic { display: inline-flex; align-items: center; gap: 7px; min-height: 48px; margin: 0 -10px 0 auto; padding: 0 12px; border-radius: 13px; color: var(--red); font-weight: 500; }
 .ph .rest { display: none; }
 .ph .btn, .ph .seg button, .ph .sheet .x:not(.btn) { min-height: 48px; }
 .ph .sheet .x:not(.btn) { width: 48px; height: 48px; margin: -6px -10px -6px 0; }
 .ph .btn { border-radius: 14px; }
+.ph .sheet > .in > .acts { align-items: stretch; }
+.ph .sheet > .in > .acts .btn { min-height: 48px; }
+/* What lies behind a panel stays where it is. */
+.ph:has(.sheet[open]) { overflow: hidden; }
 .ph .seg { display: flex; width: 100%; }
 .ph .seg button { flex: 1 1 0; padding: 0 4px; }
 .ph .row { min-height: 64px; }
