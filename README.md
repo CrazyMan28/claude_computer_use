@@ -15,7 +15,7 @@ Say this in Claude Code, once:
 
 > set up ccu from github.com/CrazyMan28/claude_computer_use
 
-Claude installs ccu, its app and its MCP server, and then goes through the rest with you. That is your phone, who may message whom, and signing in to your agents. From then on "set up ccu" is enough in any Claude Code on that computer. Say it again to update ccu, or to repair it.
+Claude installs ccu, its app and its MCP server, and then goes through the rest with you. That is your phone, who may message whom, and signing in to your agents. From then on "set up ccu" is enough in any Claude Code on that computer, or press **Set up with Claude** in the ccu app. Say it again to update ccu, or to repair it.
 
 **For Claude:** ask the owner before you run the installer, because it runs a script from this repository. Then run it in the background. It takes a few minutes and needs no administrator:
 

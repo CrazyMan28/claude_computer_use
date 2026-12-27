@@ -1,5 +1,5 @@
 // What the second check of the new pages found: presses that land on the next page, places that jump, and words that were not true.
-import { test, expect, watch, open, phone, dev, change, sw, button, region, sheet, rule, choice, toast, sent, posts, settle, slow } from './page.js';
+import { test, expect, watch, open, phone, dev, change, sw, button, byHand, region, sheet, rule, choice, toast, sent, posts, settle, slow } from './page.js';
 
 watch();
 const main = (page) => page.locator('main');
@@ -171,6 +171,7 @@ test('the setup knows its own request after a reload, and no other', async ({ pa
   const there = (s) => { s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); s.hub.agents['codex-1'] = { kind: 'codex', label: 'Codex', enabled: true, can: [] }; };
   await open(page, 'setup', 'first');
   await change(page, there);
+  await byHand(page);
   await request(page, { id: 'req_forge', kind: 'change', actor: 'claude-code', target: '2 changes', changes: [{ op: 'agent_set', name: 'forge', kind: 'forge', enabled: true }, { op: 'pair_set', caller: 'claude-code', target: 'forge', mode: 'ask' }] });
   await expect(page.locator('main h1')).toHaveText('Who may Claude Code message?');
   await request(page, { id: 'req_team', kind: 'change', target: '3 changes', changes: [{ op: 'hub', enabled: true }, { op: 'pair_set', caller: 'claude-code', target: 'codex-1', mode: 'ask' }, { op: 'project_set', name: 'website', path: 'C:\\code\\website', enabled: true }] });

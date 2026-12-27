@@ -1,7 +1,9 @@
 """Finding agents on this computer, and the fixed list of things setup may run."""
 
 import json
+import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -88,7 +90,7 @@ def test_an_action_runs_once_at_a_time_and_reports_back(box, monkeypatch):
             return self.code
 
     p, calls = P(), []
-    monkeypatch.setattr(st, "_open", lambda argv, env: calls.append((argv, env)) or p)
+    monkeypatch.setattr(st, "_open", lambda argv, env, cwd: calls.append((argv, env)) or p)
     del box.found["claude"]
     box.start("install_claude")
     with pytest.raises(ValueError, match="already"):
@@ -98,6 +100,32 @@ def test_an_action_runs_once_at_a_time_and_reports_back(box, monkeypatch):
     i = item(box, "claude")
     assert i["busy"] is False and "failed" in i["last_result"].lower()
     assert len(calls) == 1 and isinstance(calls[0][0], list)
+
+
+def test_claude_code_is_opened_with_the_skill_and_nothing_else(box, monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "not-for-a-window")
+    opened, over = [], [None]
+    window = type("Window", (), {"poll": lambda self: over[0]})()
+    monkeypatch.setattr(st, "_open", lambda *a: opened.append(a) or window)
+    box.start("setup_claude")
+    (argv, env, at), = opened
+    assert argv == ["C:\\c\\claude.exe", "/ccu"]
+    assert at == tmp_path / "data" / "claude" and list(at.iterdir()) == []  # no project of theirs, and nothing in it
+    assert set(env) == {"CLAUDE_CONFIG_DIR", "PATH"} and env["PATH"].split(os.pathsep)[-1] == str(Path(sys.executable).parent)
+    assert "`ccu doctor`" in (tmp_path / "cc/skills/ccu/SKILL.md").read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="open already"):
+        box.start("setup_claude")
+    over[0] = 0
+    box.start("setup_claude")
+    assert len(opened) == 2
+
+
+def test_without_claude_code_there_is_nothing_to_open(box, monkeypatch):
+    monkeypatch.setattr(st, "_open", lambda *a: pytest.fail("opened something"))
+    del box.found["claude"]
+    with pytest.raises(ValueError, match="Claude Code is not installed"):
+        box.start("setup_claude")
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows package list")

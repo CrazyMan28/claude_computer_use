@@ -1,5 +1,5 @@
 // What the pages do: say yes only on the phone, say no at once, and tell the owner the truth meanwhile.
-import { test, expect, watch, open, phone, dev, change, sw, button, region, sheet, rule, choice, pressed, toast, sent, posts, settle, beat, focused, read, DESKTOP, PHONE } from './page.js';
+import { test, expect, watch, open, phone, dev, change, sw, button, byHand, region, sheet, rule, choice, pressed, toast, sent, posts, settle, beat, focused, read, DESKTOP, PHONE } from './page.js';
 
 watch();
 
@@ -710,6 +710,8 @@ test('a phone can not be paired while Grok bot can come in, and that is said fir
 test('a new computer starts with the setup, and it goes on by itself to the end', async ({ page }) => {
   await open(page, '', 'first');
   const title = page.locator('main h1');
+  await expect(title).toHaveText('Let Claude set it up');
+  await byHand(page);
   await expect(title).toHaveText('Pair your phone');
   await expect(page.getByRole('navigation')).toHaveCount(0); // nothing else to get lost in
   await change(page, (s) => { s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); });
@@ -738,6 +740,7 @@ test('a new computer starts with the setup, and it goes on by itself to the end'
 
 test('each step of the setup has the focus at its start, and never the hidden skip link', async ({ page }) => {
   await open(page, '', 'first');
+  await byHand(page);
   await change(page, (s) => { s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); });
   const at = () => dev(page, () => document.activeElement.id || document.activeElement.className || document.activeElement.tagName), title = page.locator('main h1');
   await button(page, 'Choose a folder').click();
@@ -760,12 +763,33 @@ test('the setup can wait, and Home leads back to it', async ({ page }) => {
   await button(page, 'Do this later').click();
   await expect(page.locator('main')).toContainText("Setup isn't finished");
   await page.getByRole('link', { name: 'Continue' }).click();
-  await expect(page.locator('main h1')).toHaveText('Pair your phone');
+  await expect(page.locator('main h1')).toHaveText('Let Claude set it up');
   await expect(button(page, 'Stop everything')).toBeVisible();
+});
+
+test('Claude Code sets it up: one press opens it, and the page goes on by itself', async ({ page }) => {
+  await open(page, '', 'first');
+  const title = page.locator('main h1');
+  await button(page, 'Set up with Claude').click();
+  await expect(title).toHaveText('Go on in Claude Code');
+  expect((await posts(page)).map(([p]) => p)).toEqual(['/v1/setup/setup_claude']);
+  await change(page, (s) => { s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); });
+  await expect(page.getByRole('progressbar', { name: 'Setup' })).toHaveAttribute('aria-valuenow', '1');
+  await expect(title).toHaveText('Go on in Claude Code');
+  await byHand(page); // and nobody has to go on with Claude
+  await expect(title).toHaveText('Who may Claude Code message?');
+});
+
+test('settings open Claude Code for the setup too', async ({ page }) => {
+  await open(page, 'settings');
+  await button(page, 'Set up with Claude').click();
+  await expect(toast(page, /Claude Code is open/)).toBeVisible();
+  expect((await posts(page)).map(([p]) => p)).toEqual(['/v1/setup/setup_claude']);
 });
 
 test('the first phone was somebody else: the setup names it too', async ({ page }) => {
   await open(page, '', 'first');
+  await byHand(page);
   await expect(page.getByRole('img', { name: 'Pairing code' })).toBeVisible();
   await change(page, (s) => { s.phones.push({ id: 'dev_x', name: 'Not mine', added: 1, mark: 'deadbeef' }); });
   await expect(page.locator('main')).toContainText('Not mine is paired. Its check code is deadbeef.');

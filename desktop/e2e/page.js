@@ -34,6 +34,8 @@ export const phone = (page, at, s, more = '') => open(page, at, s, `platform=pho
 
 export const sw = (at, name) => at.getByRole('switch', { name, exact: true });
 export const button = (at, name) => at.getByRole('button', { name, exact: true });
+/** The first steps one by one, without Claude. */
+export const byHand = (page) => button(page, 'Do it by hand').click();
 export const region = (page, name) => page.getByRole('region', { name, exact: true });
 /** The one sheet that is open. One that is closing is inert, and doesn't count. */
 export const sheet = (page) => page.locator('dialog[open]:not([inert])');

@@ -1,5 +1,5 @@
 // What the pages say has to be true in every state, and say what to do next.
-import { test, expect, watch, open, phone, dev, change, sw, button, region, sheet, rule, choice, sent, posts, settle, slow } from './page.js';
+import { test, expect, watch, open, phone, dev, change, sw, button, byHand, region, sheet, rule, choice, sent, posts, settle, slow } from './page.js';
 
 watch();
 const main = (page) => page.locator('main');
@@ -183,6 +183,7 @@ test('a code that no longer works is replaced', async ({ page }) => {
 
 test('without the app there is one thing to do, and then the pairing code', async ({ page }) => {
   await open(page, '', 'first');
+  await byHand(page);
   await button(page, "I don't have the app").click();
   await expect(page.getByRole('img', { name: 'Link to the ccu app' })).toBeVisible();
   await expect(page.locator('.st li:visible')).toHaveCount(1);
@@ -204,6 +205,7 @@ test('the setup keeps in mind that it asked, whoever asked', async ({ page }) =>
 test('the phone that was paired is named on whatever comes next, with a way to say it is not yours', async ({ page }) => {
   await open(page, 'setup', 'closed');
   await change(page, (s) => { s.phones = []; });
+  await byHand(page);
   await expect(page.getByRole('img', { name: 'Pairing code' })).toBeVisible();
   await change(page, (s) => { s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); });
   await expect(page.locator('main h1')).toHaveText('ccu is ready');
@@ -237,6 +239,7 @@ test('the setup says what to do when there is no agent to message', async ({ pag
   await open(page, '', 'first');
   await dev(page, () => { const call = ccu.call.bind(ccu); ccu.call = async (m, p, b) => { const r = await call(m, p, b); if (p === '/v1/setup' && m === 'GET') r.body.items = r.body.items.map((i) => (['codex', 'claude'].includes(i.id) ? { ...i, found: false } : i)); return r; }; });
   await change(page, (s) => { s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); });
+  await byHand(page);
   await expect(main(page)).toContainText('Install one of them first');
   await main(page).getByRole('link', { name: 'See your tools' }).click();
   await expect(page.locator('main h1')).toHaveText('Tools on this computer');
@@ -245,8 +248,31 @@ test('the setup says what to do when there is no agent to message', async ({ pag
 test('a new computer never shows Home before the setup', async ({ page }) => {
   await page.addInitScript(() => { window.seen = []; new MutationObserver(() => { if (document.querySelector('.net')) window.seen.push('the picture on Home'); }).observe(document, { subtree: true, childList: true, characterData: true }); });
   await open(page, '', 'first');
-  await expect(page.locator('main h1')).toHaveText('Pair your phone');
+  await expect(page.locator('main h1')).toHaveText('Let Claude set it up');
   expect(await dev(page, () => window.seen)).toEqual([]);
+});
+
+test('when Claude runs "ccu pair-phone", the app opens with the code', async ({ page }) => {
+  await open(page, 'phones', 'first');
+  await expect(page.getByRole('img', { name: 'Pairing code' })).toBeVisible();
+  await change(page, (s) => { s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); });
+  await expect(page.locator('main h1')).toHaveText('Let Claude set it up'); // Claude goes on, or the owner by hand
+});
+
+test('without Claude Code the setup offers to install it, and says why it could not open', async ({ page }) => {
+  await open(page, '', 'first');
+  await dev(page, () => { const call = ccu.call.bind(ccu); ccu.call = async (m, p, b) => {
+    if (p === '/v1/setup/setup_claude') return { status: 400, body: { error: 'Claude Code is not installed' } };
+    const r = await call(m, p, b);
+    if (p === '/v1/setup') r.body.items = r.body.items.map((i) => (i.id === 'claude' ? { ...i, found: false, actions: [{ id: 'install_claude', label: 'Install', command: 'winget.exe install --id Anthropic.ClaudeCode' }] } : i));
+    return r;
+  }; });
+  await change(page, () => {}); // so that the page asks again
+  await button(page, 'Set up with Claude').click();
+  await expect(main(page)).toContainText('Claude Code is not installed');
+  await expect(page.locator('main h1')).toHaveText('Let Claude set it up');
+  await button(page, 'Install it').click();
+  await expect(sheet(page)).toContainText('winget.exe install --id Anthropic.ClaudeCode');
 });
 
 // ---- settings and activity
@@ -368,6 +394,7 @@ test('phone: Approvals says where to see what happened before', async ({ page })
 
 test('the setup says what Tailscale is for', async ({ page }) => {
   await open(page, '', 'first');
+  await byHand(page);
   await expect(page.locator('.st li').first()).toHaveText('Install Tailscale on your phone and sign in with the same account as on this computer. It connects the two.');
   await open(page, 'settings/phones', 'closed');
   await dev(page, () => { ccuDev.tailscale = false; });

@@ -21,7 +21,18 @@ export default function settings(c) {
   const part = Object.hasOwn(PARTS, c.ui.id ?? '') && PARTS[c.ui.id];
   if (part) return h('div', { class: 'one' }, part.view(c));
   return h('div', { class: 'one' }, h('div', { class: 'rows' }, missing(c.st).length > 0 && row({ key: 'setup', title: 'Finish the setup', sub: 'One step at a time', href: '#setup' }),
-    Object.entries(PARTS).map(([id, p]) => row({ key: id, title: p.name, sub: p.now(c), href: `#settings/${id}` }))));
+    row({ key: 'claude', title: 'Set up with Claude', sub: 'Claude Code opens and asks what to connect or change' }, btn('Open', () => openClaude(c, () => c.say('Claude Code is open. Answer its questions there.')), { 'aria-label': 'Set up with Claude', disabled: c.offline || c.s.busy.has(claudeKey) })),
+    Object.entries(PARTS).map(([id, p]) => row({ key: id, title: p.name, sub: p.now(c), href: `#settings/${id}` }))), said(c, claudeKey), noClaude(c));
+}
+
+// ---- Claude Code goes through the setup with the owner
+
+/** Opens the owner's Claude Code. `then` is what to do once it is open. */
+export const claudeKey = 'setup:setup_claude';
+export async function openClaude(c, then) { const r = await c.s.ask(claudeKey, 'POST', '/v1/setup/setup_claude'); if (r?.ok) then?.(); }
+export function noClaude(c) {
+  const it = c.s.setup?.items?.find((i) => i.id === 'claude'), get = it?.found === false && it.actions?.[0];
+  return get && note('claude', '', "Claude Code isn't on this computer yet. ", btn('Install it', () => c.open({ kind: 'install', name: 'Claude Code', action: get })));
 }
 
 // ---- folders

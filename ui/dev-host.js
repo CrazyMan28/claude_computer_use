@@ -295,6 +295,7 @@
       return ask('remove_phone', phone.name, () => { state.phones = state.phones.filter((x) => x !== phone); }, { message: `Remove the phone ${phone.name} (check code ${phone.mark}, added 2026-01-02 03:04).` });
     }
     if (p === '/v1/pair/start') return { status: 200, body: { code: 'K7PM-X2QD', expires: Date.now() / 1000 + 299, computer: 'pc_7fK2', host: dev.tailscale ? '100.101.102.103' : null, port: 8834, fingerprint: '0123456789abcdef'.repeat(4) } };
+    if (p === '/v1/setup/setup_claude') return { status: 200, body: { status: 'started' } };
     if (/^\/v1\/setup\//.test(p)) { const i = setup.items.find((x) => x.actions.some((a) => a.id === decodeURIComponent(id))); i.busy = true; setTimeout(() => { Object.assign(i, { busy: false, found: true, last_result: 'Finished' }); }, 4000); return { status: 200, body: { status: 'started' } }; }
     return { status: 404, body: { error: 'not found' } };
   }

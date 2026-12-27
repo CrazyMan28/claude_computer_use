@@ -27,7 +27,7 @@ async function withServer(fn) {
     app = await _electron.launch({ args: ['.', `--user-data-dir=${join(dir, 'app')}`], env });
     const page = await app.firstWindow(), errors = [];
     page.on('pageerror', (e) => errors.push(String(e))); page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-    await expect(page.getByRole('heading', { name: 'Pair your phone' })).toBeVisible(); // no phone yet, so it starts with the setup
+    await expect(page.getByRole('heading', { name: 'Let Claude set it up' })).toBeVisible(); // no phone yet, so it starts with the setup
     await fn({ page, dir, call: (...x) => page.evaluate((y) => window.ccu.call(...y), x) });
     expect(errors).toEqual([]);
   } catch (e) { e.message += `\nserver said:\n${log.slice(-1500)}`; throw e; } finally {
