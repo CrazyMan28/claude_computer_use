@@ -102,3 +102,65 @@ test('the phone darkens its own line together with the page, for as long as a pa
   await button(page, 'Go back').click();
   await expect.poll(dims).toEqual([true, false]);
 });
+
+test('the first picture already leaves room for the bar of the phone', async ({ page }) => {
+  await phone(page, 'agents', 'quiet', 'room=48');
+  expect((await box(page.locator('.dock a').first())).bottom).toBeLessThanOrEqual(await height(page) - 48 - 6);
+});
+
+test('a link to a page behind this one goes back to it, and adds nothing to the way back', async ({ page }) => {
+  const at = (name) => expect(page.getByRole('heading', { name, level: 1, exact: true })).toBeVisible(), long = () => dev(page, () => history.length);
+  const open = (name) => page.locator('main').getByRole('link', { name }).first().click(), tab = (name) => page.locator('.dock').getByRole('link', { name }).click();
+  await phone(page, 'approvals', 'quiet');
+  await tab('Agents'); await at('Agents');
+  await open(/^Claude Code/); await at('Claude Code');
+  const was = await long();
+  await page.locator('.back').click(); await at('Agents');
+  await page.goForward(); await at('Claude Code'); // so it was a way back and not a new step
+  await button(page, 'Stop all').click(); await expect(sheet(page)).toBeVisible();
+  await button(sheet(page), 'Go back').click(); await expect(sheet(page)).toHaveCount(0);
+  await tab('Approvals'); await at('Approvals');
+  await tab('Agents'); await at('Agents');
+  await tab('Approvals'); await at('Approvals');
+  expect(await long()).toBeLessThanOrEqual(was + 1); // what was open had a place too
+  await tab('Agents'); await at('Agents');
+  await page.reload(); await at('Agents');
+  await tab('Approvals'); await at('Approvals');
+  await page.goForward(); await at('Agents');
+});
+
+test('what lies behind a panel does not move', async ({ page }) => {
+  await phone(page, 'agents/claude-code', 'quiet');
+  expect(await dev(page, () => document.documentElement.scrollHeight - innerHeight), 'the page is long enough').toBeGreaterThan(100);
+  await button(page, 'Stop all').click();
+  await page.waitForTimeout(400);
+  await page.mouse.move(195, 40);
+  await page.mouse.wheel(0, 300);
+  await page.waitForTimeout(300);
+  expect(await dev(page, () => scrollY)).toBe(0);
+});
+
+test('the two buttons of a panel are equally high and easy to hit', async ({ page }) => {
+  await phone(page, 'approvals', 'quiet');
+  await button(page, 'Stop all').click();
+  await page.waitForTimeout(400);
+  const back = await box(button(page, 'Go back')), stop = await box(button(page, 'Stop everything now'));
+  expect(back.bottom - back.y).toBeGreaterThanOrEqual(48);
+  expect([back.y, back.bottom]).toEqual([stop.y, stop.bottom]);
+});
+
+for (const text of ['1', '1.3', '1.6']) test(`text at ${text}: "Stop all" is level with the name of the page`, async ({ page }) => {
+  await phone(page, 'agents', 'quiet', `text=${text}`);
+  await page.waitForTimeout(100);
+  const mid = (b) => (b.y + b.bottom) / 2, name = await box(page.locator('main h1')), stop = await box(page.locator('#stop'));
+  expect(Math.abs(mid(name) - mid(stop))).toBeLessThanOrEqual(1.5);
+});
+
+test('without a computer both ways on are equally easy to hit', async ({ page }) => {
+  await phone(page, 'approvals', 'quiet');
+  await dev(page, () => ccuDev.drop('no_answer'));
+  const again = await box(button(page, 'Try again')), pair = await box(button(page, 'Pair with a computer'));
+  expect(again.bottom - again.y).toBe(pair.bottom - pair.y);
+  const size = (name) => button(page, name).evaluate((e) => getComputedStyle(e).fontSize);
+  expect(await size('Try again')).toBe(await size('Pair with a computer'));
+});
