@@ -12,7 +12,15 @@ You run the commands. The owner answers your questions, approves on their phone,
 
 **Start with the command `ccu doctor`, alone.** It ends with `Next:` and the one next step. Do that, run `ccu doctor` again, and go on until it says everything is set up.
 
-`ccu doctor`, `ccu connect`, `ccu pair-phone`, `ccu isolate` and `ccu pair` run without a permission question, but only as the whole command: nothing before, after or around them.
+`ccu doctor`, `ccu connect`, `ccu pair-phone`, `ccu isolate` and `ccu pair` run without a permission question, but only as the whole command, with nothing before, after or around them, and only until your turn ends. When the owner comes back later, load this skill again first.
+
+Three commands wait for the owner. Your reply that runs one begins with its message, in the owner's language, and the command gets a 10 minute timeout:
+
+| Message to the owner | Command |
+| --- | --- |
+| ccu's window opens with a code. In the ccu app on your phone, press Pair and scan it. | `ccu pair-phone` |
+| Your phone asks you now. Look at what will change and approve it there. | `ccu connect ...`, every time |
+| Windows asks for permission now. Then a window opens where you sign in to each agent. | `ccu isolate` |
 
 1. **The command isn't found:** try `~/.local/bin/ccu doctor`. If that works, use that path from now on. If it isn't there either, or they want an update, run the installer in the background. It takes a few minutes.
    - Windows (PowerShell): `$env:CCU_SETUP_ARGS='--no-open'; irm https://raw.githubusercontent.com/CrazyMan28/claude_computer_use/main/install.ps1 | iex`
@@ -24,7 +32,7 @@ You run the commands. The owner answers your questions, approves on their phone,
 
 ## The questions
 
-Ask with AskUserQuestion, in words they would use. It takes 2 to 4 choices for each question. Ask the first question alone, then the others that still matter, all at once.
+Ask with AskUserQuestion, in words they would use. It takes 2 to 4 choices for each question. Ask the first question alone, then the others that still matter, all at once. The last one ends with: "Your phone asks you next, to approve all of it."
 
 | Ask | Choices | Goes into `ccu connect` |
 | --- | --- | --- |
@@ -32,19 +40,20 @@ Ask with AskUserQuestion, in words they would use. It takes 2 to 4 choices for e
 | May agents message each other without asking you? | Ask me each time (recommended). Don't ask me | `--messages ask` or `--messages allow` |
 | In which folder may agents work? They get a copy, not the real files | Only for `codex` and `claude`. Up to four that `ccu doctor` listed. If it listed fewer than two, also offer to make a new Git project with a first commit | `--folder FOLDER` |
 | What about the windows you open yourself? | Messages reach them (recommended). Messages, and they ask my phone before they change files or run commands. Leave them alone, but not with Cursor: ccu reaches it only through its windows | `--windows`, or `--windows --check`, or nothing |
+| Give agents a Windows account of their own now, so they can't reach your files? Windows asks for permission, and a window opens where you sign in to each agent | Only for `codex` and `claude`, if `ccu doctor` says that agents still run as you. Yes, right after the phone (recommended). Later | Nothing: it is `ccu isolate`, after `ccu connect` |
 
 For example: `ccu connect codex cursor --folder "C:\code\shop" --messages ask --windows`
 
 - **Only Claude Code is on this computer:** ask whether they want another one in the background, yes or no.
 - **They chose Forge:** it needs none of the other questions, and can't use anything until they allow it in the ccu app.
 - **They chose only Forge, or no agent:** you are finished after that, even if `ccu doctor` still asks which agents.
+- **They chose Later for the account:** you are finished after `ccu connect`. Tell them that Codex and Claude Code can't work in the background until it is done, and that saying "set up ccu" again does it.
 - **They chose `--check`:** their own commands ring their phone from then on, and so do yours. Connect without it first, and run the same command again with `--check`, and without `forge`, as the very last step.
 
 ## While you do it
 
 | When | Do this |
 | --- | --- |
-| A command waits for the owner (`ccu pair-phone`, `ccu connect`, `ccu isolate`) | First say in one or two sentences what they will see and press. Then run it with a 10 minute timeout. |
 | They have to do something first, like getting their phone ready | Ask with AskUserQuestion whether they are ready, and go on from their answer. |
 | `ccu isolate` runs out of time | Its window is still open. Let them finish there, then run `ccu doctor`. Don't start it twice. |
 | The folder isn't a Git project, or has no commit | Ask before you change their folder, or take another one. |
