@@ -1366,6 +1366,7 @@ test("the phone's pages ask for nothing that the Android app refuses, and use al
       }
       document.getElementById('stop')?.click(); await rest();
       [...document.querySelectorAll('dialog button')].at(-1)?.click(); await rest(); await rest();
+      for (let i = 0; i < 40 && history.state?.sheet; i++) await rest(); // closing goes back in the history, and that would undo the next page
       return ccuDev.calls.map(({ method, path, body }) => ({ method, path, body }));
     }));
   }
