@@ -212,6 +212,15 @@ def test_an_owner_who_names_a_folder_gets_that_one_and_no_other(pc):
     assert code == 0 and list(hub()["projects"]) == ["my-site"] and not hub()["any_folder"] and "any of your" not in said
 
 
+def test_a_named_folder_is_the_only_one_also_after_any_was_allowed(pc):
+    assert go(pc, "codex")[0] == 0 and hub()["any_folder"]
+    code, said = go(pc, "codex", "--folder", str(pc.folder))
+    assert code == 0 and not hub()["any_folder"] and "only the folders" in said
+    edit("any_folder", on=True)
+    code, said = go(pc, "codex", "--folder", str(pc.folder))  # it is on the list already, and nothing gets looser
+    assert (code, said) == (0, "") and not hub()["any_folder"]
+
+
 def test_grok_asks_before_everything_and_picks_no_folder(pc, monkeypatch, capsys):
     """It comes in from the internet, so even an owner who wants no questions gets them for Grok."""
     opened = []

@@ -583,6 +583,21 @@ test('agents may pick the folder themselves, and the owner can take that back', 
   expect(await sent(page, '/v1/change')).toEqual([{ op: 'any_folder', on: true }, { op: 'any_folder', on: false }]);
 });
 
+test('while agents pick the folder, one that is off stays on the list, because that keeps them out', async ({ page }) => {
+  await open(page, 'settings');
+  await change(page, (s) => { s.hub.any_folder = true; });
+  await expect(page.locator('main')).toContainText('Any of your Git projects');
+  await open(page, 'settings/folders');
+  await change(page, (s) => { s.hub.any_folder = true; });
+  await button(page, 'Edit photo-import').click(); // it is off
+  await expect(sheet(page)).toContainText('It keeps agents out of this folder');
+  await expect(button(sheet(page), 'Remove photo-import')).toHaveCount(0);
+  await button(sheet(page), 'Close').click();
+  await button(page, 'Edit website').click(); // and this one is on
+  await button(sheet(page), 'Remove website').click();
+  await expect(sheet(page)).toContainText('Agents can still pick it');
+});
+
 test('work in a folder that has no name here goes by the last part of its path', async ({ page }) => {
   await open(page, 'activity/run_done');
   await change(page, (s) => { s.runs.find((r) => r.id === 'run_done').project = 'C:\\code\\shop'; });
