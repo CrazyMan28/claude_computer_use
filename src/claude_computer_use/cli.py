@@ -273,7 +273,10 @@ def host_manifest_path() -> Path:
 
 
 def _claude() -> str | None:
-    return shutil.which("claude")
+    """The real one if we know where it is: a wrapper on PATH can send the command to another computer."""
+    from claude_computer_use.hub import agents
+
+    return (agents.command("claude") or [shutil.which("claude")])[0]
 
 
 # ----------------------------------------------------------------- autostart + process
@@ -589,9 +592,9 @@ def cmd_setup(args) -> int:
     else:
         _ok(f"server running on http://127.0.0.1:{port}, and a test call worked")
 
-    if not args.no_claude:
-        if register_claude(port, token):
-            install_skill()
+    has_claude = not args.no_claude and register_claude(port, token)
+    if has_claude:
+        install_skill()
 
     if not args.no_chrome:
         dst = install_extension_files()
@@ -607,7 +610,13 @@ def cmd_setup(args) -> int:
     if problem:
         print("Setup did not finish. Fix the [FAIL] line above, then run `ccu setup` again.")
         return 1
-    print("Done. Claude Code windows you open from now on have ccu. `ccu doctor` says what comes next.")
+    if args.no_claude:
+        done = "Done."
+    elif has_claude:
+        done = "Done. Claude Code windows you open from now on have ccu."
+    else:
+        done = "Claude Code doesn't have ccu yet: see the [FAIL] line above. Everything else is done."
+    print(f"{done} `ccu doctor` says what comes next.")
     return 0
 
 

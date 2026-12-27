@@ -463,6 +463,20 @@ def test_a_skill_of_the_owner_with_that_name_is_left_alone(home, tmp_path, monke
     assert skill.read_text() == "mine" and "your own" in capsys.readouterr().out
 
 
+def test_ccu_is_added_with_the_real_claude_and_not_with_a_wrapper_on_path(home, tmp_path, monkeypatch):
+    exe = "claude.exe" if sys.platform == "win32" else "claude"
+    wrapper, real = tmp_path / "bin" / exe, tmp_path / "real" / exe
+    for f in (wrapper, real):
+        f.parent.mkdir()
+        f.write_text("")
+        f.chmod(0o755)
+    monkeypatch.setenv("PATH", str(wrapper.parent))
+    monkeypatch.setattr(agents, "command", lambda kind: [str(real)] if kind == "claude" else None)
+    assert cli._claude() == str(real)  # a wrapper can send the command to another computer
+    monkeypatch.setattr(agents, "command", lambda kind: None)
+    assert Path(cli._claude()) == wrapper  # installed in a way we don't know
+
+
 def test_every_command_the_skill_and_the_readme_block_name_exists():
     import re
 
