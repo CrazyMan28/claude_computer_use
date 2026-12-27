@@ -114,6 +114,40 @@ def test_if_one_file_can_not_be_written_none_is_and_no_rule_counts(pc, monkeypat
     assert hub()["agents"] == {} and "cursor" not in policy.load_policy()["clients"]
 
 
+def test_if_the_rules_can_not_be_saved_every_file_is_as_it_was(pc, monkeypatch, capsys):
+    def full(pol):
+        raise OSError("the disk is full")
+
+    def approve(c, rid):
+        monkeypatch.setattr(policy, "save_policy", full)
+        pc.phone.approve(c, rid)
+    code, _ = go(pc, *ALL, "--folder", str(pc.folder), "--windows", "--check", how=approve)
+    assert code == 1 and [f.read_text() for f in pc.files] == list(pc.files.values())
+
+
+def test_the_same_goes_for_one_app_connected_alone(pc, desk, monkeypatch):  # noqa: F811
+    rid = desk.post("/v1/connect", json={"name": "cursor"}).json()["id"]
+    monkeypatch.setattr(policy, "save_policy", lambda pol: (_ for _ in ()).throw(OSError("the disk is full")))
+    with pytest.raises(together.CoreError):
+        pc.phone.approve(pc, rid)
+    assert connect.file_of("cursor").read_text() == pc.files[connect.file_of("cursor")]
+
+
+def test_the_title_counts_every_hook_and_every_rule_that_gets_stricter(pc):
+    asked = []
+    go(pc, "cursor", "--check", how=lambda c, rid: (asked.append(json.loads(c.raw(rid))), pc.phone.approve(c, rid)))
+    lines, n = asked[0]["message"].splitlines(), asked[0]["limits"]["changes"]
+    assert n == 5 and "connect to ccu" in lines[0]
+    assert sum(" its hook " in x for x in lines[1:n]) == 2 and sum("asks you before it changes files or runs commands" in x for x in lines[1:n]) == 2
+    assert "copy" not in next(x for x in lines[n:] if "its entry" in x)  # there is none of that file
+
+
+def test_the_owner_reads_that_messages_ask_from_now_on(pc):
+    go(pc, "codex", "--folder", str(pc.folder), "--messages", "allow", "--windows")
+    _, said = go(pc, "codex", "cursor", "--folder", str(pc.folder), "--messages", "ask", "--windows")
+    assert "ask you first from now on" in said and "WITHOUT" not in said
+
+
 def test_a_file_that_was_not_there_is_gone_again_if_another_fails(pc, monkeypatch):
     gone = connect.file_of("cursor")
     gone.unlink()
@@ -211,6 +245,14 @@ def test_without_names_it_says_what_is_here(pc, capsys):
     out = capsys.readouterr().out
     line = next(x for x in out.splitlines() if x.startswith("Cursor"))
     assert "connected" in line and "messages" in line and any(x.startswith("Codex") and "not connected" in x for x in out.splitlines())
+
+
+def test_doctor_says_that_cursor_is_not_covered_by_claude_codes_check(pc):
+    assert cli._unchecked() == ""
+    go(pc, "claude", "--folder", str(pc.folder), "--check")
+    assert "`ccu connect cursor --windows --check`" in cli._unchecked()
+    go(pc, "cursor", "--check")
+    assert cli._unchecked() == ""
 
 
 @pytest.mark.parametrize("body", [{"kinds": []}, {"kinds": ["grok"]}, {"kinds": "codex"}, {"kinds": [["codex"]]}, {}, {"kinds": ["cursor"], "rule": "off"},

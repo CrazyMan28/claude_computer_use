@@ -1,5 +1,6 @@
 """The command line goes through core like everything else."""
 
+import sys
 import threading
 import time
 
@@ -97,6 +98,7 @@ def test_turning_a_client_off_needs_no_phone(core):
 def test_pair_phone_prints_a_scannable_code(core, monkeypatch, capsys):
     from claude_computer_use.security import listeners
     monkeypatch.setattr(listeners, "tailscale_ip", lambda: "100.64.0.9")
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     assert run("pair-phone", "--no-wait") == 0
     out = capsys.readouterr().out
     assert "ccu://pair?" in out and "100.64.0.9" in out and "█" in out
@@ -209,7 +211,6 @@ def test_a_system_proxy_never_sees_our_token(monkeypatch, tmp_path):
 def test_stop_never_ends_a_program_that_only_has_our_old_number(monkeypatch, tmp_path):
     import os
     import subprocess
-    import sys
 
     monkeypatch.setenv("CCU_DATA_DIR", str(tmp_path))
     p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
@@ -222,6 +223,30 @@ def test_stop_never_ends_a_program_that_only_has_our_old_number(monkeypatch, tmp
     cli.pid_file().write_text(str(p.pid))  # written by the program itself, after it started
     assert cli.stop_server() is True
     assert p.wait(10) is not None
+
+
+def test_stopping_ccu_leaves_the_windows_it_opened(monkeypatch, tmp_path):
+    """The app opens Claude Code, and that runs `ccu setup`, which would end itself."""
+    import os
+    import signal
+    import subprocess
+
+    monkeypatch.setenv("CCU_DATA_DIR", str(tmp_path))
+    server = subprocess.Popen([sys.executable, "-c", "import os, subprocess, sys, time\n"
+                               "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                               "print(os.getpid(), c.pid, flush=True)\ntime.sleep(60)"], stdout=subprocess.PIPE, text=True)
+    pid, window = map(int, server.stdout.readline().split())
+    try:
+        time.sleep(1.1)
+        cli.pid_file().write_text(str(pid))
+        assert cli.stop_server() is True and server.wait(10) is not None
+        time.sleep(0.5)
+        assert cli._started(window) is not None
+    finally:
+        try:
+            os.kill(window, signal.SIGTERM)
+        except OSError:
+            pass
 
 
 # ---- agents and their changes

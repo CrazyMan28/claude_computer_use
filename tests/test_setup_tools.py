@@ -113,15 +113,29 @@ def test_claude_code_is_opened_with_the_skill_and_nothing_else(box, monkeypatch,
     (argv, env, at), = opened
     assert argv == ["C:\\c\\claude.exe", "/ccu"]
     assert at == tmp_path / "data" / "claude" and list(at.iterdir()) == []  # no project of theirs, and nothing in it
-    assert set(env) == {"CLAUDE_CONFIG_DIR", "PATH"} and env["PATH"].split(os.pathsep)[-1] == str(Path(sys.executable).parent)
+    path = env["PATH"].split(os.pathsep)
+    assert set(env) == {"CLAUDE_CONFIG_DIR", "PATH"} and path[-1] == str(Path(sys.executable).parent)
+    assert str(Path(argv[0]).parent) in path  # or ccu doctor, which it runs, says that Claude Code is missing
     assert "`ccu doctor`" in (tmp_path / "cc/skills/ccu/SKILL.md").read_text(encoding="utf-8")
     assert box.scan()["open"] is True
     with pytest.raises(ValueError, match="open already"):
         box.start("setup_claude")
     over[0] = 0
     assert box.scan()["open"] is False
+    (at / ".mcp.json").write_text("{}")
     box.start("setup_claude")
-    assert len(opened) == 2
+    assert len(opened) == 2 and opened[1][2] != at and list(opened[1][2].iterdir()) == []  # the page says it is empty
+
+
+def test_another_skill_with_that_name_is_not_started_as_if_it_were_ours(box, monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    monkeypatch.setattr(st, "_open", lambda *a: pytest.fail("opened something"))
+    skill = tmp_path / "cc" / "skills" / "ccu" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("mine")
+    with pytest.raises(ValueError, match="another skill"):
+        box.start("setup_claude")
+    assert skill.read_text() == "mine"
 
 
 def test_the_page_hears_about_it_when_a_window_closes(box, monkeypatch):
