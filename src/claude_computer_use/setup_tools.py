@@ -72,14 +72,18 @@ def _run(argv: list[str], env: Optional[dict] = None) -> Optional[str]:
     return (r.stdout or r.stderr) if r.returncode == 0 else None
 
 
+def with_screen(env: dict[str, str]) -> dict[str, str]:
+    """What a program that opens the owner's browser gets to know. On Linux that includes where the screen is."""
+    return clean_env({**{k: v for k, v in os.environ.items() if k in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}, **env})
+
+
 def _open(argv: list[str], env: dict, cwd: Optional[Path] = None) -> subprocess.Popen:
     """In its own window, because installs and sign-ins talk to the owner."""
     if WIN:
         return subprocess.Popen(argv, env=clean_env(env), cwd=cwd, creationflags=subprocess.CREATE_NEW_CONSOLE)
     term = next((t for t in ("x-terminal-emulator", "gnome-terminal", "konsole", "xterm") if shutil.which(t)), None)
     lead = {"gnome-terminal": ["--wait", "--"]}.get(term or "", ["-e"])
-    keep = {k: v for k, v in os.environ.items() if k in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}
-    return subprocess.Popen([term, *lead, *argv] if term else argv, env=clean_env({**keep, **env}), cwd=cwd)
+    return subprocess.Popen([term, *lead, *argv] if term else argv, env=with_screen(env), cwd=cwd)
 
 
 def _which(name: str) -> Optional[str]:
@@ -119,6 +123,11 @@ def _version(text: Optional[str]) -> Optional[str]:
 
 def codex_home(agent: str) -> Path:
     return cfgmod.config_dir() / "agents" / agent
+
+
+def codex_signed_in(agent: str) -> bool:
+    """Whether it has a sign-in at all. Only Codex can say whether that still works, and it takes seconds."""
+    return (codex_home(agent) / "auth.json").exists()
 
 
 def _claude_with_the_skill() -> tuple[list[str], dict, Path]:

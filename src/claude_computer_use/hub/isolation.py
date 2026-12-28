@@ -41,6 +41,10 @@ _cached: tuple[float, Optional[str]] | None = None
 _admin_owned = files.admin_owned
 
 
+CHOOSE = ("Choose first how agents run: as you, or as a separate user of this computer. "
+          "It's in ccu's Settings, under Protection")
+
+
 def problem() -> Optional[str]:
     """Why the separate accounts don't count right now, or None."""
     global _cached
@@ -52,7 +56,7 @@ def problem() -> Optional[str]:
 def _look() -> Optional[str]:
     mark = ROOT / "isolated.json"
     if not mark.exists():
-        return "Needs a separate account first. Run ccu isolate"
+        return CHOOSE
     if not _admin_owned(mark):
         return "The separate account setup wasn't made by an administrator. Run ccu isolate again"
     try:
@@ -60,6 +64,17 @@ def _look() -> Optional[str]:
     except (OSError, ValueError, KeyError, TypeError):
         version = None
     return None if version == __version__ else "ccu was updated. Run ccu isolate again"
+
+
+def made() -> bool:
+    """Whether there is a separate user, also one that doesn't count until it is renewed."""
+    return (ROOT / "isolated.json").exists()
+
+
+def runs(hub: dict, apart: bool) -> bool:
+    """Whether agents and Grok's server may run at all: as a separate user, or as the owner, who said so on the phone.
+    A separate user that has to be renewed never means the owner instead: its services are still there, too."""
+    return apart or (bool(hub["reduced_protection"]) and not made())
 
 
 def isolated() -> bool:

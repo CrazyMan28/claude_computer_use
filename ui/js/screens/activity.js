@@ -1,7 +1,7 @@
 import { h } from '../dom.js';
 import { details, filterLog, logLine } from '../log.js';
 import { sentence } from '../rules.js';
-import { dateOf, enc, isLive, isToday, nameOf, runWord, splitRuns, timeLeft, timeOf, toSeconds, visible, whoName } from '../view.js';
+import { dateOf, enc, isLive, isToday, nameOf, placeOf, runWord, splitRuns, timeLeft, timeOf, toSeconds, visible, whoName } from '../view.js';
 import { glyph, group, icon, row, seg, text } from '../parts.js';
 
 const day = (t, now) => {
@@ -36,7 +36,7 @@ export function finished(c) {
 
 function work(c, r) {
   const live = isLive(r), who = nameOf(c.st, r.target), began = toSeconds(r.started), files = r.changes > 0 && `${r.changes} file${r.changes === 1 ? '' : 's'} changed in its copy`;
-  return row({ key: r.id, lead: h('span', { class: 'tm' }, began === null ? '' : isToday(began, c.now) ? timeOf(began) : dateOf(began)), title: [`${who} on `, text(r.project)], label: null, href: `#activity/${enc(r.id)}`,
+  return row({ key: r.id, lead: h('span', { class: 'tm' }, began === null ? '' : isToday(began, c.now) ? timeOf(began) : dateOf(began)), title: [`${who} on `, text(placeOf(r.project))], label: null, href: `#activity/${enc(r.id)}`,
     sub: [runWord(c.st, r), live && timeLeft(r.ends, c.now), `asked by ${whoName(c.st, r.caller)}`, files].filter(Boolean).join(', ') });
 }
 

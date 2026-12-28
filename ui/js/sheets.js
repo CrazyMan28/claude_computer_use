@@ -5,7 +5,7 @@ import { addAgent, apart, blocked, callers, draftAgent, KINDS, kindsToAdd, modes
 import { Cap, enc, HOOK, hm, isOwn, kindWords, nameOf, opsOf, own, preview, requestTitle, saysAll, shown, TIER, timeLeft, toolWords, visible, whoName, WORD, wrote } from './view.js';
 import { btn, choices, code, copyable, field, group, note, row, said, seg, sheet, sure, switchRow, text, val } from './parts.js';
 import { diffSheet, savedSheet } from './screens/run.js';
-import { commandSheet, installSheet, isolateButton, isolateProblem } from './screens/settings.js';
+import { commandSheet, installSheet, signInButton, signInProblem } from './screens/settings.js';
 
 const go = (c, extra) => c.mine().set(extra);
 /** The change is on its way: its sheet closes once ccu took it, unless the owner went on to something else by then. */
@@ -114,15 +114,15 @@ function hook(c, { app, v, name, file, entry, problem }) {
 
 // ---- the agents ccu starts
 
-const CAN = { claude: 'It uses an account of its own, not the one you use.', codex: 'Each Codex uses an account of its own.', forge: 'Forge has to be open. It works in your real folder.' };
+const CAN = { claude: (c) => (c.st.hub?.isolated ? 'It has a sign-in of its own, not the one you use.' : 'It uses your own sign-in.'), codex: () => 'Each Codex has a sign-in of its own.', forge: () => 'Forge has to be open. It works in your real folder.' };
 
 function agent(c, { id, label }) {
   const a = own(c.st.hub?.agents, id), key = `agent:${id}`, name = nameOf(c.st, id), can = Array.isArray(a?.can) ? a.can : [], typedName = label ?? a?.label ?? '';
   if (!a) return null;
   const who = a.kind === 'claude' ? 'claude' : id, sign = !c.phone && a.kind !== 'forge' && toSignIn(c.st).includes(who);
   return sheet(c, { id: 'agent', title: name, wide: true },
-    h('div', { class: 'rows' }, sign && row({ key: 'sign', title: 'Needs you to sign in', sub: 'A window opens for it. It uses an account of its own' }, isolateButton(c, 'Sign in', who)), switchRow(c, { key: 'on', title: 'Can be messaged', sub: a.enabled ? 'On' : 'Off, so nobody can message it' }, { key, label: `${name} can be messaged`, on: a.enabled, flip: (on) => c.s.change(key, { op: 'agent_set', name: id, enabled: on }) })),
-    said(c, key), sign && isolateProblem(c, who), a.blocked && note('blocked', 'bad', text(a.blocked)),
+    h('div', { class: 'rows' }, sign && row({ key: 'sign', title: 'Needs you to sign in', sub: c.st.hub.isolated ? 'A window opens for it. It has a sign-in of its own' : 'Your browser opens for it. It has a sign-in of its own' }, signInButton(c, who)), switchRow(c, { key: 'on', title: 'Can be messaged', sub: a.enabled ? 'On' : 'Off, so nobody can message it' }, { key, label: `${name} can be messaged`, on: a.enabled, flip: (on) => c.s.change(key, { op: 'agent_set', name: id, enabled: on }) })),
+    said(c, key), sign && signInProblem(c, who), a.blocked && note('blocked', 'bad', text(a.blocked)),
     group('from', 'Who may message it', null, callers(c.st).map((w) => { const k = `pair:${w}>${id}`; return row({ key: w, title: whoName(c.st, w) === name ? `Another ${name}` : whoName(c.st, w), on: () => c.open({ kind: 'rule', who: w, key: k, from: { kind: 'agent', id } }) }, val(pairMode(c.st, w, id), c.pending(k))); })),
     can.length > 0 && h('div', { class: 'grp', key: 'can' }, h('h3', {}, 'What it can do'), h('ul', { class: 'plain' }, can.map((x, i) => h('li', { key: i }, text(x))))),
     h('form', { class: 'line', key: 'name', on: { submit: async (e) => { e.preventDefault(); if (typedName.trim()) { const at = c.mine(), r = await c.s.change(`name:${id}`, { op: 'agent_set', name: id, label: typedName.trim() }); if (r?.ok) { at.set({ label: undefined }); c.say('Saved'); } } } } },
@@ -134,7 +134,7 @@ function agent(c, { id, label }) {
 export const startAgent = (c, kind) => c.open({ kind: 'add', form: draftAgent(c.st, kind) });
 function add(c, { form: f }) {
   const key = `agent-new:${f.kind}`, set = (more) => go(c, { form: { ...c.ui.sheet.form, ...more } }), name = f.label.trim() || newAgent(c.st, f.kind).label, others = kindsToAdd(c.st), p = c.pending(key);
-  return sheet(c, { id: 'add', title: `Add ${/^[AEIOU]/.test(KINDS[f.kind]) ? 'an' : 'a'} ${KINDS[f.kind]} that can be messaged`, wide: true }, h('p', {}, `ccu starts it when another agent messages it. ${CAN[f.kind]}`),
+  return sheet(c, { id: 'add', title: `Add ${/^[AEIOU]/.test(KINDS[f.kind]) ? 'an' : 'a'} ${KINDS[f.kind]} that can be messaged`, wide: true }, h('p', {}, `ccu starts it when another agent messages it. ${CAN[f.kind](c)}`),
     h('form', { class: 'form', key: 'form', on: { submit: (e) => { e.preventDefault(); then(c, () => c.s.change(key, addAgent(c.st, f)), 'add-agent'); } } },
     others.length > 1 && seg({ label: 'Kind of agent', value: f.kind, options: others.map((k) => [k, KINDS[k]]), pick: (k) => set({ ...draftAgent(c.st, k), modes: f.modes }) }),
     field({ id: 'label', label: 'Name', hint: 'What you see here and on your phone', value: f.label, maxlength: 40, on: { input: (e) => set({ label: e.target.value }) } }),
@@ -159,7 +159,7 @@ export async function addFolder(c) {
 }
 export const editFolder = (c, name) => { const p = c.st.hub.projects[name]; c.open({ kind: 'folder', form: { old: name, name, path: p.path || '', tests: (p.tests || []).join('\n') } }); };
 function folder(c, { form: f }) {
-  const key = f.old ? `folder:${f.old}` : 'project-new', set = (more) => go(c, { form: { ...c.ui.sheet.form, ...more } }), taken = !f.old && Boolean(own(c.st.hub.projects, f.name.trim())), p = c.pending(key);
+  const key = f.old ? `folder:${f.old}` : 'project-new', set = (more) => go(c, { form: { ...c.ui.sheet.form, ...more } }), taken = !f.old && Boolean(own(c.st.hub.projects, f.name.trim())), p = c.pending(key), any = Boolean(c.st.hub.any_folder);
   const asked = p && f.old && opsOf(c.waiting.find((r) => r.id === p.id) || {}).find((o) => o.op === 'project_set')?.tests;
   return sheet(c, { id: 'folder', title: f.old ? visible(f.old) : 'Add this folder?', wide: true },
     h('form', { class: 'form', key: 'form', on: { submit: (e) => {
@@ -172,7 +172,8 @@ function folder(c, { form: f }) {
     !f.old && field({ id: 'name', label: 'Name', hint: 'Lowercase letters, digits, - and _', value: f.name, on: { input: (e) => set({ name: e.target.value }) } }), taken && note('taken', 'bad', 'There is already a folder with this name. Give this one another name.'),
     field({ id: 'tests', label: 'Commands agents may run here without asking', hint: 'One per line, for example: npm test. Leave it empty to be asked.', tag: 'textarea', rows: 3, value: f.tests, on: { input: (e) => set({ tests: e.target.value }) } }), Array.isArray(asked) && h('p', { class: 'wn', key: 'asked' }, 'You asked for these. They wait for your phone: ', code(asked.join(', '))),
     btn(p ? 'Waiting. Press to take it back' : f.old ? 'Save' : 'Ask my phone', null, { type: 'submit', on: {}, cls: 'w wide', disabled: c.offline || c.s.busy.has(key) || (!p && (Boolean(f.problem) || taken || !f.name.trim())) }), said(c, key)),
-    f.old && sure(c, { words: `Remove ${visible(f.old)}`, label: `Remove ${visible(f.old)}`, lost: `Agents can't work in ${visible(f.old)} any more. The folder itself stays.`, cls: 'r wide', run: () => c.s.change(`rm:${key}`, { op: 'project_remove', name: f.old }) }));
+    f.old && any && !c.st.hub.projects[f.old]?.enabled && note('stays', '', 'This one is off, and it stays on the list. It keeps agents out of this folder while they may pick any other.'),
+    f.old && !(any && !c.st.hub.projects[f.old]?.enabled) && sure(c, { words: `Remove ${visible(f.old)}`, label: `Remove ${visible(f.old)}`, lost: any ? 'Agents can still pick it, because they may pick any of your Git projects. To keep them out, switch it off instead.' : `Agents can't work in ${visible(f.old)} any more. The folder itself stays.`, cls: 'r wide', run: () => c.s.change(`rm:${key}`, { op: 'project_remove', name: f.old }) }));
 }
 
 // ---- the rest

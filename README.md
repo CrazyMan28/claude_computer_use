@@ -65,7 +65,7 @@ Then start `claude` and type `/mcp`. You should see **`ccu` connected**. Try:
 
 > take a screenshot, open Notepad and type hello
 
-Re-run the same command any time to upgrade. If you use separate accounts for agents, run `ccu isolate` again afterwards. You don't have to sign in again.
+Re-run the same command any time to upgrade. If agents run as a separate user, run `ccu isolate` again afterwards. You don't have to sign in again.
 
 **From a checkout** (this also installs the desktop app if you built it): `$env:CCU_SOURCE = "C:\path\to\checkout"; ./install.ps1`
 
@@ -98,8 +98,17 @@ Works in Chrome, Edge and Brave (load it the same way in their extensions pages)
 Say **"set up ccu"** to Claude Code, or open the **ccu** app. On a new computer it asks one thing at a time:
 
 1. **Pair your phone.** [Install the ccu Android app](#install-the-android-app), then scan the QR code with it. Both need [Tailscale](https://tailscale.com). From then on, anything that gives an agent more access needs your fingerprint. Turning things off never does.
-2. **Say who Claude Code may message**, Codex or another Claude Code, and in which folder. You approve all of it once. They work on a copy and never change your folder, which has to be a Git project with at least one commit. You look at the changes and save them as a file, which one Git command puts into your folder.
-3. **Give them an account of their own.** Windows asks you once, and in the window that opens you sign in to each agent. Agents and Grok's server then can't read your files or ccu's keys. `ccu isolate` does the same. Without it you can turn on **Reduced protection** instead, but Grok stays off.
+2. **Say who should work together**, whether they ask you before each message, and whether agents run as you or as a separate Windows user. You approve all of it once. Then say to Claude Code what you want, like "tell the Claude Code that's open in shop to run the tests" or "start a Claude Code here and have it fix the login". Whoever starts an agent picks the folder, and you see it on the phone when you are asked. An agent that gets started works on a copy and never changes your folder, which has to be a Git project with at least one commit. You look at the changes and save them as a file, which one Git command puts into your folder.
+3. **Sign in to your agents.** Codex needs one sign-in in your browser, and Claude Code uses yours.
+
+**As you, or as a separate Windows user?** Everything in ccu works either way, Grok bot too, and you can change it at any time.
+
+| | As you | As a separate Windows user |
+|---|---|---|
+| What you do for it | Nothing more | Windows asks you once, and you sign in to each agent again |
+| Your files and ccu's keys | An agent that goes wrong could read and change them, and so could somebody who breaks into the part that Grok bot talks to | They can't open them |
+| The part that Grok bot talks to | Runs only while you let Grok bot in | Always runs, as a second separate user |
+| How to choose it | `ccu connect --run-as me` | `ccu isolate`, and `ccu isolate --undo` to go back |
 
 After that, everything has its place:
 
@@ -215,8 +224,9 @@ Claude Code asks your permission before each tool call, as with any MCP server. 
 | `ccu serve` | Run the server in the foreground (for debugging) |
 | `ccu pair [--show]` | Chrome pairing help; `--show` prints the port and token |
 | `ccu uninstall [--purge]` | Undo setup; `--purge` also deletes the config, token and logs |
-| `ccu connect codex claude cursor --folder FOLDER` | Connect your agents, with one approval. `--messages allow`, `--windows` and `--check` choose more, and without names it shows what is connected |
-| `ccu isolate [--sign-in AGENT] [--undo]` | Give agents and Grok's server their own accounts, and sign in to each agent (Windows asks you) |
+| `ccu connect claude codex cursor` | Connect your agents, with one approval. Also `forge` and `grok`. `--messages allow`, `--run-as me` or `separate`, `--check`, `--no-windows` and `--folder FOLDER` (only that one) choose more, and without names it shows what is connected |
+| `ccu sign-in [AGENT]` | Sign in to each Codex that ccu starts, if agents run as you |
+| `ccu isolate [--sign-in AGENT] [--undo]` | Optional: run agents and Grok's server as separate users who can't open your files, and sign in to each agent there (Windows asks you) |
 | `ccu remote on --for MINUTES` / `off` | Open or close Grok's way in |
 | `ccu pair-forge LINK` | Let the hub use the Forge app |
 | `ccu client add/list/set/rotate/remove` | Tokens and per-tool permissions for other agents |

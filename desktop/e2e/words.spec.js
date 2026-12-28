@@ -91,6 +91,17 @@ test('a Codex that has to sign in can do that from its own sheet', async ({ page
   expect(await dev(page, () => ccuDev.calls.filter((c) => c.path === '/host/isolate').map((c) => c.body))).toEqual([{ agent: 'codex-1' }]);
 });
 
+test('a Codex that runs as the owner signs in on its own too, and Claude Code has their sign-in', async ({ page }) => {
+  await open(page, 'agents/codex', 'first');
+  await change(page, (s) => { s.hub.enabled = true; s.hub.reduced_protection = true; s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); for (const [name, kind] of [['codex-1', 'codex'], ['claude', 'claude']]) s.hub.agents[name] = { kind, label: name, enabled: true, can: [] }; });
+  await page.locator('#mine-codex-1').click();
+  await button(sheet(page), 'Sign in').click();
+  await expect(sheet(page)).not.toContainText('Needs you to sign in');
+  expect((await posts(page)).map(([p]) => p)).toEqual(['/v1/setup/signin_codex%3Acodex-1']);
+  await open(page, 'agents/claude-code', 'on');
+  await expect(main(page)).not.toContainText('Needs you to sign in');
+});
+
 test('an agent page says what holds: hub off, a key that ran out', async ({ page }) => {
   await open(page, 'agents/codex', 'huboff');
   await expect(page.locator('#mine-codex-1')).toContainText('Messages between agents are off');
@@ -283,9 +294,9 @@ test('settings say what holds', async ({ page }) => {
   await page.reload();
   await open(page, 'settings/protection', 'on');
   await expect(main(page)).not.toContainText("Agents can't start before this");
-  await expect(main(page)).toContainText('Reduced protection is on instead');
+  await expect(sw(page, 'Run agents as me')).toHaveAttribute('aria-checked', 'true');
   await open(page, 'settings/protection');
-  await expect(sw(page, 'Reduced protection')).toHaveCount(0); // there is no use for it once agents have their own account
+  await expect(sw(page, 'Run agents as me')).toHaveCount(0); // there is no use for it once agents have their own account
 });
 
 test('tools that could not be read are not called good', async ({ page }) => {

@@ -62,7 +62,7 @@ base64 of DER ECDSA with SHA-256. Check that `computer` equals the paired one.
 | `GET /v1/events` | Server-sent events: `ready`, `changed` (fetch state again), comments as heartbeat every 25 s |
 | `GET /v1/audit?limit=` | `{entries: [{ts, client, tool, outcome, reason, args, target?, run?, request?}]}` newest first. `target` is the agent or tool it was about, `run` the run, `request` what the phone was asked. A sent message has `args: {to, length}`, never its text |
 | `POST /v1/change <op>` | `{status:"done"}` or `{status:"awaiting_approval", id}` |
-| `POST /v1/change {changes: [<op>, ...]}` | 1 to 20 operations, all or nothing, with one approval that lists everything they allow |
+| `POST /v1/change {changes: [<op>, ...]}` | 1 to 40 operations (ccu's own pages send at most 20), all or nothing, with one approval that lists everything they allow |
 | `GET /v1/requests/{id}` | `{status: awaiting_approval, approved, denied, voided or expired}`, and `why` if it was approved but could not be done |
 | `POST /v1/stop` | Emergency stop. No fingerprint |
 | `GET /v1/runs/{id}/output?after=<cursor>` | `{items:[{n, kind, text}], next, done}`. Untrusted text |
@@ -77,7 +77,7 @@ Desktop only: `GET /v1/runs/{id}/patch`, the run's changes as `text/plain`, byte
 below; `POST /v1/requests/{id}/deny`; `POST /v1/pair/start` -> `{code, expires, computer,
 host (null if Tailscale is off), port, fingerprint}`; `POST /v1/devices/{id}/remove`;
 `POST /v1/folder {path}` -> `{path, name, problem}`: what a folder would be called as a project, and why agents couldn't
-work in it, or null; `POST /v1/team {kinds: [codex, claude, cursor], folder?, rule?: ask or allow, windows?, check?}`: everything
+work in it, or null; `POST /v1/team {kinds: [codex, claude, cursor, grok], folder?, rule?: ask or allow, windows?, check?}`: everything
 the owner chose for these agents, as one `change`, below;
 `GET /v1/setup` -> `{open, items:[{id, name, type: cli or app, found, version, signed_in (true, false or null),
 detail, actions:[{id, label, command}]}]}`; `POST /v1/setup/setup_claude` opens the owner's Claude Code in a window,
@@ -92,9 +92,10 @@ Approve uses the approval key, deny the session key.
 ### Everything at once
 
 `POST /v1/team` is what `ccu connect` and the first steps in the app use. In one approval it turns the hub on, lets
-Claude Code message a Codex or another Claude Code that ccu starts in `folder` (needed for these two), and gives Codex
-and Cursor their entry for ccu. With `windows` messages also reach the windows the owner has open, and with `check`
-those windows ask before they change files or run commands: for both ccu adds its hooks. `rule` is how messages go.
+Claude Code start and message a Codex or another Claude Code, and gives Codex and Cursor their entry for ccu. They may work
+in any Git project (`any_folder`), or only in `folder` if there is one. `grok` may message all of them too, and always asks. With `windows` messages also reach the windows the owner has open, and with `check`
+those windows ask before they change files or run commands: for both ccu adds its hooks. `run_as` is `me` or `separate`:
+whether agents run as the owner. Only `ccu isolate` makes the separate user. `rule` is how messages go.
 Without it a rule that exists stays, and a new one asks. The phone shows each rule, also one that gets
 stricter, and each file ccu will edit. If one of the files can't be edited, or the rules can't be saved, every file is
 put back and no rule changes. A folder on another computer (`\\server\share`) is refused before anything looks for it. If there is nothing left to do the
@@ -157,7 +158,7 @@ Code window that sits idle can be woken again once it has finished its next turn
   "phones": [{"id": "dev_x", "name": "Pixel", "added": 1790000000.0, "mark": "1a2b3c4d"}],
   "connect": [{"name": "codex", "label": "Codex", "found": true, "connected": false, "pending": false}],
   "hub": {
-    "enabled": true, "reduced_protection": false, "isolated": false, "running": true, "problem": null,
+    "enabled": true, "reduced_protection": false, "any_folder": false, "isolated": false, "renew": false, "running": true, "problem": null,
     "agents": {"claude": {"kind": "claude", "label": "Claude Code", "enabled": true, "can": ["Edit files in its own copy", "..."]},
                "codex-1": {"kind": "codex", "label": "Codex (work)", "enabled": false, "can": []}},
     "projects": {"music-app": {"path": "C:\\code\\music-app", "tests": ["npm test"], "enabled": true}},
@@ -178,12 +179,12 @@ Code window that sits idle can be woken again once it has finished its next turn
   "runs": [{"id": "run_x", "caller": "grok", "target": "claude", "project": "music-app", "status": "working",
             "started": 1790000000.0, "ends": 1790001800.0, "last": "Reading tests", "changes": 0, "messages": 2}],
   "remote": {"on": false, "until": null, "url": null, "pairing_until": null, "connected": false,
-             "blocked": "Needs the separate account. Run ccu isolate", "problem": null},
+             "blocked": "Choose first how agents run: as you, or as a separate user of this computer. It's in ccu's Settings, under Protection", "problem": null},
   "screen": {"on": false, "level": null, "until": null, "blocked": null, "problem": null}
 }
 ```
 
-`steps` is what it takes until Claude Code can message an agent, in order. `ccu doctor` says the first one that isn't done.
+`steps` is what it takes until Claude Code can message an agent, in order. `account` is done once the owner chose how agents run. `ccu doctor` says the first one that isn't done.
 `now` is this computer's clock; compare `expires`, `until` and `ends` with it, not with your own.
 A waiting `change` has `changes`, the operations asked for (without a token's hash), and `op` too when it is one.
 Its `target` is that name, or `3 changes`. A phone's `mark` tells two with one name apart; removal requests show it.
@@ -231,5 +232,10 @@ for tools `default`), `client_remove {name}` (and what it could start), `hub {en
 `agent_remove {name}` (and who could start it), `project_set {name, path?, tests?, enabled?}`, `project_remove {name}`,
 `pair_set {caller, target, mode: off, ask or allow}`, `limits {runs?, minutes?, messages?}`,
 `talk_set {sender, receiver, mode: off, ask or allow}`, `window_rules {app, read?, change?, run?}` (allow, ask or deny),
-`reduced_protection {on}`. The server decides what needs approval; the UI never guesses.
+`reduced_protection {on}` (agents run as the owner, and so does the server that Grok talks to, which ccu then starts only while
+Grok is let in; `hub.isolated` says that a separate user runs them instead, and wins, and `hub.renew` that there is one which
+has to be renewed after an update: until then nothing runs, also with `reduced_protection`), `any_folder {on}` (a program on this computer that starts an agent names the folder by its path; one that
+comes from outside, like Grok, only gets the owner's `projects`, and so does Forge, which works in the real folder). With
+`any_folder` a project that is off keeps agents out of every working copy of its repository, so taking it from the list or
+giving it another path needs approval then. The server decides what needs approval; the UI never guesses.
 A change that needs no approval ends every waiting one it contradicts, even if it sets what is set already.

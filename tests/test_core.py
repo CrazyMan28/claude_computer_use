@@ -217,7 +217,7 @@ def test_several_changes_need_one_approval_and_all_or_nothing(core, phone):
     with pytest.raises(coremod.CoreError):
         core.change("desktop", {"changes": [{"op": "limits", "runs": 1}, {"op": "nope"}]})
     assert policy.load_policy()["hub"]["limits"]["runs"] == 2
-    for bad in ([], [{"op": "lock"}] * 21, "lock", [{"changes": []}]):
+    for bad in ([], [{"op": "lock"}] * 41, "lock", [{"changes": []}]):
         with pytest.raises(coremod.CoreError):
             core.change("desktop", {"changes": bad})
 

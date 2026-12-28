@@ -155,6 +155,15 @@ test('adding an agent is one list of changes: the hub, the agent, and who may me
   assert.deepEqual(r.draftAgent(normalize({ hub: { agents: {} } }), 'claude').modes, {}, 'nobody to give that right to');
 });
 
+test('the first agents count as asked for when whoever starts them names the folder', () => {
+  const ops = [{ op: 'agent_set', name: 'codex-9', kind: 'codex', enabled: true }, { op: 'pair_set', caller: 'claude-code', target: 'codex-9', mode: 'ask' }], none = { ...base(), requests: [] };
+  none.hub = { ...none.hub, projects: {} };
+  const asked = (changes) => r.marks({ ...none, requests: [{ id: 'r1', kind: 'change', target: 'changes', changes }] });
+  assert.equal(asked(ops).get('team'), undefined);
+  const m = asked([...ops, { op: 'any_folder', on: true }]);
+  assert.equal(m.get('team').id, 'r1'); assert.equal(m.get('any-folder').id, 'r1');
+});
+
 test('waiting changes mark the controls they belong to, even after a reload', () => {
   const m = r.marks(state({ requests: [
     { id: 'r1', kind: 'change', target: 'pair_set', op: { op: 'pair_set', caller: 'claude-code', target: 'claude', mode: 'ask' } },

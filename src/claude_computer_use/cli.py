@@ -12,7 +12,8 @@
     ccu client list|set|rotate|remove
     ccu pair-phone          show a QR code for the ccu app on your phone
     ccu lock / ccu unlock   kill switch: deny every agent call
-    ccu isolate             give agents an account of their own, and sign in to them
+    ccu isolate             run agents as a separate user, and sign in to them there (optional)
+    ccu sign-in             sign in to each Codex that ccu starts, if agents run as you
     ccu agent add|list|remove, ccu patch RUN
                             coding agents, and the changes they made
     ccu audit               show recent tool calls and decisions
@@ -42,6 +43,7 @@ from claude_computer_use import native_host, proof
 
 MCP_NAME = "ccu"
 SKILL_MARK = "Put here by `ccu setup`"  # only a skill that says this is ever replaced or removed
+USER = "Windows user" if sys.platform == "win32" else "user"
 APK = "https://github.com/CrazyMan28/claude_computer_use/releases/latest/download/ccu.apk"
 # HKCU\...\Run value: per-user autostart, no admin, no task time limits.
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -668,10 +670,12 @@ def cmd_doctor(args) -> int:
     if files.others(cfgmod.config_dir()):
         _fail("another account on this computer can read ccu's tokens — run `ccu setup`")
         bad += 1
-    if isolation.problem():
-        _info(f"Grok can't connect yet: {isolation.problem()}")
-    else:
-        _ok("agents and Grok's server run under their own accounts")
+    if not isolation.problem():
+        _ok("agents and Grok's server run as a separate user, who can't read your files")
+    elif _was_isolated():
+        _info(isolation.problem())
+    elif _as_owner():
+        _info("agents and Grok's server run as you, as you chose. `ccu isolate` gives them a separate user")
     if say := _unchecked():
         _info(say)
     print()
@@ -698,8 +702,8 @@ def _unchecked() -> str:
 
 def print_next() -> None:
     """The one thing to do next. Claude's skill goes by it, so it names the command."""
-    from claude_computer_use.hub import connect, steps as first
-    from claude_computer_use.security import listeners
+    from claude_computer_use.hub import connect
+    from claude_computer_use.security import listeners, policy
     from claude_computer_use.setup_tools import INSTALLS, by_hand
 
     try:
@@ -723,30 +727,43 @@ def print_next() -> None:
     elif todo == "agent":
         here = connect.found()
         names = [label for name, label in connect.APPS.items() if here[name]]
+        run = " ".join(["claude", *(n for n in ("codex", "cursor") if here[n])])
         say = (f"ask the owner which agents should work together. On this computer: {', '.join(['Claude Code', *names])}. "
-               "Ask too whether they want to approve each message, and in which folder agents may work. "
-               f"Then run `ccu connect {' '.join(n for n in ('codex', 'cursor') if here[n]) or 'claude'} --folder FOLDER --messages ask`. "
-               "`ccu connect --help` says what else can be chosen. The owner approves all of it once on the phone.")
-        if there := first.projects():
-            say += f"\nFolders that work, the last used first: {', '.join(there)}"
+               "Ask too whether they want to approve each message, and whether agents that get started run as them or as a "
+               f"separate {USER}. Then run `ccu connect {run} --messages ask`, with `--run-as me` or `--run-as separate`. "
+               "The owner approves all of it once on the phone.")
     elif todo == "account":
-        why = "ccu was updated, so the agents' account needs renewing" if _was_isolated() else \
-            "give agents an account of their own, so they can't reach the owner's files"
-        say = (f"{why}. Tell the owner that Windows will ask for permission once, and that a window then opens where "
-               "they sign in to each agent. Then run `ccu isolate`.")
-        say = say if IS_WIN else f"{why}. The owner runs `ccu isolate` in a terminal. It asks for their password."
-    elif todo == "signin":
+        apart = ("Tell the owner: Windows asks you now, and then a window opens where you sign in to each agent. Then run `ccu isolate`."
+                 if IS_WIN else "The owner runs `ccu isolate` in a terminal. It asks for their password.")
+        if _was_isolated():
+            say = f"ccu was updated, so the agents' separate user needs renewing. {apart}"
+        else:
+            say = (("messages between open windows work already. " if policy.load_policy()["hub"]["talk"] else "")
+                   + "Before new agents can be started, the owner chooses how they run. Ask, if they haven't said yet:\n"
+                   "  As them: the simplest. Agents could read and change their files. Run `ccu connect --run-as me`. The phone asks once.\n"
+                   f"  As a separate {USER}: agents can't open their files. {apart}")
+    elif todo == "signin" and _apart():
         say = f"sign in to {' and '.join(steps['signin']['agents'])} in the window that `ccu isolate` opens. Run it."
+    elif todo == "signin":
+        say = ("Codex needs a sign-in of its own, so that the owner's other Codex stays as it is. Tell the owner: Your browser "
+               "opens now. Sign in to Codex there. Then run `ccu sign-in`.")
     else:
         return print("Everything is set up. Open a new Claude Code window and type: ask Codex to say hello"
                      if _has_codex() else "Everything is set up. Open a new Claude Code window to use it.")
     print(f"Next: {say}")
 
 
+def _as_owner() -> bool:
+    """The owner chose that agents run as them."""
+    from claude_computer_use.security import policy
+
+    return bool(policy.load_policy()["hub"]["reduced_protection"])
+
+
 def _was_isolated() -> bool:
     from claude_computer_use.hub import isolation
 
-    return (isolation.ROOT / "isolated.json").exists()
+    return isolation.made()
 
 
 def _has_codex() -> bool:
@@ -974,13 +991,16 @@ def cmd_remote(args) -> int:
         _ask_core("POST", "/v1/remote/disconnect")
         print("Grok is signed out and has to sign in again.")
         return 0
+    before = _ask_core("GET", "/v1/state")["remote"]["problem"]
     if not _settle(_ask_core("POST", "/v1/remote", {"on": True, "minutes": args.minutes})):
         return 1
-    for _ in range(20):  # the tunnel opens just after the approval
+    for _ in range(60):  # the server and then the tunnel start just after the approval
         r = _ask_core("GET", "/v1/state")["remote"]
         if r["on"]:
             print(f"On for {args.minutes} minutes. In Grok, add this MCP server: {r['url']}")
             return 0
+        if r["problem"] and r["problem"] != before:
+            break
         time.sleep(POLL_SECONDS)
     raise SystemExit(f"ccu: it did not open. {r['problem'] or ''}".strip())
 
@@ -1045,17 +1065,26 @@ def _isolate(args) -> int:
     if not cfgmod.config_file().exists():
         raise SystemExit("ccu: no ccu setup found for this account. Open the administrator terminal as yourself")
     if args.undo:
+        if isolation.made():
+            _never_as_owner()
         isolation.undo()
-        print("The separate accounts are gone. Grok can't connect, and agents need your OK to run as you.")
+        print("The separate user is gone. If agents should run as you from now on: ccu connect --run-as me")
         return 0
     all_agents = policy.load_policy()["hub"]["agents"]
     agents = {n: a["kind"] for n, a in all_agents.items() if a.get("kind") in ("claude", "codex")}
     if args.sign_in and args.sign_in != "claude" and args.sign_in not in agents:
         raise SystemExit(f"ccu: no agent named {args.sign_in}. You have: {', '.join(agents) or 'none yet'}")
     print("Setting up the separate accounts. This copies ccu, so it can take a few minutes…", flush=True)
+    try:
+        _ask_core("POST", "/v1/remote", {"on": False})  # the server that runs as the owner has the port that ccu-hub needs
+    except SystemExit:
+        pass  # then Grok isn't in either
+    if isolation.made():  # before the first step, because one that fails leaves nothing that says there was one
+        _never_as_owner()
     passwords = isolation.isolate(int(cfgmod.load_config()["port"]), copy=not args.sign_in or not isolation.python().exists())
     _ok("ccu-hub answers the internet and can't reach your files or network")
     _ok("ccu-agents runs the agents and can't reach your files or home network")
+    _never_as_owner()
     todo = [args.sign_in] if args.sign_in else [
         n for n in isolation.accounts({n: a for n, a in all_agents.items() if a.get("enabled")})
         if n not in isolation.signed_in()]
@@ -1078,6 +1107,44 @@ def _isolate(args) -> int:
             continue
         isolation.note_signed_in(n, kind)
         _ok(f"{n} is signed in")
+    return 1 if failed else 0
+
+
+def _never_as_owner() -> None:
+    """With a separate user the owner's earlier choice is over. Undoing the separate user must not bring it back."""
+    if _as_owner():
+        try:
+            _change("reduced_protection", on=False)
+        except SystemExit as exc:
+            _info(f"{exc}. Then switch off \"Run agents as me\" in ccu's Settings, under Protection")
+
+
+def cmd_sign_in(args) -> int:
+    """Each Codex that ccu starts has a sign-in of its own. When agents run as the owner, the browser is all it takes."""
+    from claude_computer_use.hub import agents
+    from claude_computer_use.security import policy
+    from claude_computer_use.setup_tools import codex_home, codex_signed_in, with_screen
+
+    if _apart():
+        raise SystemExit(f"ccu: agents have a separate user, so run: ccu isolate{f' --sign-in {args.agent}' if args.agent else ''}")
+    mine = {n: a for n, a in policy.load_policy()["hub"]["agents"].items() if a.get("kind") == "codex"}
+    if args.agent and args.agent not in mine:
+        raise SystemExit(f"ccu: no Codex is called {args.agent}. You have: {', '.join(mine) or 'none yet'}. Claude Code uses your own sign-in")
+    todo = [args.agent] if args.agent else [n for n, a in mine.items() if a.get("enabled") and not codex_signed_in(n)]
+    exe, failed = agents.command("codex"), 0
+    if todo and not exe:
+        raise SystemExit("ccu: Codex is not installed")
+    for n in todo:
+        name = mine[n].get("label") or n
+        print(f"{name}: your browser opens now. Sign in there.", flush=True)
+        code = subprocess.call([*exe, "login"], env=with_screen(agents.Codex.env(codex_home(n))), stdin=subprocess.DEVNULL)
+        if code == 0 and codex_signed_in(n):
+            _ok(f"{name} is signed in")
+        else:
+            _fail(f"{name} is not signed in. Run the same command to try again")
+            failed += 1
+    if not todo:
+        print("Every Codex is signed in already.")
     return 1 if failed else 0
 
 
@@ -1128,10 +1195,10 @@ def cmd_connect(args) -> int:
     from claude_computer_use.hub import together
 
     if not args.names:
-        return _connections()
-    names, forge = [n for n in args.names if n != "forge"], "forge" in args.names
+        return _run_as(args.run_as) if args.run_as else _connections()
+    names, forge, grok = [n for n in args.names if n != "forge"], "forge" in args.names, "grok" in args.names
     if names:
-        rule = {"rule": args.messages} if args.messages else {}
+        rule = {**({"rule": args.messages} if args.messages else {}), **({"run_as": args.run_as} if args.run_as else {})}
         if _team(names, args.folder, windows=args.windows, check=args.check, **rule):
             return 1
         for line in together.afterwards(names, args.windows, args.check):
@@ -1143,7 +1210,36 @@ def cmd_connect(args) -> int:
                   "what it shows into Forge. It has a key, so it is shown only there.")
         except (OSError, TypeError):  # the app isn't installed, or there is no screen
             print("Forge: open the ccu app at Agents, Forge, and press Connect. It shows what to paste into Forge.")
+    if grok and not _apart() and _was_isolated():
+        print("Grok bot: ccu was updated, so the separate user needs renewing first. Run `ccu isolate`, then `ccu connect grok`.")
+    elif grok and not _apart() and not _as_owner():
+        print("Grok bot: first the owner chooses how agents and the part that Grok talks to run. As them: `ccu connect --run-as me`. "
+              f"As a separate {USER}: `ccu isolate`. Then `ccu connect grok`.")
+    elif grok:
+        say = 'switches on "Let Grok bot in", approves it on the phone, and gives Grok what "Sign in" shows: an address and a code'
+        try:
+            open_app("grok")
+            print(f"Grok bot: ccu's window is open at Grok bot. The owner {say}. The code is shown only there. Grok can message then. "
+                  "To let it start agents too, the owner adds a folder in ccu's Settings, because Grok can't pick one.")
+        except (OSError, TypeError):
+            print(f"Grok bot: the owner opens the ccu app at Agents, Grok bot, {say}.")
     return 0
+
+
+def _run_as(who: str) -> int:
+    """Only this choice, for whoever changes their mind."""
+    if who == "me" and _was_isolated():
+        raise SystemExit("ccu: agents have a separate user already. If they should run as you instead, run `ccu isolate --undo` first")
+    if not _change("reduced_protection", on=who == "me"):
+        return 1
+    print("Agents run as you." if who == "me" else "Agents don't run as you. To make their separate user, run `ccu isolate`.")
+    return 0
+
+
+def _apart() -> bool:
+    from claude_computer_use.hub import isolation
+
+    return not isolation.problem()
 
 
 def _connections() -> int:
@@ -1161,6 +1257,8 @@ def _connections() -> int:
         mode = hub["pairs"].get(f"claude-code>{name}", "off")
         how = {"ask": "after you approve each message", "allow": "without asking you"}.get(mode, "not yet")
         print(f"{a.get('label', name)} in the background ({name}): {'on' if a.get('enabled') else 'off'}. Claude Code may message it: {how}")
+    if hub["any_folder"]:
+        print("Folders: any Git project on this computer. Whoever starts an agent names it")
     for name, p in hub["projects"].items():
         print(f"Folder {p['path']} ({name}): {'on' if p.get('enabled') else 'off'}")
     return 0
@@ -1266,7 +1364,11 @@ def build_parser() -> argparse.ArgumentParser:
     rem.add_argument("--for", dest="minutes", type=int, default=60, metavar="MINUTES", help="1 to 480 (default 60)")
     rem.set_defaults(fn=cmd_remote)
 
-    iso = sub.add_parser("isolate", help="run agents and Grok's server under their own accounts, and sign in to them")
+    si = sub.add_parser("sign-in", help="sign in to each Codex that ccu starts, if agents run as you")
+    si.add_argument("agent", nargs="?", metavar="AGENT", help="only this one, also if it is signed in already")
+    si.set_defaults(fn=cmd_sign_in)
+
+    iso = sub.add_parser("isolate", help="run agents and Grok's server as a separate user, who can't read your files (optional)")
     iso.add_argument("--sign-in", metavar="AGENT", help="sign an agent in under its new account")
     iso.add_argument("--undo", action="store_true", help="remove the accounts again")
     iso.add_argument("--window", action="store_true", help=argparse.SUPPRESS)  # it has one that closes with it
@@ -1282,16 +1384,21 @@ def build_parser() -> argparse.ArgumentParser:
     co = sub.add_parser("connect", help="connect your agents with each other (one approval on your phone)", formatter_class=argparse.RawDescriptionHelpFormatter,
                         description="""Connect your agents, all of them with one approval on the phone. Without names: show what is connected.
 
-  codex    Claude Code may message a Codex that ccu starts in the background, and your Codex may use ccu
-  claude   Claude Code may message another Claude Code that ccu starts in the background
+  claude   Claude Code may start other Claude Codes and message them
+  codex    Claude Code may start Codex and message it, and your Codex may use ccu
   cursor   your Cursor may use ccu
   forge    ccu's window shows what to paste into Forge
+  grok     Grok bot may message them too. You approve each message, and ccu's window shows how to let it in
 
+Messages also reach the windows you have open. An agent that gets started works on a copy of a Git project,
+and the agent that starts it says which one.
 None of them may use your screen, mouse or keyboard through ccu until you allow it in the ccu app.""")
-    co.add_argument("names", nargs="*", metavar="NAME", choices=[[], "codex", "claude", "cursor", "forge"], help="codex, claude, cursor, forge")
-    co.add_argument("--folder", help="the Git project where the background agents work, each on a copy (for codex and claude)")
+    co.add_argument("names", nargs="*", metavar="NAME", choices=[[], "claude", "codex", "cursor", "forge", "grok"], help="claude, codex, cursor, forge, grok")
+    co.add_argument("--folder", help="allow only this Git project, instead of whichever one the agent that starts another names")
     co.add_argument("--messages", choices=["ask", "allow"], help="ask: you approve each message (default). allow: they go without asking you")
-    co.add_argument("--windows", action="store_true", help="messages also reach the Claude Code, Codex and Cursor windows you have open")
+    co.add_argument("--windows", action=argparse.BooleanOptionalAction, default=True, help="messages also reach the Claude Code, Codex and Cursor windows you have open")
+    co.add_argument("--run-as", choices=["me", "separate"], help="me: agents that get started, and the part Grok talks to, run as you. "
+                    "separate: as a separate user, which `ccu isolate` makes. Without it that stays as it is")
     co.add_argument("--check", action="store_true", help="those windows ask your phone before they change files or run commands")
     co.set_defaults(fn=cmd_connect)
 

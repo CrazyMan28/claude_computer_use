@@ -122,10 +122,10 @@ def test_time_limit_is_required_and_capped(rig, minutes):
         rig.turn_on("desktop", minutes)
 
 
-def test_refused_without_isolation_hub_or_public_server(rig):
+def test_refused_until_the_owner_chose_how_agents_run_and_without_hub_or_public_server(rig):
     rig.isolated = lambda: False
-    assert "separate account" in rig.state()["blocked"]
-    with pytest.raises(coremod.CoreError, match="separate account"):
+    assert "as you, or as a separate user" in rig.state()["blocked"]
+    with pytest.raises(coremod.CoreError, match="separate user"):
         rig.turn_on("desktop", 60)
     rig.isolated = lambda: True
     edit("hub", enabled=False)
@@ -135,6 +135,119 @@ def test_refused_without_isolation_hub_or_public_server(rig):
     rig.now += 60
     with pytest.raises(coremod.CoreError, match="public server"):
         rig.turn_on("desktop", 60)
+
+
+class Server:
+    """The part that Grok talks to, when ccu runs it itself."""
+
+    def __init__(self, r):
+        self.r, self.up, self.starts = r, False, 0
+
+    def alive(self):
+        return self.up
+
+    def start(self):
+        self.up, self.starts = True, self.starts + 1
+        self.r.config()
+
+    def stop(self):
+        self.up = False
+
+
+@pytest.fixture
+def mine(rig):
+    """The owner chose that agents run as them. So there is no separate user, and no service that runs the server."""
+    edit("reduced_protection", on=True)
+    rig.isolated, rig.server, rig._seen = lambda: False, Server(rig), 0.0
+    return rig
+
+
+def test_grok_can_come_in_without_a_separate_user_and_the_owner_signs_what_that_means(mine):
+    assert mine.state()["blocked"] is None
+    a = mine.turn_on("desktop", 60)
+    said = json.loads(mine.core.raw(a["id"]))["message"]
+    assert "runs as you" in said and "your files" in said
+    assert not mine.server.up  # nothing faces the internet before the owner approved
+    approve(mine, a)
+    assert mine.state()["on"] and mine.server.up
+    mine.turn_off("desktop")
+    assert not mine.server.up and mine.tail.child.dead
+
+
+def test_with_a_separate_user_ccu_never_runs_that_server_as_the_owner(rig):
+    edit("reduced_protection", on=True)  # left on from before
+    rig.server = Server(rig)
+    a = rig.turn_on("desktop", 60)
+    assert "runs as you" not in json.loads(rig.core.raw(a["id"]))["message"]
+    approve(rig, a)
+    assert rig.state()["on"] and not rig.server.starts
+
+
+@pytest.mark.parametrize("end", [
+    lambda r: r.core.stop_everything("phone"), lambda r: edit("hub", enabled=False),
+    lambda r: edit("reduced_protection", on=False), lambda r: setattr(r, "now", T0 + 3601),
+    lambda r: r.server.stop(), lambda r: setattr(r, "isolated", lambda: True)],
+    ids=["stop", "messages off", "not as the owner any more", "time is up", "it crashed", "a separate user now"])
+def test_that_server_ends_with_the_access_and_the_access_with_it(mine, end):
+    on(mine)
+    assert mine.on and mine.server.up
+    end(mine)
+    mine.tick()
+    assert not mine.on and not mine.server.up and mine.tail.child.dead
+
+
+def test_if_that_server_does_not_start_nothing_opens_and_the_owner_reads_why(mine):
+    mine.server.start = lambda: None
+    on(mine)
+    assert not mine.on and "did not start" in mine.state()["problem"] and mine.tail.started == 0
+
+
+def test_a_stop_while_that_server_starts_wins(mine):
+    start = mine.server.start
+    mine.server.start = lambda: (start(), mine.turn_off("desktop"), start())  # it comes up just after the stop
+    on(mine)
+    assert not mine.on and not mine.server.up and mine.tail.started == 0
+
+
+def test_the_tunnel_is_gone_before_that_server_ends(mine):
+    """Or it would lead for a moment to whatever program takes the port next."""
+    on(mine)
+    mine.tail.stuck, stop, seen = True, mine.server.stop, []
+    mine.server.stop = lambda: seen.append((mine.on, mine.tail.child.dead, mine.tail.serve)) or stop()
+    mine.turn_off("desktop")
+    assert seen[0] == (False, True, {}) and not mine.server.up
+
+
+def test_letting_grok_in_again_while_the_old_access_still_closes_keeps_the_server(mine):
+    on(mine)
+    slow, now = [], mine._later
+    mine._later = slow.append
+    mine.turn_off("desktop")
+    assert not mine.on and mine.server.up  # the tunnel is still closing
+    mine._later = now
+    on(mine)
+    [fn() for fn in slow]
+    assert mine.on and mine.server.up
+
+
+def test_how_agents_run_has_to_be_as_it_was_signed_when_it_opens(rig):
+    edit("reduced_protection", on=True)
+    rig.server = Server(rig)
+    a = rig.turn_on("desktop", 60)  # with a separate user, so the owner reads nothing about running as them
+    rig.isolated = lambda: False  # `ccu isolate --undo`, before they approve
+    approve(rig, a)
+    assert not rig.on and not rig.server.starts and not rig.tail.started and "again" in rig.state()["problem"]
+
+
+def test_a_start_that_replaces_another_and_fails_leaves_nothing_running(mine):
+    mine.server.start()
+    mine._ours, mine._child = True, mine.tail.spawn([rm.TARGET])  # half open
+
+    def gone(*_):
+        raise OSError("Tailscale has gone")
+    mine._tailscale = gone
+    mine._open(60, False)
+    assert not mine.on and mine.tail.child.dead and not mine.server.up and "Tailscale" in mine.state()["problem"]
 
 
 def test_refused_while_anything_else_is_public(rig):
@@ -208,7 +321,7 @@ def test_opening_twice_at_once_leaves_one_tunnel(rig):
 
     rig._tailscale, rig._settle = run, 1.5
     rig._spawn = lambda argv: children.append(P()) or children[-1]
-    ts = [threading.Thread(target=rig._open, args=(m,)) for m in (60, 30)]
+    ts = [threading.Thread(target=rig._open, args=(m, True)) for m in (60, 30)]
     for t in ts:
         t.start()
         time.sleep(0.1)

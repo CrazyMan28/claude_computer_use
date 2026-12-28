@@ -325,9 +325,9 @@ test('screen access sends the level and time shown, and only what ccu can do is 
 
 test('what blocks access and why it closed are shown', async ({ page }) => {
   await open(page, 'agents/grok', 'blocked');
-  await expect(region(page, 'What may it do now?')).toContainText('Needs a separate account first');
+  await expect(region(page, 'What may it do now?')).toContainText('Choose first how agents run');
   await sw(page, 'Let Grok bot in').click();
-  await expect(sheet(page)).toContainText('Needs a separate account first');
+  await expect(sheet(page)).toContainText('Choose first how agents run');
   await expect(button(sheet(page), 'Ask my phone')).toHaveCount(0);
   await open(page, 'agents/grok', 'problem');
   await expect(region(page, 'What may it do now?')).toContainText('Closed for safety');
@@ -570,6 +570,41 @@ test('folders: picked in the computer\'s own window, switched, edited and remove
   expect(await sent(page)).toEqual([{ op: 'project_set', name: 'notes', path: 'C:\\code\\notes', tests: ['npm test', 'npm run lint'], enabled: true }, { op: 'project_set', name: 'website', enabled: false }, { op: 'project_remove', name: 'photo-import' }]);
 });
 
+test('agents may pick the folder themselves, and the owner can take that back', async ({ page }) => {
+  await open(page, 'settings/folders');
+  const any = sw(page, 'Agents pick the folder themselves');
+  await expect(any).toHaveAttribute('aria-checked', 'false');
+  await any.click();
+  await settle(page, 'approved');
+  await expect(any).toHaveAttribute('aria-checked', 'true');
+  await beat(page);
+  await any.click(); // stricter needs no phone
+  await expect(any).toHaveAttribute('aria-checked', 'false');
+  expect(await sent(page, '/v1/change')).toEqual([{ op: 'any_folder', on: true }, { op: 'any_folder', on: false }]);
+});
+
+test('while agents pick the folder, one that is off stays on the list, because that keeps them out', async ({ page }) => {
+  await open(page, 'settings');
+  await change(page, (s) => { s.hub.any_folder = true; });
+  await expect(page.locator('main')).toContainText('Any of your Git projects');
+  await open(page, 'settings/folders');
+  await change(page, (s) => { s.hub.any_folder = true; });
+  await button(page, 'Edit photo-import').click(); // it is off
+  await expect(sheet(page)).toContainText('It keeps agents out of this folder');
+  await expect(button(sheet(page), 'Remove photo-import')).toHaveCount(0);
+  await button(sheet(page), 'Close').click();
+  await button(page, 'Edit website').click(); // and this one is on
+  await button(sheet(page), 'Remove website').click();
+  await expect(sheet(page)).toContainText('Agents can still pick it');
+});
+
+test('work in a folder that has no name here goes by the last part of its path', async ({ page }) => {
+  await open(page, 'activity/run_done');
+  await change(page, (s) => { s.runs.find((r) => r.id === 'run_done').project = 'C:\\code\\shop'; });
+  await expect(page.locator('main h1, .bar h1').first()).toContainText('on shop');
+  await expect(page.locator('main')).toContainText('C:\\code\\shop'); // the whole one is there too
+});
+
 test('a folder that agents can not work in says why before anything is asked', async ({ page }) => {
   await open(page, 'settings/folders');
   await dev(page, () => { ccuDev.folder = { path: 'C:\\pictures', name: 'pictures', problem: 'This is not a Git project' }; });
@@ -598,7 +633,7 @@ test('limits: a lower one counts at once, a higher one waits', async ({ page }) 
   await expect(page.locator('main')).not.toContainText('Messages each may send');
 });
 
-test('protection: set up with one press, a failure is said, and reduced protection waits for the phone', async ({ page }) => {
+test('protection: a separate user takes one press, a failure is said, and running as the owner waits for the phone', async ({ page }) => {
   await open(page, 'settings/protection', 'blocked');
   await dev(page, () => { ccuDev.isolateError = 'You said no to Windows. Nothing changed.'; });
   await button(page, 'Set it up').click();
@@ -610,10 +645,11 @@ test('protection: set up with one press, a failure is said, and reduced protecti
   await button(page.locator('.row', { hasText: 'Sign in to Codex (work)' }), 'Sign in').click();
   await expect(page.locator('.row', { hasText: 'Sign in to Codex (work)' })).toHaveCount(0);
   expect(await sent(page, '/host/isolate')).toEqual([{}, {}, { agent: 'codex-1' }]);
-  await expect(sw(page, 'Reduced protection')).toHaveCount(0); // no use for it now
+  await expect(sw(page, 'Run agents as me')).toHaveCount(0); // no use for it now
   await open(page, 'settings/protection', 'blocked');
-  await sw(page, 'Reduced protection').click();
-  await expect(sw(page, 'Reduced protection')).toHaveClass(/wt/);
+  await expect(page.locator('.row', { hasText: /^A separate (Windows )?user/ })).toContainText('Optional');
+  await sw(page, 'Run agents as me').click();
+  await expect(sw(page, 'Run agents as me')).toHaveClass(/wt/);
   expect(await sent(page)).toEqual([{ op: 'reduced_protection', on: true }]);
 });
 
@@ -716,26 +752,63 @@ test('a new computer starts with the setup, and it goes on by itself to the end'
   await expect(page.getByRole('navigation')).toHaveCount(0); // nothing else to get lost in
   await change(page, (s) => { s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); });
   await expect(title).toHaveText('Who may Claude Code message?');
-  await expect(button(page, 'Ask my phone')).toBeDisabled(); // there is no folder yet
-  await button(page, 'Choose a folder').click();
-  await expect(page.locator('main')).toContainText('C:\\code\\website');
+  await expect(page.locator('main')).not.toContainText(/folder:|choose/i); // nobody has to pick one
   await button(page, 'Ask my phone').click();
   await expect(title).toHaveText('Approve it on your phone');
-  expect(await sent(page, '/v1/team')).toEqual([{ kinds: ['codex'], folder: 'C:\\code\\website' }]);
+  expect(await sent(page, '/v1/team')).toEqual([{ kinds: ['codex'], windows: true, run_as: 'me' }]);
   await beat(page);
   await button(page, 'Change it').click(); // and back again
   await expect(title).toHaveText('Who may Claude Code message?');
   await button(page, 'Ask my phone').click();
   await settle(page, 'approved');
-  await expect(title).toHaveText('Keep them out of your files');
-  await button(page, 'Set it up').click();
-  await expect(title).toHaveText('Sign in to your agents');
+  await expect(title).toHaveText('Sign in to your agents'); // and no other user of this computer, because they didn't choose one
   await button(page, 'Sign in').click();
   await expect(title).toHaveText('ccu is ready');
+  expect(await sent(page, '/host/isolate')).toEqual([]);
+  expect((await posts(page)).map(([p]) => p).at(-1)).toBe('/v1/setup/signin_codex%3Acodex-1');
   await expect(page.locator('main')).toContainText('ask Codex to say hello');
   await page.getByRole('link', { name: 'Open ccu' }).click();
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await expect(page.locator('main')).not.toContainText("Setup isn't finished");
+});
+
+test('a separate user is a choice, and the setup makes one only then', async ({ page }) => {
+  await open(page, '', 'first');
+  const title = page.locator('main h1'), runs = page.getByRole('group', { name: 'Run them as' });
+  await byHand(page);
+  await change(page, (s) => { s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); });
+  await expect(button(runs, 'You')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('main')).toContainText('They could read and change your files');
+  await runs.getByRole('button', { name: /^A separate (Windows )?user$/ }).click();
+  await expect(page.locator('main')).toContainText("They can't open your files");
+  await button(page, 'Ask my phone').click();
+  await settle(page, 'approved');
+  expect(await sent(page, '/v1/team')).toEqual([{ kinds: ['codex'], windows: true, run_as: 'separate' }]);
+  await expect(title).toHaveText(/^Set up the separate (Windows )?user$/);
+  await button(page, 'Set it up').click();
+  await expect(title).toHaveText('Sign in to your agents');
+  await button(page, 'Sign in').click();
+  await expect(title).toHaveText('ccu is ready');
+  expect(await sent(page, '/host/isolate')).toEqual([{}, { agent: 'codex-1' }]);
+});
+
+test('whoever set up a separate user is not asked again, and one who changes their mind can run agents as them', async ({ page }) => {
+  await open(page, '', 'first');
+  const title = page.locator('main h1');
+  await byHand(page);
+  await change(page, (s) => { s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); s.hub.isolated = true; });
+  await expect(title).toHaveText('Who may Claude Code message?');
+  await expect(page.getByRole('group', { name: 'Run them as' })).toHaveCount(0);
+  await button(page, 'Ask my phone').click();
+  expect(await sent(page, '/v1/team')).toEqual([{ kinds: ['codex'], windows: true }]);
+  await settle(page, 'approved');
+  await change(page, (s) => { s.hub.isolated = false; }); // as after `ccu isolate --undo`
+  await expect(title).toHaveText('How should agents run?');
+  await button(page, 'Run them as me').click();
+  await expect(button(page, 'Waiting for your phone')).toBeVisible();
+  expect(await sent(page)).toEqual([{ op: 'reduced_protection', on: true }]);
+  await settle(page, 'approved');
+  await expect(title).toHaveText('Sign in to your agents');
 });
 
 test('each step of the setup has the focus at its start, and never the hidden skip link', async ({ page }) => {
@@ -743,7 +816,6 @@ test('each step of the setup has the focus at its start, and never the hidden sk
   await byHand(page);
   await change(page, (s) => { s.phones.push({ id: 'dev_x', name: 'Pixel 9', added: 1, mark: 'deadbeef' }); });
   const at = () => dev(page, () => document.activeElement.id || document.activeElement.className || document.activeElement.tagName), title = page.locator('main h1');
-  await button(page, 'Choose a folder').click();
   await button(page, 'Ask my phone').click();
   await expect(title).toHaveText('Approve it on your phone');
   await expect.poll(at).toBe('main'); // not on "Change it", where a second Enter would undo the step
@@ -751,9 +823,6 @@ test('each step of the setup has the focus at its start, and never the hidden sk
   await button(page, 'Change it').click();
   await button(page, 'Ask my phone').click();
   await settle(page, 'approved');
-  await expect(title).toHaveText('Keep them out of your files');
-  await expect.poll(at).toBe('main');
-  await button(page, 'Set it up').click();
   await expect(title).toHaveText('Sign in to your agents');
   await expect.poll(at).toBe('main');
 });
@@ -814,7 +883,24 @@ test('what is left after the questions is one press, so the setup shows that and
   await open(page, 'setup', 'quiet');
   await expect(page.locator('main h1')).toHaveText('ccu is ready');
   await change(page, (s) => { s.hub.isolated = s.hub.reduced_protection = false; }); // as after an update of ccu
-  await expect(page.locator('main h1')).toHaveText('Keep them out of your files');
+  await expect(page.locator('main h1')).toHaveText('How should agents run?');
+});
+
+test('after an update the separate user is renewed, and agents are not run as the owner instead', async ({ page }) => {
+  const old = (s) => { s.hub.isolated = false; s.hub.renew = true; };
+  await open(page, 'setup', 'quiet');
+  await change(page, old);
+  await expect(page.locator('main h1')).toHaveText(/^Renew the separate (Windows )?user$/);
+  await expect(page.locator('main')).toContainText('ccu isolate --undo');
+  await expect(button(page, 'Run them as me')).toHaveCount(0);
+  await button(page, 'Renew it').click();
+  await expect(page.locator('main h1')).toHaveText('ccu is ready');
+  await open(page, 'settings/protection', 'quiet');
+  await change(page, old);
+  await expect(page.locator('.row', { hasText: /^A separate (Windows )?user/ })).toContainText('ccu was updated');
+  await expect(sw(page, 'Run agents as me')).toHaveCount(0);
+  await button(page, 'Renew it').click();
+  await expect(page.locator('main')).toContainText("Claude Code and Codex can't reach your files");
 });
 
 test('settings open Claude Code for the setup too', async ({ page }) => {
@@ -1201,12 +1287,14 @@ test('a press right after the page moved is ignored, by pointer only', async ({ 
   await open(page, 'settings/limits');
   await page.waitForTimeout(400); // until it has come in
   const hub = sw(page, 'Messages between agents');
+  // The page waits half a second. A busy machine can take that long for one press, so here it is three.
+  await dev(page, () => { const real = window.setTimeout; window.setTimeout = (fn, ms, ...a) => real(fn, ms === 500 ? 3000 : ms, ...a); });
   await change(page, (s) => { s.locked = true; }); // a bar comes in above
   await expect(page.getByText('Everything is stopped', { exact: true })).toBeVisible();
   await press(page, hub);
   await page.waitForTimeout(100);
   expect(await count(page)).toBe(0);
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(3100);
   await press(page, hub);
   await expect.poll(() => count(page)).toBe(1);
   await beat(page);

@@ -11,6 +11,7 @@ const top = async (at) => Math.round((await at.boundingBox()).y);
 const request = (page, r) => change(page, (s, x) => { s.requests.push({ actor: 'desktop', expires: Date.now() / 1000 + 500, raw: '', ...x }); }, r);
 
 test('a double tap on a row that opens a page presses nothing on that page', async ({ page }) => {
+  test.slow(); // twelve pages with fixed waits: over 20 seconds on GitHub's Windows, and once more than the 30 it had
   for (const gap of [140, 300, 450]) {
     for (const who of ['codex', 'grok', 'claude-code']) {
       await phone(page, 'agents');

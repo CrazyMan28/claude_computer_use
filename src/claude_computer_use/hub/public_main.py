@@ -1,7 +1,7 @@
 """Runs the public server as its own process, away from core and its files.
 
-Settings arrive as one line of JSON on stdin, or in the file named by --settings
-when a service starts it: {port, token, data, listen?}.
+Settings arrive as one line of JSON on stdin when ccu starts it, or in the file named
+by --settings when the service of a separate user does: {port, token, data, listen?}.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 
 from claude_computer_use import proof
@@ -77,19 +78,23 @@ def main() -> None:
 
         threading.Thread(target=parent_gone, daemon=True).start()
     link = HttpLink(int(cfg["port"]), cfg["token"])
+    server = uvicorn.Server(uvicorn.Config(
+        build_app(link, Path(cfg["data"]) / "grants.json"), host="127.0.0.1", port=int(cfg.get("listen") or LISTEN),
+        log_level="warning", access_log=False, proxy_headers=False, server_header=False, **sockets.OPTIONS))
 
-    def poll() -> None:  # core only opens the tunnel while it hears from us
-        stop = threading.Event()
-        while not stop.wait(5):
+    def poll() -> None:
+        """Core opens the tunnel only while it hears from us. So not a word before the port is really ours."""
+        while not server.started:
+            time.sleep(0.05)
+        while True:
             try:
                 link.config()
             except (ConnectionError, Refused):
                 pass
+            time.sleep(5)
 
     threading.Thread(target=poll, daemon=True).start()
-    uvicorn.run(build_app(link, Path(cfg["data"]) / "grants.json"), host="127.0.0.1",
-                port=int(cfg.get("listen") or LISTEN), log_level="warning", access_log=False, proxy_headers=False,
-                server_header=False, **sockets.OPTIONS)
+    server.run()
 
 
 if __name__ == "__main__":

@@ -43,7 +43,7 @@ def until(fn, seconds=15):
 
 
 @pytest.fixture
-def world(tmp_path, monkeypatch):
+def hub(tmp_path, monkeypatch):
     monkeypatch.setenv("CCU_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("CCU_DATA_DIR", str(tmp_path / "data"))
     policy._cache = None
@@ -55,25 +55,63 @@ def world(tmp_path, monkeypatch):
     remote, tail = access.get_remote(), Tail()
     remote.isolated, remote._tailscale, remote._spawn, remote._settle = lambda: True, tail.run, tail.spawn, 0
     remote._later = lambda fn: fn()
-    core_port, public_port = free_port(), free_port()
+    core_port = free_port()
     core = uvicorn.Server(uvicorn.Config(server.app, host="127.0.0.1", port=core_port, lifespan="off",
                                          log_level="warning"))
     threading.Thread(target=core.run, daemon=True).start()
+    phone = Phone()
+    phone.pair(coremod.get_core().registry)
+    yield remote, core_port, phone
+    remote.close()
+    core.should_exit = True
+    policy._cache = None
+
+
+def browser(port):
+    return httpx.Client(base_url=f"http://127.0.0.1:{port}", headers={"Host": "pc.tail.ts.net"}, timeout=10)
+
+
+@pytest.fixture
+def world(hub, tmp_path):
+    (remote, core_port, phone), public_port = hub, free_port()
     proc = subprocess.Popen([sys.executable, "-m", "claude_computer_use.hub.public_main"], stdin=subprocess.PIPE,
                             text=True)
     proc.stdin.write(json.dumps({"port": core_port, "token": cfg.role_token("hub"), "listen": public_port,
                                  "data": str(tmp_path / "public")}) + "\n")
     proc.stdin.flush()
-    web = httpx.Client(base_url=f"http://127.0.0.1:{public_port}", headers={"Host": "pc.tail.ts.net"}, timeout=10)
+    web = browser(public_port)
     until(lambda: web.get("/authorize").status_code == 503)  # up, and closed
-    phone = Phone()
-    phone.pair(coremod.get_core().registry)
     yield web, remote, phone, proc
     remote.close()
     proc.stdin.close()
     assert proc.wait(10) is not None  # it ends with its parent
-    core.should_exit = True
-    policy._cache = None
+
+
+def test_without_a_separate_user_ccu_runs_it_itself_and_only_while_grok_is_let_in(hub):
+    (remote, core_port, phone), port = hub, free_port()
+    edit("reduced_protection", on=True)
+    remote.isolated, remote.server = lambda: False, access.PublicServer(core_port, port)
+    web = browser(port)
+    with pytest.raises(httpx.TransportError):
+        web.get("/authorize")
+    phone.approve(coremod.get_core(), remote.turn_on("desktop", 60)["id"])
+    assert remote.state()["on"], remote.state()
+    assert web.get("/.well-known/oauth-authorization-server").json()["issuer"] == "https://pc.tail.ts.net"
+    remote.tick()
+    assert remote.on
+    remote.turn_off("desktop")
+    with pytest.raises(httpx.TransportError):
+        browser(port).get("/authorize")
+
+
+def test_a_port_that_somebody_else_has_is_said_and_nothing_starts():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        server = access.PublicServer(1, s.getsockname()[1])
+        with pytest.raises(coremod.CoreError, match="is in use"):
+            server.start()
+    assert not server.alive()
 
 
 def test_grok_signs_in_calls_the_hub_and_is_cut_off(world):

@@ -10,9 +10,9 @@ import phones from './phones.js';
 
 export const PARTS = {
   phones: { name: 'Phones', about: 'They approve what your agents ask for.', view: phones, now: (c) => c.st.phones.map((p) => visible(p.name)).join(', ') || 'None is paired yet' },
-  folders: { name: 'Folders agents may work in', about: 'Claude Code and Codex get their own copy of the last commit. Forge works in the real folder.', view: folders, now: (c) => Object.entries(c.st.hub?.projects || {}).filter(([, p]) => p.enabled).map(([n]) => visible(n)).join(', ') || 'None yet' },
+  folders: { name: 'Folders agents may work in', about: 'Claude Code and Codex get their own copy of the last commit. Forge works in the real folder.', view: folders, now: (c) => (c.st.hub?.any_folder ? 'Any of your Git projects. Whoever starts an agent picks one' : '') || Object.entries(c.st.hub?.projects || {}).filter(([, p]) => p.enabled).map(([n]) => visible(n)).join(', ') || 'None yet' },
   limits: { name: 'Messages and limits', about: 'An agent stops by itself when its time is up.', view: limits, now: (c) => { const v = c.st.hub; return !v ? 'Needs a newer ccu' : !v.enabled ? 'Messages between agents are off' : `${v.limits.runs} at the same time, ${hm(v.limits.minutes * 60)} each`; } },
-  protection: { name: 'Protection', about: 'Keeps the agents ccu starts out of your own files.', view: protection, now: (c) => (c.st.hub?.isolated ? 'Agents have an account of their own' : c.st.hub?.reduced_protection ? 'Reduced. Agents can reach your files' : 'Not set up yet') },
+  protection: { name: 'Protection', about: 'How the agents that ccu starts run: as you, or as a separate user.', view: protection, now: (c) => (c.st.hub?.isolated ? 'Agents run as a separate user' : c.st.hub?.renew ? 'The separate user has to be renewed' : c.st.hub?.reduced_protection ? 'Agents run as you' : 'Not chosen yet') },
   tools: { name: 'Tools on this computer', about: 'What ccu found, and what it can install.', view: tools, now: (c) => { const n = wrong(c).length; return !c.s.setup ? 'Looking' : c.s.setup.error ? "Can't be read right now" : n ? `${n} need${n === 1 ? 's' : ''} something` : 'All good'; } },
   app: { name: 'This app', about: 'Closing the window keeps it running next to the clock.', view: app, now: (c) => ['ccu ', text(c.st.computer.version || 'version unknown')] },
 };
@@ -45,11 +45,13 @@ export function noClaude(c) {
 function folders(c) {
   if (!c.st.hub) return h('p', { class: 'lead' }, OLD);
   const all = Object.entries(c.st.hub.projects);
-  return h('div', { class: 'rows' }, all.map(([name, p]) => {
+  const any = Boolean(c.st.hub.any_folder);
+  return h('div', { class: 'rows' }, switchRow(c, { key: 'any', title: 'Agents pick the folder themselves', sub: any ? 'Whoever starts an agent names one of your Git projects. Grok bot and Forge only get the folders below' : 'Off. Agents only get the folders below', room: 'Whoever starts an agent names one of your Git projects. Grok bot and Forge only get the folders below' },
+    { key: 'any-folder', label: 'Agents pick the folder themselves', on: any, flip: (on) => c.s.change('any-folder', { op: 'any_folder', on }) }), all.map(([name, p]) => {
     const key = `project:${name}`;
     return switchRow(c, { key: name, title: text(name), sub: h('code', {}, text(p.path)), room: visible(p.path) }, { key, label: `Agents may work in ${visible(name)}`, on: p.enabled, flip: (on) => c.s.change(key, { op: 'project_set', name, enabled: on }) },
       btn(says('', c.pending(`folder:${name}`) ? 'Waiting' : 'Edit', 'Waiting'), () => editFolder(c, name), { id: `folder-${name}`, 'aria-label': `Edit ${visible(name)}`, disabled: c.offline }));
-  }), row({ key: 'add', id: 'add-folder', title: 'Add a folder', sub: all.length ? null : 'Agents have nowhere to work until you add one', off: c.offline, on: () => addFolder(c) }, c.pending('project-new') && val('off', true)));
+  }), row({ key: 'add', id: 'add-folder', title: 'Add a folder', sub: all.length || any ? null : 'Agents have nowhere to work until you add one', off: c.offline, on: () => addFolder(c) }, c.pending('project-new') && val('off', true)));
 }
 
 // ---- messages and limits
@@ -78,6 +80,10 @@ function limits(c) {
 /** Windows asks for its own permission. Then a window opens to sign in. */
 export const isolating = (c) => c.ui.isolating && typeof c.ui.isolating !== 'object';
 export const isolateButton = (c, words = 'Set it up', agent) => btn(isolating(c) && c.ui.isolating === (agent || true) ? 'Waiting for the window that opened' : words, () => c.isolate(agent), { cls: 'y', key: agent || 'all', disabled: c.offline || isolating(c) });
+/** Each Codex has a sign-in of its own. A separate user signs in through ccu's window, and the owner in their browser. */
+const signInAction = (agent) => `signin_codex:${agent}`;
+export const signInButton = (c, agent) => { const id = signInAction(agent), key = `setup:${id}`; return c.st.hub?.isolated ? isolateButton(c, 'Sign in', agent) : btn('Sign in', () => c.s.ask(key, 'POST', `/v1/setup/${enc(id)}`), { cls: 'y', key: agent, disabled: c.offline || c.s.busy.has(key) }); };
+export const signInProblem = (c, agent) => [isolateProblem(c, agent), said(c, `setup:${signInAction(agent)}`)];
 /** What went wrong, until it is solved another way. `only` is the agent it is asked for; without it, the agent is named. */
 export function isolateProblem(c, only) {
   const { problem, agent } = c.ui.isolating || {}, over = agent === true ? c.st.hub?.isolated : !toSignIn(c.st).includes(agent);
@@ -89,12 +95,13 @@ function protection(c) {
   const v = c.st.hub, todo = toSignIn(c.st);
   if (!v) return h('p', { class: 'lead' }, OLD);
   return [h('div', { class: 'rows', key: 'rows' },
-    row({ key: 'own', title: 'An account of their own', sub: v.isolated ? "On. Claude Code and Codex can't reach your files" : `${WINDOWS ? 'Windows' : 'Your computer'} asks you once. ${v.reduced_protection ? 'Reduced protection is on instead' : "Agents can't start before this"}` }, !v.isolated && isolateButton(c)),
-    v.isolated && todo.map((a) => row({ key: a, title: `Sign in to ${agentName(c, a)}`, sub: 'It uses this account, not the one you use' }, isolateButton(c, 'Sign in', a))),
-    (!v.isolated || v.reduced_protection) && switchRow(c, { key: 'reduced', title: 'Reduced protection', sub: v.isolated ? "You don't need this any more" : "Agents would work as you, and could read or change all your files and ccu's settings" }, { key: 'reduced', label: 'Reduced protection', on: v.reduced_protection, flip: (on) => c.s.change('reduced', { op: 'reduced_protection', on }) })),
-  isolateProblem(c), h('p', { class: 'ab', key: 'forge' }, 'Forge always works as you, in your real folders.')];
+    (!(v.isolated || v.renew) || v.reduced_protection) && switchRow(c, { key: 'reduced', title: 'Run agents as me', sub: v.isolated || v.renew ? "You don't need this any more" : "The simplest, and everything works. They could read and change all your files and ccu's settings" }, { key: 'reduced', label: 'Run agents as me', on: v.reduced_protection, flip: (on) => c.s.change('reduced', { op: 'reduced_protection', on }) }),
+    row({ key: 'own', title: `A ${SEPARATE}`, sub: v.isolated ? "On. Claude Code and Codex can't reach your files" : v.renew ? `ccu was updated, so this has to be renewed before agents can start. ${WINDOWS ? 'Windows' : 'Your computer'} asks you once` : `Optional. Agents can't open your files then. ${WINDOWS ? 'Windows' : 'Your computer'} asks you once` }, !v.isolated && isolateButton(c, v.renew ? 'Renew it' : undefined)),
+    todo.map((a) => row({ key: a, title: `Sign in to ${agentName(c, a)}`, sub: v.isolated ? 'As the separate user, so your own sign-in stays as it is' : 'It has a sign-in of its own, so your other Codex stays as it is' }, signInButton(c, a)))),
+  said(c, 'reduced'), isolateProblem(c), !v.isolated && todo.map((a) => signInProblem(c, a)), h('p', { class: 'ab', key: 'forge' }, 'Forge always works as you, in your real folders.')];
 }
 export const WINDOWS = /^Win/.test(navigator.platform);
+export const SEPARATE = WINDOWS ? 'separate Windows user' : 'separate user';
 
 // ---- what is on this computer
 

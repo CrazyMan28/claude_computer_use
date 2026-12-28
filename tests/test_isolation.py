@@ -35,7 +35,8 @@ def marker(**kw):
 
 
 def test_not_isolated_by_default():
-    assert isolation.isolated() is False and isolation.problem().endswith("Run ccu isolate")  # it asks Windows itself
+    assert isolation.isolated() is False and isolation.problem() == isolation.CHOOSE
+    assert not isolation.made() and isolation.runs({"reduced_protection": True}, False)
 
 
 def owned_by_me(path):
@@ -61,6 +62,8 @@ def test_an_admin_marker_counts_only_for_this_version(monkeypatch):
     assert isolation.isolated() is True and isolation.problem() is None
     marker(version="0.0.1")
     assert isolation.isolated() is False and "again" in isolation.problem()
+    # Until it is renewed nothing runs, and least of all as the owner.
+    assert isolation.made() and not isolation.runs({"reduced_protection": True}, isolation.isolated())
 
 
 def test_admin_ownership_is_read_from_the_real_file(tmp_path):

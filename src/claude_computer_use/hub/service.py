@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import Field
 
 from claude_computer_use import config as cfgmod
-from claude_computer_use.hub import connect, forge, hooks, steps
+from claude_computer_use.hub import connect, forge, hooks, isolation, steps
 from claude_computer_use.hub.broker import Broker, HubError
 from claude_computer_use.hub.contain import Contained, clean_env
 from claude_computer_use.hub.workspace import WorkspaceError, make_bundle
@@ -43,8 +43,6 @@ def release_input() -> None:
 
 
 def isolated() -> bool:
-    from claude_computer_use.hub import isolation
-
     return isolation.isolated()
 
 
@@ -68,8 +66,9 @@ def get_broker() -> Broker:
 def hub_state(core: Core) -> dict:
     hub = policy.load_policy()["hub"]
     agents = {n: {**a, "can": CAN.get(a.get("kind"), [])} for n, a in hub["agents"].items()}
-    return {**hub, "agents": agents, "isolated": isolated(), "running": time.time() - _seen["runner"] < 20,
-            "problem": files.exposed()}
+    apart = isolated()
+    return {**hub, "agents": agents, "isolated": apart, "renew": isolation.made() and not apart,
+            "running": time.time() - _seen["runner"] < 20, "problem": files.exposed()}
 
 
 _seen = {"runner": 0.0}
@@ -78,14 +77,15 @@ _seen = {"runner": 0.0}
 
 Run = Annotated[str, Field(description="Run id")]
 Key = Annotated[str, Field(description="Any unique text; repeat it only to retry the same request")]
+Project = Annotated[str, Field(description="Full path of the project's folder, the one you work in unless told otherwise. Or a name from agent_profiles")]
 
 
 def agent_profiles(caller):
-    """Coding agents and projects you may use."""
+    """Coding agents you may start, and the projects they may work on."""
     return get_broker().profiles(caller)
 
 
-def agent_start(caller, agent: str, project: str, message: str, key: Key):
+def agent_start(caller, agent: str, project: Project, message: str, key: Key):
     """Start a coding agent on its own copy of a project. Returns at once. If the status is
     awaiting_approval the owner must approve on their phone first; check agent_status, about once a minute."""
     return get_broker().start(caller, agent, project, message, key)
@@ -208,6 +208,10 @@ def register(mcp, client_name, run=lambda: None) -> None:
         def tool(**kw):
             return call(client_name(), fn.__name__, kw, run())
 
+        if fn is agent_start:  # it looks at a folder, which can take as long as the disk does
+            async def tool(**kw):
+                return await asyncio.to_thread(call, client_name(), fn.__name__, kw, run())
+
         sig = inspect.signature(fn, eval_str=True)
         tool.__signature__ = sig.replace(parameters=list(sig.parameters.values())[1:],
                                          return_annotation=dict)
@@ -239,9 +243,18 @@ def owner_routes() -> APIRouter:
 def runner_routes() -> APIRouter:
     r = APIRouter(prefix="/runner/v1")
 
+    def other(body: dict) -> bool:
+        """The service of a separate user goes on after an update, or after a setup that failed. Only one runner may
+        have the agents: ours while they run as the owner, and otherwise the service."""
+        return (body.get("own") is True) == isolated()
+
     @r.post("/poll")
     async def poll(request: Request):
         body = await api.json_body(request)
+        if other(body):
+            await asyncio.sleep(1)
+            alive = body.get("alive")
+            return {"commands": [{"cmd": "stop", "run": x} for x in (alive if isinstance(alive, list) else [])], "n": 0}
         b, _seen["runner"] = get_broker(), time.time()
         b.tick()
         commands = b.poll(body.get("alive") or [])
@@ -260,8 +273,10 @@ def runner_routes() -> APIRouter:
 
     @r.post("/events")
     async def events(request: Request):
-        got = (await api.json_body(request)).get("events")
-        get_broker().events(got if isinstance(got, list) else [])
+        body = await api.json_body(request)
+        got = body.get("events")
+        if not other(body):
+            get_broker().events(got if isinstance(got, list) else [])
         return {}
 
     @r.get("/bundle/{run}")
@@ -339,10 +354,20 @@ def install_owner(app) -> None:
 
 # ------------------------------------------------------------------ the runner process
 
-class RunnerProcess:
-    """Keeps the runner alive while agents may run under this account.
+def part(argv: list[str], settings: dict) -> Contained:
+    """Starts a part of ccu as a process of its own. It reads its settings from stdin, and ends when that closes."""
+    data = cfgmod.data_dir()
+    data.mkdir(parents=True, exist_ok=True)
+    p = Contained(argv, cwd=data, env=clean_env(), stderr=subprocess.DEVNULL)
+    p.stdin.write(json.dumps(settings) + "\n")
+    p.stdin.flush()
+    return p
 
-    With separate accounts set up, a service runs it instead."""
+
+class RunnerProcess:
+    """Keeps the runner alive while agents run as the owner.
+
+    With a separate user, a service runs it instead."""
 
     def __init__(self, broker: Broker, port: int, argv: Optional[list[str]] = None) -> None:
         self.broker, self.port = broker, port
@@ -357,9 +382,8 @@ class RunnerProcess:
 
     def wanted(self) -> bool:
         pol = policy.load_policy()
-        hub = pol["hub"]
-        return bool(hub["enabled"] and hub["reduced_protection"] and not pol.get("kill_switch")
-                    and not isolated())
+        return bool(pol["hub"]["enabled"] and not pol.get("kill_switch") and not isolated()
+                    and isolation.runs(pol["hub"], False))
 
     def check(self) -> None:
         """Call about once a second."""
@@ -370,13 +394,9 @@ class RunnerProcess:
         if not self.wanted():
             self.close()
         elif self._proc is None and time.time() >= self.retry_at:
-            data = cfgmod.data_dir()
-            data.mkdir(parents=True, exist_ok=True)
-            self._proc = Contained(self._argv, cwd=data, env=clean_env(), stderr=subprocess.DEVNULL)
-            self._proc.stdin.write(json.dumps({
-                "port": self.port, "token": cfgmod.role_token("runner"), "runs": str(data / "runs"),
-                "homes": str(cfgmod.config_dir() / "agents")}) + "\n")
-            self._proc.stdin.flush()
+            self._proc = part(self._argv, {"port": self.port, "token": cfgmod.role_token("runner"),
+                                           "runs": str(cfgmod.data_dir() / "runs"),
+                                           "homes": str(cfgmod.config_dir() / "agents")})
 
     def wait(self, timeout: float) -> None:
         if self._proc:

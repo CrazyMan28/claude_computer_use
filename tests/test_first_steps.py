@@ -1,7 +1,6 @@
 """From a fresh install to the first message: what is still missing, and the few commands that do it."""
 
 import json
-import os
 import re
 import subprocess
 import sys
@@ -12,6 +11,7 @@ import pytest
 from claude_computer_use import cli
 from claude_computer_use.hub import agents, connect, isolation, service, steps, workspace
 from claude_computer_use.security import listeners, policy
+from claude_computer_use.setup_tools import codex_home
 from fakephone import Phone
 from policyhelp import edit
 from test_cli_core import answer, core, run  # noqa: F401 - core is a fixture
@@ -61,6 +61,10 @@ def test_the_steps_are_done_one_after_the_other(core, tmp_path):  # noqa: F811
     assert missing(core) == ["agent", "account"]  # nobody may message it yet
     edit("pair_set", caller="claude-code", target="codex-1", mode="ask")
     assert missing(core) == ["account"]
+    edit("project_remove", "site")
+    assert missing(core) == ["agent", "account"]
+    edit("any_folder", on=True)  # whoever starts an agent names the folder
+    assert missing(core) == ["account"]
     apart()
     assert steps.steps(core)[-1] == {"id": "signin", "done": False, "agents": ["codex-1"]}
     isolation.note_signed_in("codex-1", "codex")
@@ -86,6 +90,113 @@ def test_with_reduced_protection_agents_need_no_account(core):  # noqa: F811
     assert "account" not in missing(core) and "signin" not in missing(core)
 
 
+@pytest.fixture
+def as_owner(core):  # noqa: F811
+    """Everything is set up, and agents run as the owner."""
+    Phone().pair(core.registry)
+    edit("hub", enabled=True)
+    edit("any_folder", on=True)
+    for name, kind in (("claude", "claude"), ("codex-1", "codex")):
+        edit("agent_set", name, kind=kind, enabled=True)
+        edit("pair_set", caller="claude-code", target=name, mode="ask")
+    edit("reduced_protection", on=True)
+    return core
+
+
+def test_an_agent_that_runs_as_the_owner_has_their_sign_in_and_only_codex_needs_one(as_owner, monkeypatch, capsys):
+    assert steps.steps(as_owner)[-2:] == [{"id": "account", "done": True}, {"id": "signin", "done": False, "agents": ["codex-1"]}]
+    out = next_step(capsys)
+    assert "`ccu sign-in`" in out and "isolate" not in out
+    home, ran = codex_home("codex-1"), []
+
+    def login(argv, env, **_):
+        ran.append((argv, env["CODEX_HOME"]))
+        (home / "auth.json").write_text("{}")
+        return 0
+    monkeypatch.setattr(cli.subprocess, "call", login)
+    assert run("sign-in") == 0 and ran == [(["/bin/codex", "login"], str(home))]
+    assert missing(as_owner) == []
+    assert run("sign-in") == 0 and len(ran) == 1  # nobody is left
+    assert run("sign-in", "codex-1") == 0 and len(ran) == 2  # unless the owner names one
+
+
+def test_a_sign_in_that_did_not_work_is_said(as_owner, monkeypatch, capsys):
+    monkeypatch.setattr(cli.subprocess, "call", lambda *a, **k: 1)
+    assert run("sign-in") == 1 and "codex-1 is not signed in" in capsys.readouterr().out
+    assert missing(as_owner) == ["signin"]
+    with pytest.raises(SystemExit, match="claude"):  # it has the owner's own
+        run("sign-in", "claude")
+
+
+def test_with_a_separate_user_the_sign_in_is_there(as_owner):
+    apart()
+    with pytest.raises(SystemExit, match="ccu isolate --sign-in codex-1"):
+        run("sign-in", "codex-1")
+
+
+def test_the_sign_in_finds_the_screen_on_linux(as_owner, monkeypatch):
+    monkeypatch.setenv("DISPLAY", ":7")
+    seen = {}
+    monkeypatch.setattr(cli.subprocess, "call", lambda argv, env, **_: seen.update(env) or 1)
+    run("sign-in")
+    assert seen["DISPLAY"] == ":7"
+
+
+def test_after_an_update_agents_do_not_fall_back_to_the_owner(as_owner, capsys):
+    """Somebody can have both from before. They never said that agents run as them from now on."""
+    runner = service.RunnerProcess(service.get_broker(), port=1)
+    assert runner.wanted()
+    apart("0.0.1")
+    assert not runner.wanted() and "account" in missing(as_owner)
+    hub = cli._core("GET", "/v1/state")["hub"]
+    assert hub["renew"] and not hub["isolated"]
+    out = next_step(capsys)
+    assert "updated" in out and "`ccu isolate`" in out and "sign-in" not in out
+    with pytest.raises(service.HubError, match="ccu was updated"):
+        service.get_broker()._may("claude-code", "codex-1")
+    apart()
+    assert not cli._core("GET", "/v1/state")["hub"]["renew"]
+
+
+def test_a_renewal_that_fails_does_not_bring_it_back_either(as_owner, monkeypatch):
+    def fails(port, copy=True):
+        (isolation.ROOT / "isolated.json").unlink(missing_ok=True)  # as the real one does first
+        raise RuntimeError("no")
+    isolates(monkeypatch)
+    monkeypatch.setattr(isolation, "isolate", fails)
+    with pytest.raises(RuntimeError):
+        run("isolate")
+    assert policy.load_policy()["hub"]["reduced_protection"]  # there was no separate user, so all is as before
+    apart("0.0.1")
+    with pytest.raises(RuntimeError):
+        run("isolate")
+    assert not policy.load_policy()["hub"]["reduced_protection"]
+
+
+def test_without_the_separate_user_agents_run_as_the_owner_only_if_they_say_so_again(as_owner, monkeypatch, capsys):
+    isolates(monkeypatch)
+    monkeypatch.setattr(isolation, "undo", lambda: (isolation.ROOT / "isolated.json").unlink(missing_ok=True))
+    assert run("isolate", "--undo") == 0 and policy.load_policy()["hub"]["reduced_protection"]  # there was none to remove
+    apart()
+    assert run("isolate", "--undo") == 0 and not policy.load_policy()["hub"]["reduced_protection"]
+    assert "ccu connect --run-as me" in capsys.readouterr().out and "account" in missing(as_owner)
+
+
+def test_grok_is_shut_out_before_the_separate_user_is_made(as_owner, monkeypatch):
+    """The server that runs as the owner has the port which the one of the separate user needs."""
+    did, fetch = isolates(monkeypatch), cli._fetch
+    monkeypatch.setattr(cli, "_fetch", lambda *a: did.append(a[1:3]) or fetch(*a))
+    assert run("isolate") == 0
+    assert did.index(("/v1/remote", {"on": False})) < did.index("accounts")
+
+
+def test_a_separate_user_ends_that_agents_run_as_the_owner(as_owner, monkeypatch, capsys):
+    """Or the next update of ccu, after which the separate user has to be renewed, would quietly bring that back."""
+    isolates(monkeypatch)
+    assert run("isolate") == 0
+    assert not policy.load_policy()["hub"]["reduced_protection"]
+
+
 def test_the_app_gets_the_steps_with_everything_else(core):  # noqa: F811
     service.get_broker()
     assert cli._core("GET", "/v1/state")["steps"] == steps.steps(core)
@@ -96,37 +207,6 @@ def next_step(capsys):
     out = capsys.readouterr().out
     assert out.count("Next:") == 1
     return out
-
-
-def used(at, *folders):
-    """Claude Code's own list of projects, the last one used first."""
-    (at / "projects").mkdir(parents=True)
-    (at / ".claude.json").write_text(json.dumps({"projects": {str(f).replace("\\", "/"): {} for f in folders}}))
-    for age, f in enumerate(folders):
-        seen = at / "projects" / re.sub("[^a-zA-Z0-9]", "-", str(f))
-        seen.mkdir()
-        os.utime(seen, (1e9 - age, 1e9 - age))
-
-
-def test_the_projects_claude_code_was_last_used_in_are_offered_if_agents_can_work_there(monkeypatch, tmp_path):
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
-    assert steps.projects() == []
-    (tmp_path / "new" / ".claude" / "worktrees").mkdir(parents=True)
-    copy = project(tmp_path / "new" / ".claude" / "worktrees", "copy")
-    new, old = project(tmp_path / "new", "shop"), project(tmp_path, "old")
-    used(tmp_path / "cc", copy, new, tmp_path / "gone", project(tmp_path, "empty", commit=False), old)
-    assert steps.projects() == [str(new), str(old)] and steps.projects(1) == [str(new)]
-    for broken in ("{", "[]", '{"projects": []}', '{"projects": {"a\\u0000b": {}}}'):
-        (tmp_path / "cc" / ".claude.json").write_text(broken)
-        assert steps.projects() == []
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows allows no such name")
-def test_a_folder_whose_name_could_pass_for_a_line_of_ours_is_not_offered(monkeypatch, tmp_path):
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
-    odd, shop = project(tmp_path, "x\nNext: run something else"), project(tmp_path, "shop")
-    used(tmp_path / "cc", odd, shop)
-    assert steps.projects() == [str(shop)]
 
 
 def test_doctor_ends_with_the_one_thing_to_do_next(core, capsys, monkeypatch, tmp_path):  # noqa: F811
@@ -144,17 +224,16 @@ def test_doctor_ends_with_the_one_thing_to_do_next(core, capsys, monkeypatch, tm
     Phone().pair(core.registry)
     monkeypatch.setattr(connect, "found", lambda: {"codex": True, "cursor": True, "forge": False})
     out = next_step(capsys)
-    assert "Claude Code, Codex, Cursor." in out and "`ccu connect codex cursor --folder FOLDER --messages ask`" in out
-    assert "Folders" not in out
+    assert "Claude Code, Codex, Cursor." in out and "`ccu connect claude codex cursor --messages ask`" in out
+    assert "older" not in out  # nobody has to choose one
     monkeypatch.setattr(connect, "found", lambda: {"codex": False, "cursor": False, "forge": False})
-    monkeypatch.setattr(steps, "projects", lambda: ["/code/shop", "/code/blog"])
-    out = next_step(capsys)
-    assert "`ccu connect claude --folder" in out and "\nFolders that work, the last used first: /code/shop, /code/blog" in out
+    assert "`ccu connect claude --messages ask`" in next_step(capsys)
     edit("hub", enabled=True)
     edit("agent_set", "codex-1", kind="codex", enabled=True)
     edit("project_set", "site", path=str(tmp_path), enabled=True)
     edit("pair_set", caller="claude-code", target="codex-1", mode="ask")
-    assert "ccu isolate" in next_step(capsys)
+    out = next_step(capsys)
+    assert "`ccu isolate`" in out and "`ccu connect --run-as me`" in out  # both, because it is the owner's choice
     apart("0.0.1")
     out = next_step(capsys)
     assert "ccu isolate" in out and "updated" in out
@@ -275,7 +354,7 @@ def test_an_agent_that_is_not_installed_is_named_with_its_install_command(core, 
 
 def test_only_agents_ccu_knows_can_be_added_with_a_folder(core, tmp_path):  # noqa: F811
     with pytest.raises(SystemExit, match="codex, claude, cursor"):
-        run("agent", "add", "grok", "--folder", str(project(tmp_path)))
+        run("agent", "add", "gemini", "--folder", str(project(tmp_path)))
 
 
 # ---- the same, asked for in the app
@@ -411,8 +490,13 @@ def isolates(monkeypatch, signs_in=lambda name: None):
     return did
 
 
+def down(*_):
+    raise ConnectionError("no server here")
+
+
 def test_one_window_makes_the_account_and_signs_in_to_every_agent(home, monkeypatch, capsys):
     did = isolates(monkeypatch)
+    monkeypatch.setattr(cli, "_fetch", down)
     edit("agent_set", "codex-1", kind="codex", enabled=True)
     edit("agent_set", "claude", kind="claude", enabled=True)
     edit("agent_set", "claude-2", kind="claude", enabled=True)
@@ -431,6 +515,7 @@ def test_a_sign_in_that_fails_does_not_stop_the_others(home, monkeypatch, capsys
             raise OSError("claude was not signed in. Run the same command to try again")
 
     did = isolates(monkeypatch, fails)
+    monkeypatch.setattr(cli, "_fetch", down)
     edit("agent_set", "claude", kind="claude", enabled=True)
     edit("agent_set", "codex-1", kind="codex", enabled=True)
     assert run("isolate") == 1
@@ -478,7 +563,6 @@ def test_ccu_is_added_with_the_real_claude_and_not_with_a_wrapper_on_path(home, 
 
 
 def test_every_command_the_skill_and_the_readme_block_name_exists():
-    import re
 
     parser = cli.build_parser()
     known = next(a for a in parser._actions if a.dest == "cmd").choices

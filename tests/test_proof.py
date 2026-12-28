@@ -208,7 +208,7 @@ def test_an_error_in_ccu_is_still_ccus_own_answer(home, monkeypatch):
 
     c = TestClient(server.app, base_url="http://127.0.0.1:8830")
     monkeypatch.setattr(service.get_broker(), "events", lambda _e: 1 / 0)
-    r = signed.call(c, "runner", "POST", "/runner/v1/events", {"events": []})
+    r = signed.call(c, "runner", "POST", "/runner/v1/events", {"events": [], "own": True})
     assert r.status_code == 500 and r.headers["x-ccu-proof"]
 
 

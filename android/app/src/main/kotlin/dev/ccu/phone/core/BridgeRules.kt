@@ -27,7 +27,7 @@ object BridgeRules {
      * fingerprint in the native screen, also when several come in one list.
      */
     private val CHANGES = setOf("hub", "pair_set", "talk_set", "client_rules", "window_rules", "unlock")
-    private const val MOST = 20 // as many as the server takes at once
+    private const val MOST = 20 // as many as a page sends at once (ui/js/rules.js). The computer takes more
 
     fun allows(method: String, path: String, body: Any? = null): Boolean =
         "$method $path".let { call -> ROUTES.any { it.matches(call) } } && (path != "/v1/change" || isChange(body))

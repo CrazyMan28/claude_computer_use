@@ -16,11 +16,11 @@ const yes = [
   ['POST', '/v1/change', { op: 'talk_set', sender: '@grok', receiver: '@codex', mode: 'ask' }], ['POST', '/v1/change', { op: 'window_rules', app: 'codex', run: 'deny' }],
   ['GET', '/v1/hooks/claude-code/check'], ['GET', '/v1/hooks/codex/messages'], ['GET', '/v1/hooks/cursor/check'], ['POST', '/v1/hooks', { app: 'cursor', hook: 'check', on: true }],
   ['POST', '/v1/hooks', { app: 'codex', hook: 'check', on: true }], ['POST', '/v1/hooks', { app: 'claude-code', hook: 'messages', on: false }],
-  ['POST', '/v1/team', { kinds: ['codex'], folder: 'C:\\code\\website' }], ['POST', '/v1/team', { kinds: ['codex', 'claude'], folder: '/home/me/x' }],
+  ['POST', '/v1/team', { kinds: ['codex'], windows: true }], ['POST', '/v1/team', { kinds: ['codex', 'claude'], windows: true }], ['POST', '/v1/team', { kinds: ['codex'], windows: true, run_as: 'me' }], ['POST', '/v1/team', { kinds: ['codex'], windows: true, run_as: 'separate' }], ['POST', '/v1/change', { op: 'any_folder', on: true }],
 ];
 const no = [
-  ['POST', '/v1/team'], ['POST', '/v1/team', {}], ['POST', '/v1/team', { kinds: [], folder: '/x' }], ['POST', '/v1/team', { kinds: ['forge'], folder: '/x' }], ['POST', '/v1/team', { kinds: 'codex', folder: '/x' }],
-  ['POST', '/v1/team', { kinds: ['codex'], folder: '' }], ['POST', '/v1/team', { kinds: ['codex'], folder: 5 }], ['POST', '/v1/team', { kinds: ['codex'], folder: '/x', mode: 'allow' }], ['POST', '/v1/team', { kinds: ['codex', 'codex', 'codex'], folder: '/x' }],
+  ['POST', '/v1/team'], ['POST', '/v1/team', {}], ['POST', '/v1/team', { kinds: [], windows: true }], ['POST', '/v1/team', { kinds: ['forge'], windows: true }], ['POST', '/v1/team', { kinds: 'codex', windows: true }],
+  ['POST', '/v1/team', { kinds: ['codex'] }], ['POST', '/v1/team', { kinds: ['codex'], windows: 1 }], ['POST', '/v1/team', { kinds: ['codex'], windows: true, run_as: 'root' }], ['POST', '/v1/team', { kinds: ['codex'], windows: true, run_as: null }], ['POST', '/v1/team', { kinds: ['codex'], run_as: 'me' }], ['POST', '/v1/team', { kinds: ['codex'], windows: true, rule: 'allow' }], ['POST', '/v1/team', { kinds: ['codex'], folder: '/x' }], ['POST', '/v1/team', { kinds: ['codex', 'codex', 'codex'], windows: true }],
   ['POST', '/v1/folder', { path: '/x' }], // only the app itself asks that, about what the owner picked
   ['POST', '/v1/requests/req_x/resolve', {}], ['POST', '/v1/pair', {}], ['POST', '/v1/login', {}], ['POST', '/v1/login/challenge', {}],
   ['POST', '/v1/signin/lookup', {}], ['GET', '/v1/events'], ['GET', '/health'], ['GET', '/mcp'], ['POST', '/v1/state'], ['DELETE', '/v1/state'],

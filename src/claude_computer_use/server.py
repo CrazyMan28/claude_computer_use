@@ -362,7 +362,7 @@ async def check_folder(request: Request):
 async def first_agents(request: Request):
     body = await api.json_body(request)
     return await asyncio.to_thread(together.ask, _whole_core(), "desktop", body.get("kinds"), body.get("folder"),
-                                   body.get("rule"), body.get("windows", False), body.get("check", False))
+                                   body.get("rule"), body.get("windows", False), body.get("check", False), body.get("run_as"))
 
 
 _setup = Setup(lambda: bridge.connected, lambda: _whole_core().notify())

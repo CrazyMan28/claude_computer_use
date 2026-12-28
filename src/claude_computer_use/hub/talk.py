@@ -14,6 +14,7 @@ import secrets
 import time
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable, Optional
 
 from claude_computer_use.hub.common import HubError, redact
@@ -150,7 +151,7 @@ class Talk:
                 if (mode := self.mode(name_of(who), name_of(peer))) == "off":
                     continue
                 about = {"agent": WINDOWS[peer.app].removesuffix("s"), "folder": peer.folder, "busy": peer.busy} \
-                    if isinstance(peer, Window) else {"agent": peer.target, "project": peer.project, "busy": peer.status != "waiting"}
+                    if isinstance(peer, Window) else {"agent": peer.target, "project": Path(peer.project).name, "busy": peer.status != "waiting"}
                 out.append({"to": peer.id, **about, "asks_owner": mode == "ask"})
             return {"peers": out}
 

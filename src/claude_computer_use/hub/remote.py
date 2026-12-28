@@ -29,6 +29,7 @@ MAX_MINUTES = 480
 PAIRING_TTL = 600
 SIGN_IN_TTL = 300
 SERVER_SEEN = 20
+SERVER_START = 30  # seconds it may take when we start it ourselves
 WRONG_CODES, WRONG_WINDOW = 10, 300
 GRANT_TTL = 30 * 86400
 # The internet side only names what happened. The words are ours, so it can't put its own in the app.
@@ -70,12 +71,15 @@ class Remote:
         self.core, self.isolated, self.clock = core, isolated, time.time
         self._tailscale, self._spawn, self._settle, self._later = tailscale, spawn, settle, later
         self.screen: Any = None
+        self.server: Any = None  # the public server, for when no separate user runs it
         # Guards only the fields below. Never call core while holding it.
         self._lock = threading.RLock()
         self._opening = threading.Lock()  # one start at a time, or a second tunnel would be forgotten
         self._asked = ""
         self._child: Any = None
         self._turn = 0  # goes up with every open and close, so a slow start can't undo a stop
+        self._ours = False  # whether this access uses the public server that we started
+        self._serving = threading.RLock()  # held while that starts or ends, so an old access can't end it for a new one
         self._until = self._pairing_until = self._seen = 0.0
         self._url, self.problem = "", ""
         self._signins: dict[str, dict] = {}
@@ -120,16 +124,16 @@ class Remote:
         return bool(self.grant) and hmac.compare_digest(str(grant).encode(), self.grant.encode())
 
     def _blocked(self) -> Optional[str]:
-        pol = policy.load_policy()
-        if not self.isolated():
-            return isolation.problem() or "Needs a separate account first. Run ccu isolate"
+        pol, apart = policy.load_policy(), self.isolated()
+        if not isolation.runs(pol["hub"], apart):
+            return isolation.problem() or isolation.CHOOSE
         if why := files.exposed():
             return why
         if pol.get("kill_switch"):
             return "ccu is locked"
         if not pol["hub"]["enabled"]:
             return "Turn on messages between agents first"
-        if self.clock() - self._seen > SERVER_SEEN:
+        if apart and self.clock() - self._seen > SERVER_SEEN:
             return "The public server isn't running"
         return None
 
@@ -162,28 +166,34 @@ class Remote:
         if not self.core.registry.list():
             raise CoreError("Pair your phone first: this needs its approval")
         self.core.withdraw(self._asked)
+        apart = self.isolated()
         self._asked = rid = self.core.request(
             kind="remote_on", actor=actor, target="grok", ttl=600, limits={"minutes": minutes},
-            on_done=lambda o: o == "approved" and self._later(lambda: self._open(minutes)),
+            on_done=lambda o: o == "approved" and self._later(lambda: self._open(minutes, apart)),
             message=f"Let Grok reach ccu from the internet for {minutes} minutes. Grok still has to sign "
-                    "in, and still has to ask you before each agent it starts. You can turn it off at any time.")
+                    "in, and still has to ask you before each agent it starts. You can turn it off at any time."
+                    + ("" if apart else "\nThe part of ccu that Grok talks to runs as you, because you have no "
+                       "separate user for it. Somebody who breaks into it could reach your files."))
         return {"status": "awaiting_approval", "id": rid}
 
-    def _open(self, minutes: int) -> None:
+    def _open(self, minutes: int, apart: bool) -> None:
+        """``apart`` is how agents ran when the owner was asked: they read then what that means."""
         with self._lock:
             self._turn += 1
             turn = self._turn
         with self._opening:
-            self._start(minutes, turn)
+            self._start(minutes, turn, apart)
 
-    def _start(self, minutes: int, turn: int) -> None:
+    def _start(self, minutes: int, turn: int, apart: bool) -> None:
         with self._lock:
             old, self._child = (None, self._child) if self.on else (self._child, None)
-        if old is not None:  # half open, from a start that this one replaces
-            old.kill()
-            self._wait_public(None, [])
         try:
+            if old is not None:  # half open, from a start that this one replaces
+                old.kill()
+                self._wait_public(None, [])
             self._check()
+            if self.isolated() != apart:
+                raise CoreError("How agents run was changed after you were asked. Let Grok bot in again")
             now = self.clock()
             if self.on:  # already open: only the deadline moves
                 with self._lock:
@@ -194,12 +204,18 @@ class Remote:
             name = str((status.get("Self") or {}).get("DNSName") or "").rstrip(".").lower()
             if status.get("BackendState") != "Running" or not name:
                 raise CoreError("Tailscale is off")
+            if not apart and not self._serve(turn):
+                return
             child = self._spawn(["funnel", "--https=443", "--yes", TARGET])
             with self._lock:
-                if self._turn != turn:
-                    child.kill()
-                    return
-                self._child = child
+                stale = self._turn != turn
+                if stale:
+                    self._ours = False
+                else:
+                    self._child = child
+            if stale:  # closed, or asked for again, while the tunnel started
+                child.kill()
+                return self._wind_down(child)
             if not self._wait_public(child, [TARGET]):
                 raise CoreError("Tailscale did not open the tunnel as asked, so it was closed again")
             with self._lock:
@@ -213,6 +229,34 @@ class Remote:
             self.problem = str(exc) if isinstance(exc, CoreError) else "Tailscale could not open the tunnel"
             return self._changed("failed")
         self._changed("on")
+
+    def _serve(self, turn: int) -> bool:
+        """Without a separate user nobody else runs the public server, so it runs only while Grok is let in.
+        False if the owner closed it meanwhile."""
+        asked, end = self.clock(), time.monotonic() + SERVER_START
+        with self._serving:
+            self._ours = True
+            self.server.start()
+        while True:
+            up = self.server.alive()
+            if self._turn != turn:  # closed before it was up, so that could not end it
+                self._ours = False
+                self._wind_down(None)
+                return False
+            if up and self._seen >= asked:
+                return True
+            if not up or time.monotonic() > end:
+                raise CoreError("The part of ccu that Grok talks to did not start")
+            time.sleep(0.1)
+
+    def _wind_down(self, child) -> None:
+        """After an access, and the tunnel first: it must not lead to a port that any program could take. Until our
+        server ends it refuses everything, because the deadline is over."""
+        if child is not None:
+            self.sweep()
+        with self._serving:
+            if self.server is not None and not self._ours:
+                self.server.stop()
 
     def _wait_public(self, child, want: list[str]) -> bool:
         end = time.monotonic() + self._settle
@@ -235,6 +279,7 @@ class Remote:
             self._turn += 1
             was, self._until, self._pairing_until = self._until, 0.0, 0.0
             child, self._child = self._child, None
+            ours, self._ours = self._ours, False
             self._signins.clear()
             if was:
                 self.problem = ""  # a warning was about this access. Whoever closes it for a reason says so after this
@@ -243,7 +288,8 @@ class Remote:
             self.screen.off()
         if child is not None:
             child.kill()
-            self._later(self.sweep)
+        if child is not None or ours:
+            self._later(lambda: self._wind_down(child))
         if was:
             self._changed("off")
 
@@ -288,17 +334,16 @@ class Remote:
         """Call about once a second."""
         if not self._until:
             return
-        child = self._child
+        child, pol, apart = self._child, policy.load_policy(), self.isolated()
         if self.clock() >= self._until:
             self.close()
         elif child is None or not child.alive():
             self.close()
             self.problem = "The tunnel closed by itself"
-        elif self.clock() - self._seen > 60:
+        elif self.clock() - self._seen > 60 or (self._ours and not self.server.alive()):
             self.close()
             self.problem = "The public server stopped answering"
-        elif not self.isolated() or policy.load_policy().get("kill_switch") or \
-                not policy.load_policy()["hub"]["enabled"]:
+        elif self._ours == apart or not isolation.runs(pol["hub"], apart) or pol.get("kill_switch") or not pol["hub"]["enabled"]:
             self.close()
         elif self.screen is not None:
             self.screen.tick()

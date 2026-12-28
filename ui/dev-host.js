@@ -26,7 +26,7 @@
     tools: Object.fromEntries(Object.entries(tiers).flatMap(([t, l]) => l.map((x) => [x, t]))),
     phones: [{ id: 'dev_pixel', name: 'Pixel 9', added: now - 20 * 86400, mark: '1a2b3c4d' }],
     hub: {
-      enabled: true, reduced_protection: false, isolated: true, running: true, problem: null,
+      enabled: true, reduced_protection: false, any_folder: false, isolated: true, running: true, problem: null,
       agents: {
         claude: { kind: 'claude', label: 'Claude Code', enabled: true, can: own }, 'codex-1': { kind: 'codex', label: 'Codex (work)', enabled: true, can: own },
         'codex-2': { kind: 'codex', label: 'Codex (personal)', enabled: true, can: own }, forge: { kind: 'forge', label: 'Forge', enabled: true, can: ["Work in the project's real folder, not a copy", "Do what Forge's own settings allow without asking", 'Ask you on your phone whenever Forge would ask'] },
@@ -91,7 +91,7 @@
   if (s === 'huboff') state.hub.enabled = false;
   if (s === 'locked') Object.assign(state, { locked: true, requests: [], remote: closed, runs: state.runs.map((r) => ({ ...r, status: r.status === 'working' ? 'stopped' : r.status })) });
   if (s === 'signin') { state.requests = [request('req_sign', 'grok_sign_in', 'internet', 'Grok', { message: 'Someone on the internet wants to connect as Grok. Type the code from the page Grok opened. If you did not start this just now, deny it.' }, 231)]; state.remote.connected = false; }
-  if (s === 'blocked') { state.remote.blocked = 'Needs a separate account first. Run ccu isolate'; state.screen.blocked = 'Let Grok bot in first'; state.hub.isolated = false; }
+  if (s === 'blocked') { state.remote.blocked = "Choose first how agents run: as you, or as a separate user of this computer. It's in ccu's Settings, under Protection"; state.screen.blocked = 'Let Grok bot in first'; state.hub.isolated = false; }
   if (s === 'connect') Object.assign(state.remote, { connected: false, pairing_until: now + 500 });
   if (s === 'flood') state.remote.problem = "Many wrong requests are coming from the internet. Nothing got in. Shut Grok bot out if you don't need it now";
   if (s === 'problem') state.remote.problem = 'Closed for safety: An old Grok sign-in token was used again';
@@ -136,8 +136,9 @@
   const steps = () => {
     const h = state.hub, on = h ? Object.keys(h.agents).filter((n) => h.agents[n].enabled && h.agents[n].kind !== 'forge') : [], todo = [...new Set(on.map((n) => (h.agents[n].kind === 'claude' ? 'claude' : n)))].filter((n) => !dev.signedIn.includes(n));
     const may = Object.entries(h?.pairs || {}).some(([k, m]) => m !== 'off' && h.agents[k.split('>')[1]]?.enabled), talks = Object.values(h?.talk || {}).some((m) => m !== 'off');
-    const agent = Boolean(h?.enabled) && ((may && Object.values(h.projects).some((x) => x.enabled)) || talks), ran = Boolean(h?.isolated || h?.reduced_protection || (talks && !on.length));
-    return [{ id: 'phone', done: state.phones.length > 0 }, { id: 'agent', done: agent }, { id: 'account', done: ran }, { id: 'signin', done: !h?.isolated || !todo.length, agents: h?.isolated ? todo : [] }];
+    const agent = Boolean(h?.enabled) && ((may && (h.any_folder || Object.values(h.projects).some((x) => x.enabled))) || talks), own = Boolean(h?.reduced_protection && !h.renew), ran = Boolean(h?.isolated || own || (talks && !on.length));
+    const left = h?.isolated ? todo : own ? todo.filter((n) => n !== 'claude') : []; // Claude Code has the owner's sign-in then
+    return [{ id: 'phone', done: state.phones.length > 0 }, { id: 'agent', done: agent }, { id: 'account', done: ran }, { id: 'signin', done: !left.length, agents: left }];
   };
   const listeners = [], outcomes = {}, apply = {};
   const emit = (e) => listeners.forEach((fn) => fn(e)), changed = () => setTimeout(() => emit({ type: 'changed' }), 10);
@@ -159,8 +160,9 @@
       case 'window_rules': { const { op: _op, app, ...rules } = op, w = h.windows[app]; return [Object.entries(rules).some(([k, v]) => rank[v] > rank[w[k]]), () => { Object.assign(w, rules); }]; }
       case 'limits': { const { op: _op, ...max } = op; return [Object.entries(max).some(([k, v]) => v > h.limits[k]), () => { Object.assign(h.limits, max); }]; }
       case 'reduced_protection': return [op.on, () => { h.reduced_protection = op.on; }];
+      case 'any_folder': return [op.on, () => { h.any_folder = op.on; }];
       case 'project_set': return [op.enabled !== false, () => { h.projects[op.name] = { ...h.projects[op.name], ...(op.path && { path: op.path }), ...(op.tests && { tests: op.tests }), ...('enabled' in op && { enabled: op.enabled }) }; }];
-      case 'project_remove': return [false, () => { delete h.projects[op.name]; }];
+      case 'project_remove': return [Boolean(h.any_folder) && h.projects[op.name]?.enabled === false, () => { delete h.projects[op.name]; }];
       case 'client_remove': return [false, () => { delete state.clients[op.name]; for (const k in h.pairs) if (k.split('>')[0] === op.name) delete h.pairs[k]; }];
       case 'client_add': return [true, () => { state.clients[op.name] = { ...copy(state.clients['claude-code']), loopback_only: false }; }];
       case 'client_rules': {
@@ -182,7 +184,7 @@
     client_rules: () => { const [t, m] = first(o.tiers), [x, d] = first(o.tools); return t ? `Let ${app(o.name)} ${does[t]}${mode(m)}` : x ? `Let ${app(o.name)} use the tool ${x}${mode(d)}` : `Let ${app(o.name)} use ccu again`; },
     window_rules: () => { const { op: _op, app: a, ...rules } = o, [what, m] = first(rules); return `Let your ${app(a)} windows ${does2[what]}${mode(m)}`; },
     limits: () => (o.runs ? `Let ${o.runs} agents work at the same time` : o.minutes ? `Let each agent work for ${o.minutes} minutes` : `Let each agent send ${o.messages} messages, and let each of your windows take ${o.messages} before you type in it again`),
-    agent_set: () => `Turn on the agent ${o.label ? `${o.label} [${o.name}]` : labelled(o.name)}`, project_set: () => `Let agents work in ${o.name}: ${o.path || state.hub.projects[o.name]?.path}`, reduced_protection: () => 'Turn on reduced protection',
+    agent_set: () => `Turn on the agent ${o.label ? `${o.label} [${o.name}]` : labelled(o.name)}`, project_set: () => `Let agents work in ${o.name}: ${o.path || state.hub.projects[o.name]?.path}`, project_remove: () => `Let agents work on copies of ${state.hub.projects[o.name]?.path} again`, reduced_protection: () => "Reduced protection: agents run as you, and so does the part of ccu that Grok bot talks to. They could read and change your files and ccu's own settings", any_folder: () => 'Let agents on this computer pick the folder when they start another agent: it works on a copy of any of your Git projects',
   }[o.op]());
   let serial = 0;
   const asked = (ops, how) => ask('change', ops.length === 1 ? ops[0].op : `${ops.length} changes`, how, { changes: ops, ...(ops.length === 1 && { op: ops[0].op }), message: ops.map(sentence).join('\n'), limits: { changes: ops.length } });
@@ -231,7 +233,7 @@
   async function isolates({ agent }) {
     if (dev.slowIsolate) await new Promise((r) => { dev.isolated = r; });
     if (dev.isolateError) return { status: 500, body: { error: dev.isolateError } };
-    if (agent) dev.signedIn.push(agent); else state.hub.isolated = true;
+    if (agent) dev.signedIn.push(agent); else Object.assign(state.hub, { isolated: true, renew: false });
     return done();
   }
 
@@ -264,7 +266,7 @@
       how(); end(body.changes || [body]); return done();
     }
     if (p === '/v1/team') {
-      const ops = [{ op: 'hub', enabled: true }, ...body.kinds.flatMap((kind) => { const name = kind === 'codex' ? 'codex-1' : kind; return [{ op: 'agent_set', name, kind, label: names[kind], enabled: true }, { op: 'pair_set', caller: 'claude-code', target: name, mode: 'ask' }]; }), { op: 'project_set', name: dev.folder.name, enabled: true, path: body.folder }];
+      const ops = [{ op: 'hub', enabled: true }, ...body.kinds.flatMap((kind) => { const name = kind === 'codex' ? 'codex-1' : kind; return [{ op: 'agent_set', name, kind, label: names[kind], enabled: true }, { op: 'pair_set', caller: 'claude-code', target: name, mode: 'ask' }]; }), { op: 'any_folder', on: true }, ...(body.run_as === 'me' && !state.hub.reduced_protection ? [{ op: 'reduced_protection', on: true }] : [])];
       return asked(ops, () => ops.forEach((o) => plan(o)[1]()));
     }
     if (p === '/v1/connect') {
@@ -297,6 +299,7 @@
     }
     if (p === '/v1/pair/start') return { status: 200, body: { code: 'K7PM-X2QD', expires: Date.now() / 1000 + 299, computer: 'pc_7fK2', host: dev.tailscale ? '100.101.102.103' : null, port: 8834, fingerprint: '0123456789abcdef'.repeat(4) } };
     if (p === '/v1/setup/setup_claude') { if (dev.claudeOpen) return { status: 400, body: { error: 'Claude Code is open already. Look for its window' } }; dev.claudeOpen = true; return { status: 200, body: { status: 'started' } }; }
+    if (/^\/v1\/setup\/signin_codex/.test(p)) { dev.signedIn.push(decodeURIComponent(id).slice(13)); dev.change(() => {}); return { status: 200, body: { status: 'started' } }; }
     if (/^\/v1\/setup\//.test(p)) { const i = setup.items.find((x) => x.actions.some((a) => a.id === decodeURIComponent(id))); i.busy = true; setTimeout(() => { Object.assign(i, { busy: false, found: true, last_result: 'Finished' }); }, 4000); return { status: 200, body: { status: 'started' } }; }
     return { status: 404, body: { error: 'not found' } };
   }
