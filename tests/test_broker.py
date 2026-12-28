@@ -111,7 +111,7 @@ def test_unsafe_hub_settings_are_refused(op):
 @pytest.mark.parametrize("change,why", [
     (lambda: edit("hub", enabled=False), "off"),
     (lambda: edit("lock"), "lock"),
-    (lambda: edit("reduced_protection", on=False), "separate account"),
+    (lambda: edit("reduced_protection", on=False), "separate user"),
     (lambda: edit("agent_set", "claude", enabled=False), "not allowed"),
     (lambda: edit("project_set", "music", enabled=False), "project"),
     (lambda: edit("pair_set", caller="grok", target="claude", mode="off"), "not allowed"),

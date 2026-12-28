@@ -10,7 +10,7 @@ from claude_computer_use.security import policy
 from fakephone import Phone
 from policyhelp import edit
 from test_cli_core import answer, core, run  # noqa: F401 - core is a fixture
-from test_first_steps import desk, here, missing, project  # noqa: F401 - fixtures
+from test_first_steps import apart, desk, here, missing, project  # noqa: F401 - fixtures
 
 ALL = ("codex", "claude", "cursor")
 
@@ -234,12 +234,54 @@ def test_grok_asks_before_everything_and_picks_no_folder(pc, monkeypatch, capsys
     assert h["pairs"]["claude-code>claude"] == "allow" and not any("Grok" in x and "WITHOUT" in x for x in said.splitlines())
 
 
-def test_grok_has_to_wait_until_agents_have_an_account_of_their_own(pc, monkeypatch, capsys):
+def test_grok_has_to_wait_until_the_owner_chose_how_agents_run(pc, monkeypatch, capsys):
     monkeypatch.setattr(cli, "open_app", lambda page: pytest.fail("opened"))
-    monkeypatch.setattr(cli, "_apart", lambda: False)
     code, _ = go(pc, "claude", "grok")
     out = capsys.readouterr().out
-    assert code == 0 and "`ccu isolate`" in out and "`ccu connect grok`" in out
+    assert code == 0 and all(f"`{x}`" in out for x in ("ccu connect --run-as me", "ccu isolate", "ccu connect grok"))
+
+
+def test_agents_run_as_the_owner_if_they_choose_that_and_it_is_in_the_same_approval(pc, monkeypatch, capsys):
+    opened = []
+    monkeypatch.setattr(cli, "open_app", opened.append)
+    code, said = go(pc, "claude", "codex", "grok", "--messages", "ask", "--run-as", "me")
+    assert code == 0 and hub()["reduced_protection"] and opened == ["grok"]  # and Grok needs nothing else
+    line = next(x for x in said.splitlines() if x.startswith("Reduced protection"))  # the phone shows this one in red
+    assert "run as you" in line and "Grok" in line and "your files" in line
+    assert go(pc, "claude", "codex", "grok", "--run-as", "me") == (0, "")  # it is like that already
+
+
+def test_the_choice_can_be_changed_without_naming_anyone(pc, monkeypatch):
+    code, said = go(pc, "--run-as", "me")
+    assert code == 0 and said.startswith("Reduced protection") and len(said.splitlines()) == 1 and hub()["reduced_protection"]
+    code, said = go(pc, "codex", "--run-as", "separate")  # stricter, and the owner reads it with the rest
+    assert code == 0 and not hub()["reduced_protection"] and "don't run as you any more" in said
+    edit("reduced_protection", on=True)
+    assert go(pc, "--run-as", "separate") == (0, "") and not hub()["reduced_protection"]  # needs no approval
+    code, _ = go(pc, "--run-as", "me", how=pc.phone.deny)
+    assert code == 1 and not hub()["reduced_protection"]
+
+
+def test_without_the_choice_nothing_changes_about_it(pc):
+    _, said = go(pc, "codex")
+    assert "protection" not in said and not hub()["reduced_protection"]
+    edit("reduced_protection", on=True)
+    _, said = go(pc, "codex", "cursor")
+    assert "protection" not in said and hub()["reduced_protection"]
+
+
+@pytest.mark.parametrize("names", [(), ("claude", "codex")])
+def test_a_separate_user_that_is_there_has_to_go_first(pc, names):
+    apart()
+    with pytest.raises(SystemExit, match="ccu isolate --undo"):
+        run("connect", *names, "--run-as", "me")
+    assert pc.waiting() == [] and not hub()["reduced_protection"]
+
+
+def test_the_choice_is_one_of_two(pc, desk):  # noqa: F811
+    for odd in ("root", "", True, ["me"]):
+        assert desk.post("/v1/team", json={"kinds": ["codex"], "run_as": odd}).status_code == 400
+    assert pc.waiting() == []
 
 
 def test_cursor_without_windows_can_use_ccu_and_gets_no_hooks(pc):

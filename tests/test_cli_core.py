@@ -130,8 +130,8 @@ def test_remote_on_waits_for_the_phone_and_prints_the_address(core, capsys):
     phone.pair(core.registry)
     edit("hub", enabled=True)
     r, tail = access.get_remote(), Tail()
-    assert run("remote", "status") == 0 and "separate account" in capsys.readouterr().out
-    with pytest.raises(SystemExit, match="separate account"):
+    assert run("remote", "status") == 0 and "separate user" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="separate user"):
         run("remote", "on")
     r.isolated, r._tailscale, r._spawn, r._settle = lambda: True, tail.run, tail.spawn, 0
     r.config()

@@ -11,6 +11,7 @@ import pytest
 from claude_computer_use import cli
 from claude_computer_use.hub import agents, connect, isolation, service, steps, workspace
 from claude_computer_use.security import listeners, policy
+from claude_computer_use.setup_tools import codex_home
 from fakephone import Phone
 from policyhelp import edit
 from test_cli_core import answer, core, run  # noqa: F401 - core is a fixture
@@ -89,6 +90,57 @@ def test_with_reduced_protection_agents_need_no_account(core):  # noqa: F811
     assert "account" not in missing(core) and "signin" not in missing(core)
 
 
+@pytest.fixture
+def as_owner(core):  # noqa: F811
+    """Everything is set up, and agents run as the owner."""
+    Phone().pair(core.registry)
+    edit("hub", enabled=True)
+    edit("any_folder", on=True)
+    for name, kind in (("claude", "claude"), ("codex-1", "codex")):
+        edit("agent_set", name, kind=kind, enabled=True)
+        edit("pair_set", caller="claude-code", target=name, mode="ask")
+    edit("reduced_protection", on=True)
+    return core
+
+
+def test_an_agent_that_runs_as_the_owner_has_their_sign_in_and_only_codex_needs_one(as_owner, monkeypatch, capsys):
+    assert steps.steps(as_owner)[-2:] == [{"id": "account", "done": True}, {"id": "signin", "done": False, "agents": ["codex-1"]}]
+    out = next_step(capsys)
+    assert "`ccu sign-in`" in out and "isolate" not in out
+    home, ran = codex_home("codex-1"), []
+
+    def login(argv, env, **_):
+        ran.append((argv, env["CODEX_HOME"]))
+        (home / "auth.json").write_text("{}")
+        return 0
+    monkeypatch.setattr(cli.subprocess, "call", login)
+    assert run("sign-in") == 0 and ran == [(["/bin/codex", "login"], str(home))]
+    assert missing(as_owner) == []
+    assert run("sign-in") == 0 and len(ran) == 1  # nobody is left
+    assert run("sign-in", "codex-1") == 0 and len(ran) == 2  # unless the owner names one
+
+
+def test_a_sign_in_that_did_not_work_is_said(as_owner, monkeypatch, capsys):
+    monkeypatch.setattr(cli.subprocess, "call", lambda *a, **k: 1)
+    assert run("sign-in") == 1 and "Codex is not signed in" in capsys.readouterr().out
+    assert missing(as_owner) == ["signin"]
+    with pytest.raises(SystemExit, match="claude"):  # it has the owner's own
+        run("sign-in", "claude")
+
+
+def test_with_a_separate_user_the_sign_in_is_there(as_owner):
+    apart()
+    with pytest.raises(SystemExit, match="ccu isolate --sign-in codex-1"):
+        run("sign-in", "codex-1")
+
+
+def test_a_separate_user_ends_that_agents_run_as_the_owner(as_owner, monkeypatch, capsys):
+    """Or the next update of ccu, after which the separate user has to be renewed, would quietly bring that back."""
+    isolates(monkeypatch)
+    assert run("isolate") == 0
+    assert not policy.load_policy()["hub"]["reduced_protection"]
+
+
 def test_the_app_gets_the_steps_with_everything_else(core):  # noqa: F811
     service.get_broker()
     assert cli._core("GET", "/v1/state")["steps"] == steps.steps(core)
@@ -124,7 +176,8 @@ def test_doctor_ends_with_the_one_thing_to_do_next(core, capsys, monkeypatch, tm
     edit("agent_set", "codex-1", kind="codex", enabled=True)
     edit("project_set", "site", path=str(tmp_path), enabled=True)
     edit("pair_set", caller="claude-code", target="codex-1", mode="ask")
-    assert "ccu isolate" in next_step(capsys)
+    out = next_step(capsys)
+    assert "`ccu isolate`" in out and "`ccu connect --run-as me`" in out  # both, because it is the owner's choice
     apart("0.0.1")
     out = next_step(capsys)
     assert "ccu isolate" in out and "updated" in out

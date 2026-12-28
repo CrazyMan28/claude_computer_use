@@ -343,5 +343,5 @@ def test_who_may_name_a_folder_is_told_so(b):
 
 def test_an_agent_that_can_not_start_yet_says_which_step_is_missing(b, shop):
     edit("reduced_protection", on=False)
-    with pytest.raises(HubError, match="ccu isolate"):
+    with pytest.raises(HubError, match="separate user"):
         by_claude(b, shop)
