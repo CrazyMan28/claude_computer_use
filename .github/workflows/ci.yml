@@ -257,10 +257,14 @@ jobs:
           Get-LocalUser ccu-hub, ccu-agents | Format-Table Name, Enabled
           $said = & $ccu doctor | Out-String
           Write-Host $said
-          if ($said -notmatch 'run under their own accounts') { throw 'the accounts do not count' }
-          uv run python -c "import time; from claude_computer_use import cli; assert any(cli._core('GET', '/v1/state')['hub']['running'] or time.sleep(1) for _ in range(60)), 'their program never called'"
-          if ($LASTEXITCODE) { exit 1 }
+          if ($said -notmatch 'run as a separate user') { throw 'the accounts do not count' }
+          foreach ($how in 'separate', 'old') {
+            uv run python scripts/smoke_users.py $how
+            if ($LASTEXITCODE) { exit 1 }
+          }
           & $ccu isolate --undo
+          if ($LASTEXITCODE) { exit 1 }
+          uv run python scripts/smoke_users.py me
           if ($LASTEXITCODE) { exit 1 }
           if (Get-LocalUser ccu-hub, ccu-agents -ErrorAction SilentlyContinue) { throw 'the accounts are still there' }
       - name: Server log

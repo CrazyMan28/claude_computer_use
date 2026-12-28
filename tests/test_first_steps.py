@@ -173,6 +173,15 @@ def test_a_renewal_that_fails_does_not_bring_it_back_either(as_owner, monkeypatc
     assert not policy.load_policy()["hub"]["reduced_protection"]
 
 
+def test_without_the_separate_user_agents_run_as_the_owner_only_if_they_say_so_again(as_owner, monkeypatch, capsys):
+    isolates(monkeypatch)
+    monkeypatch.setattr(isolation, "undo", lambda: (isolation.ROOT / "isolated.json").unlink(missing_ok=True))
+    assert run("isolate", "--undo") == 0 and policy.load_policy()["hub"]["reduced_protection"]  # there was none to remove
+    apart()
+    assert run("isolate", "--undo") == 0 and not policy.load_policy()["hub"]["reduced_protection"]
+    assert "ccu connect --run-as me" in capsys.readouterr().out and "account" in missing(as_owner)
+
+
 def test_grok_is_shut_out_before_the_separate_user_is_made(as_owner, monkeypatch):
     """The server that runs as the owner has the port which the one of the separate user needs."""
     did, fetch = isolates(monkeypatch), cli._fetch

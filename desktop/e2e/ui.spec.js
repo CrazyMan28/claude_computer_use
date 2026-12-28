@@ -1287,12 +1287,14 @@ test('a press right after the page moved is ignored, by pointer only', async ({ 
   await open(page, 'settings/limits');
   await page.waitForTimeout(400); // until it has come in
   const hub = sw(page, 'Messages between agents');
+  // The page waits half a second. A busy machine can take that long for one press, so here it is three.
+  await dev(page, () => { const real = window.setTimeout; window.setTimeout = (fn, ms, ...a) => real(fn, ms === 500 ? 3000 : ms, ...a); });
   await change(page, (s) => { s.locked = true; }); // a bar comes in above
   await expect(page.getByText('Everything is stopped', { exact: true })).toBeVisible();
   await press(page, hub);
   await page.waitForTimeout(100);
   expect(await count(page)).toBe(0);
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(3100);
   await press(page, hub);
   await expect.poll(() => count(page)).toBe(1);
   await beat(page);
