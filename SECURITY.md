@@ -81,8 +81,8 @@ A second phone needs the first one's signature. Lost your only phone? Run
 `ccu reset-phones` as administrator: it removes every phone and leaves ccu locked.
 
 **What this can't stop:** a program already running as you can edit ccu's own
-files. Signatures protect you from remote callers and from agents that run under
-a separate account.
+files. Signatures protect you from remote callers and from agents that run as a
+separate user. If you let agents run as you, they are such a program.
 
 ## The hub
 
@@ -98,16 +98,25 @@ Agents started through the hub are held in four ways:
 - **How long:** a time limit for each run and a limit on runs at once. Requests
   that wait for your answer take no place, and each caller can have five of them. When ccu
   goes quiet, the runner stops everything by itself.
-- **As whom:** `ccu isolate` makes two accounts with few rights. `ccu-agents` runs
+- **As whom:** you choose. With `ccu isolate` there are two accounts with few rights. `ccu-agents` runs
   agents, and can't open connections to your home network or tailnet. `ccu-hub`
   answers Grok, and can connect to nothing but this computer. Both run from a
   copy that only administrators can change, and each can read only its own token.
 
 When an agent needs your OK and no phone is paired, the answer is no, at once.
 
-**Reduced protection** lets agents run as you, without `ccu isolate`. An agent, or
-a project it works on, can then read your files and ccu's own keys. Use it only
-with agents and projects you trust. Remote access stays off while you use it.
+**Without a separate user** everything works too, if you choose that agents run as
+you. Your phone calls it "Reduced protection" and warns you in red, because it is:
+
+- An agent, or a project it works on, can read and change your files and ccu's own
+  keys. With those it could also give itself more rights. Use it only with agents
+  and projects you trust.
+- The server that Grok talks to runs as you as well. Somebody who finds a hole in it
+  could reach your files. So ccu starts it only when you let Grok in, and ends it
+  when the time is up or you shut Grok out. Your phone says so each time.
+- Everything else stays: your fingerprint, the rules, the copies and the limits.
+
+`ccu isolate` turns this off again, so an update can't quietly bring it back.
 
 ### Messages between agents
 
@@ -172,8 +181,9 @@ or 8834. ccu refuses to open its own while another one is on.
   server stops answering, on lock, and whenever you say so. ccu's clock decides,
   so a tunnel that is slow to close leads nowhere.
 - **The program on the internet decides nothing.** It checks the sign-in and
-  passes calls on. It can't approve, can't read your files, and holds one token
-  that opens a handful of routes.
+  passes calls on. It can't approve, and holds one token that opens a handful of
+  routes. Run by a separate user it can't read your files either. If you chose that
+  agents run as you, it runs as you too, and only while Grok is let in.
 - **Signing in** uses OAuth 2.1 with PKCE. Grok's page shows a code that you type
   on your phone. The phone shows which app asks, where it will be sent, and
   whether it was started from your own internet connection. That proves little: a
@@ -227,6 +237,7 @@ talk it into something. Stay and watch.
   agents' account when you sign in. ccu strips commands from it and hides links that don't
   lead to Claude's or OpenAI's own pages, but don't follow other instructions in it.
 - After an update, separate accounts count again only once you rerun `ccu isolate`.
+  Until then no agent starts, unless you chose since then that they run as you.
 - The separate accounts, Linux, a real Grok sign-in and a real phone have been
   tested with stand-ins only so far.
 
@@ -249,7 +260,8 @@ talk it into something. Stay and watch.
 ## Commands
 
 ```powershell
-ccu isolate                             # separate accounts for agents and Grok's server (Windows asks you)
+ccu connect --run-as me                 # agents and Grok's server run as you (your phone asks you)
+ccu isolate                             # or as separate accounts, which can't open your files (Windows asks you)
 ccu remote on --for 60 / ccu remote off # Grok's way in
 ccu client add grok                     # new agent, ask-for-everything, 30-day token
 ccu client add grok --preset watch      # screenshots allowed, everything else asks
@@ -274,6 +286,7 @@ Presets: `ask` (default), `watch`, `readonly`, `trusted`, `deny`.
 | `~/.ccu/tls/` | this computer's certificate and key for the phone listener |
 | `~/.ccu/policy.yaml` | clients (token hashes only), rules, kill switch |
 | `~/.ccu/remote.json` | the name of Grok's sign-in, not its tokens |
+| `%LOCALAPPDATA%\ccu\public\grants.json` | hashes of Grok's tokens, if agents run as you |
 | `C:\Program Files\ccu` (`/opt/ccu`) | with `ccu isolate`: the copy, and for each account its settings and folder |
 | `%LOCALAPPDATA%\ccu\audit.jsonl` | audit log |
 | `~/.claude/settings.json`, `~/.codex/hooks.json` | ccu's hooks, if you added them, beside a `.ccu-backup-` copy of the file as it was |

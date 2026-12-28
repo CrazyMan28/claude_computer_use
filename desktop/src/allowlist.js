@@ -22,7 +22,7 @@ const isChange = (v) => isObject(v) && OPS.has(v.op) && !('changes' in v);
 const isChanges = (v) => isObject(v) && Object.keys(v).length === 1 && Array.isArray(v.changes)
   && v.changes.length > 0 && v.changes.length <= MAX_CHANGES && v.changes.every(isChange);
 const isConnect = (v) => isObject(v) && ['codex', 'cursor', 'forge'].includes(v.name) && Object.keys(v).every((k) => k === 'name' || (k === 'on' && typeof v.on === 'boolean'));
-const isTeam = (v) => isObject(v) && Object.keys(v).length === 2 && Array.isArray(v.kinds) && v.kinds.length > 0 && v.kinds.length <= 2 && v.kinds.every((k) => ['claude', 'codex'].includes(k))
+const isTeam = (v) => isObject(v) && Object.keys(v).length === ('run_as' in v ? 3 : 2) && (!('run_as' in v) || ['me', 'separate'].includes(v.run_as)) && Array.isArray(v.kinds) && v.kinds.length > 0 && v.kinds.length <= 2 && v.kinds.every((k) => ['claude', 'codex'].includes(k))
   && typeof v.windows === 'boolean';
 const isHook = (v) => isObject(v) && Object.keys(v).length === 3 && ['claude-code', 'codex', 'cursor'].includes(v.app) && ['check', 'messages'].includes(v.hook) && typeof v.on === 'boolean';
 

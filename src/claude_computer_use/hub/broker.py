@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
-from claude_computer_use.hub import steps, workspace
+from claude_computer_use.hub import isolation, steps, workspace
 from claude_computer_use.hub.common import HubError, Unreadable, redact
 from claude_computer_use.hub.talk import WHY, Talk
 from claude_computer_use.hub.windows import Windows
@@ -192,9 +192,9 @@ class Broker:
             raise HubError("the hub is off")
         if why := files.exposed():
             raise HubError(why)
-        if not (hub["reduced_protection"] or self.isolated()):
-            raise HubError("agents need a separate account first, so that they can't reach the owner's files. `ccu isolate` "
-                           "sets it up. Run `ccu doctor` before it, which says what to tell the owner")
+        if not isolation.runs(hub, self.isolated()):
+            raise HubError("the owner has to choose first how agents run: as themselves, or as a separate user of this "
+                           "computer. Run `ccu doctor`, which says what to ask them and what to run then")
         if self._mode(caller, target) == "off":
             raise HubError(f"{caller} is not allowed to use {target}")
         return pol

@@ -121,6 +121,11 @@ def codex_home(agent: str) -> Path:
     return cfgmod.config_dir() / "agents" / agent
 
 
+def codex_signed_in(agent: str) -> bool:
+    """Whether it has a sign-in at all. Only Codex can say whether that still works, and it takes seconds."""
+    return (codex_home(agent) / "auth.json").exists()
+
+
 def _claude_with_the_skill() -> tuple[list[str], dict, Path]:
     """The owner's own Claude Code, which goes through the setup with them. It asks them before anything else it runs."""
     from claude_computer_use import cli

@@ -314,7 +314,7 @@ export function settingOf(s, key) {
 /** What the server says is still missing, of what the setup knows how to do. */
 const STEPS = ['phone', 'agent', 'account', 'signin'];
 export const missing = (s) => STEPS.filter((id) => s.steps.some((x) => x.id === id && x.done === false));
-/** The agents that still have to sign in under their own account. */
+/** The agents that still have to sign in: all of them as a separate user, and each Codex when they run as the owner. */
 export const toSignIn = (s) => (s.steps.find((x) => x.id === 'signin')?.agents || []).filter((a) => typeof a === 'string');
 
 const ADDS = { claude: 'claude', codex: 'codex', forge_app: 'forge' }; // what Setup calls it -> the kind of agent it can be

@@ -97,7 +97,7 @@ test('a Codex that runs as the owner signs in on its own too, and Claude Code ha
   await page.locator('#mine-codex-1').click();
   await button(sheet(page), 'Sign in').click();
   await expect(sheet(page)).not.toContainText('Needs you to sign in');
-  expect(await dev(page, () => ccuDev.calls.filter((c) => c.method === 'POST').map((c) => c.path))).toEqual(['/v1/setup/signin_codex%3Acodex-1']);
+  expect((await posts(page)).map(([p]) => p)).toEqual(['/v1/setup/signin_codex%3Acodex-1']);
   await open(page, 'agents/claude-code', 'on');
   await expect(main(page)).not.toContainText('Needs you to sign in');
 });

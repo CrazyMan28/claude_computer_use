@@ -6,6 +6,7 @@ import asyncio
 import subprocess
 import sys
 import threading
+from typing import Optional
 
 from fastapi import APIRouter, Request
 
@@ -13,7 +14,7 @@ from claude_computer_use import config as cfgmod
 from claude_computer_use import worker
 from claude_computer_use.hub import service
 from claude_computer_use.hub.contain import Contained, clean_env
-from claude_computer_use.hub.remote import Remote
+from claude_computer_use.hub.remote import PUBLIC_PORT, Remote
 from claude_computer_use.hub.screen import CONTROL, LOOK, Screen, Window
 from claude_computer_use.security import api, listeners
 from claude_computer_use.security.core import CoreError, get_core
@@ -186,6 +187,37 @@ async def _run(tool: str, args: dict, guard) -> dict:
     return {"content": [c.model_dump(mode="json", exclude_none=True) for c in got]}
 
 
+# ------------------------------------------------------------------ the public server, without a separate user
+
+class PublicServer:
+    """What Grok talks to, as a process of its own that is only there while Grok is let in."""
+
+    def __init__(self, port: Optional[int] = None, listen: int = PUBLIC_PORT) -> None:
+        self._port, self._listen = port, listen
+        self._p: Contained | None = None
+
+    def alive(self) -> bool:
+        return self._p is not None and self._p.proc.poll() is None
+
+    def start(self) -> None:
+        from claude_computer_use.cli import _port_free
+
+        if self.alive():
+            return
+        self.stop()
+        if not _port_free(self._listen):  # the tunnel would lead to whoever has it
+            raise CoreError(f"Port {self._listen} is in use, so Grok can't be let in. If agents had a separate user before, "
+                            "run ccu isolate again, or ccu isolate --undo")
+        self._p = service.part([sys.executable, "-m", "claude_computer_use.hub.public_main"], {
+            "port": self._port or int(cfgmod.load_config()["port"]), "token": cfgmod.role_token("hub"),
+            "data": str(cfgmod.data_dir() / "public"), "listen": self._listen})
+
+    def stop(self) -> None:
+        p, self._p = self._p, None
+        if p:
+            p.kill()
+
+
 # ------------------------------------------------------------------ one of each
 
 def get_remote() -> Remote:
@@ -194,6 +226,7 @@ def get_remote() -> Remote:
     if _remote is None or _remote.core is not core:
         _remote = Remote(core, lambda: service.isolated(), _tailscale, _spawn,
                          later=lambda fn: threading.Thread(target=fn, daemon=True).start())
+        _remote.server = PublicServer()
         _remote.screen = Screen(_remote, _run, foreground, _window_at, _here, _window_of, _bounds, Banner(), service.release_input,
                                 can_control=sys.platform == "win32")
         core.state_parts["remote"] = lambda: get_remote().state()

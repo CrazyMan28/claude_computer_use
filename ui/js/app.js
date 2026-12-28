@@ -71,7 +71,7 @@ function start(root, ccu) {
     },
     deny: (r) => s.ask(`deny:${r.id}`, 'POST', `/v1/requests/${enc(r.id)}/deny`),
     stopRun: (id) => s.ask(`stop:${id}`, 'POST', `/v1/runs/${enc(id)}/stop`),
-    /** Has the owner's agents get an account of their own, or one of them sign in there. Windows asks for it itself. */
+    /** Makes a separate user for the owner's agents, or has one of them sign in there. Windows asks for it itself. */
     async isolate(agent) {
       c.set({ isolating: agent || true });
       const r = await s.call('POST', '/host/isolate', agent ? { agent } : {});

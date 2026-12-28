@@ -344,10 +344,20 @@ def install_owner(app) -> None:
 
 # ------------------------------------------------------------------ the runner process
 
-class RunnerProcess:
-    """Keeps the runner alive while agents may run under this account.
+def part(argv: list[str], settings: dict) -> Contained:
+    """Starts a part of ccu as a process of its own. It reads its settings from stdin, and ends when that closes."""
+    data = cfgmod.data_dir()
+    data.mkdir(parents=True, exist_ok=True)
+    p = Contained(argv, cwd=data, env=clean_env(), stderr=subprocess.DEVNULL)
+    p.stdin.write(json.dumps(settings) + "\n")
+    p.stdin.flush()
+    return p
 
-    With separate accounts set up, a service runs it instead."""
+
+class RunnerProcess:
+    """Keeps the runner alive while agents run as the owner.
+
+    With a separate user, a service runs it instead."""
 
     def __init__(self, broker: Broker, port: int, argv: Optional[list[str]] = None) -> None:
         self.broker, self.port = broker, port
@@ -375,13 +385,9 @@ class RunnerProcess:
         if not self.wanted():
             self.close()
         elif self._proc is None and time.time() >= self.retry_at:
-            data = cfgmod.data_dir()
-            data.mkdir(parents=True, exist_ok=True)
-            self._proc = Contained(self._argv, cwd=data, env=clean_env(), stderr=subprocess.DEVNULL)
-            self._proc.stdin.write(json.dumps({
-                "port": self.port, "token": cfgmod.role_token("runner"), "runs": str(data / "runs"),
-                "homes": str(cfgmod.config_dir() / "agents")}) + "\n")
-            self._proc.stdin.flush()
+            self._proc = part(self._argv, {"port": self.port, "token": cfgmod.role_token("runner"),
+                                           "runs": str(cfgmod.data_dir() / "runs"),
+                                           "homes": str(cfgmod.config_dir() / "agents")})
 
     def wait(self, timeout: float) -> None:
         if self._proc:

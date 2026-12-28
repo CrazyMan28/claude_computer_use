@@ -362,8 +362,9 @@ def _hub(old: dict, new: dict) -> list[str]:
     if new.get("enabled") and not old.get("enabled"):
         out.append("Turn on messages between agents, following your rules under Permissions")
     if new.get("reduced_protection") and not old.get("reduced_protection"):
-        out.append("Reduced protection: let agents run under your own account, where they could read "
-                   "your files and ccu's own settings")
+        # Every phone app warns in red about a line that begins like this.
+        out.append("Reduced protection: agents run as you, and so does the part of ccu that Grok bot talks to. "
+                   "They could read your files and ccu's own settings")
     if new.get("any_folder") and not old.get("any_folder"):
         free = any(mode == ALLOW and (new["agents"].get(pair.partition(">")[2]) or {}).get("kind") != "forge"
                    for pair, mode in new["pairs"].items())

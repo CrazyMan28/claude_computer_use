@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable, Optional
 
-from claude_computer_use.hub import connect, hooks, steps
+from claude_computer_use.hub import connect, hooks, service, steps
 from claude_computer_use.security import policy
 from claude_computer_use.security.changes import LOCAL_CLIENT, WINDOWS
 from claude_computer_use.security.core import Core, CoreError
@@ -26,6 +26,16 @@ def _chosen(kinds, rule, windows, check) -> list[str]:
     if rule not in (None, "ask", "allow") or not isinstance(windows, bool) or not isinstance(check, bool):
         raise CoreError("messages is ask or allow, and windows and check are on or off")
     return list(dict.fromkeys(kinds))
+
+
+def _run_as(who: Optional[str]) -> list[dict]:
+    """How agents run, if the owner chose it now: as them, or as a separate user, which only ``ccu isolate`` can make."""
+    if who not in (None, "me", "separate"):
+        raise CoreError("run_as is me or separate")
+    if who == "me" and service.isolated():
+        raise CoreError("agents have a separate user already. If they should run as you instead, run `ccu isolate --undo` first")
+    now = policy.load_policy()["hub"]["reduced_protection"]
+    return [] if who is None or now == (who == "me") else [{"op": "reduced_protection", "on": who == "me"}]
 
 
 def _rules(kinds: list[str], joined: list[str], rule: Optional[str], windows: bool, check: bool) -> list[dict]:
@@ -58,6 +68,8 @@ def _stricter(ops: list[dict]) -> list[str]:
         out.append("Messages between these agents ask you first from now on")
     if any(o["op"] == "any_folder" and not o["on"] for o in ops):
         out.append("Agents don't pick the folder themselves any more: they get only the folders on your list")
+    if any(o["op"] == "reduced_protection" and not o["on"] for o in ops):
+        out.append("Agents don't run as you any more. They can start again once they have a separate user")
     does = {"change": "changes files", "run": "runs commands"}
     return out + [f"In windows you open, {hooks.APPS[o['app']]} asks you before it {' or '.join(does[k] for k in does if k in o)}"
                   for o in ops if o["op"] == "window_rules"]
@@ -76,9 +88,10 @@ def afterwards(kinds: list[str], windows: bool, check: bool) -> list[str]:
     return out
 
 
-def ask(core: Core, actor: str, kinds, folder=None, rule=None, windows=False, check=False) -> dict:
+def ask(core: Core, actor: str, kinds, folder=None, rule=None, windows=False, check=False, run_as=None) -> dict:
     """``rule`` is how messages go: ask or allow. Without it a rule that exists stays, and a new one asks. Without
-    a ``folder`` the agent that starts another one picks it. Grok can't, because it comes in from the internet."""
+    a ``folder`` the agent that starts another one picks it. Grok can't, because it comes in from the internet.
+    ``run_as`` is me or separate. Without it that stays as it is."""
     global _asked
     kinds = _chosen(kinds, rule, windows, check)
     started = [k for k in kinds if k in STARTED]
@@ -90,6 +103,7 @@ def ask(core: Core, actor: str, kinds, folder=None, rule=None, windows=False, ch
     ops += _rules(kinds, joined, rule, windows, check)
     if windows and not policy.load_policy()["hub"]["enabled"] and not started:
         ops.insert(0, {"op": "hub", "enabled": True})
+    ops += _run_as(run_as)
 
     edits: list[tuple[Path, Callable[[], None]]] = []
     files, notes, fresh = [], [], [k for k in kinds if k in CONNECTED and not connect.connected(k)]
