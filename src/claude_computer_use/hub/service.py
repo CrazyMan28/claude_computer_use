@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import Field
 
 from claude_computer_use import config as cfgmod
-from claude_computer_use.hub import connect, forge, hooks, steps
+from claude_computer_use.hub import connect, forge, hooks, isolation, steps
 from claude_computer_use.hub.broker import Broker, HubError
 from claude_computer_use.hub.contain import Contained, clean_env
 from claude_computer_use.hub.workspace import WorkspaceError, make_bundle
@@ -43,8 +43,6 @@ def release_input() -> None:
 
 
 def isolated() -> bool:
-    from claude_computer_use.hub import isolation
-
     return isolation.isolated()
 
 
@@ -68,8 +66,9 @@ def get_broker() -> Broker:
 def hub_state(core: Core) -> dict:
     hub = policy.load_policy()["hub"]
     agents = {n: {**a, "can": CAN.get(a.get("kind"), [])} for n, a in hub["agents"].items()}
-    return {**hub, "agents": agents, "isolated": isolated(), "running": time.time() - _seen["runner"] < 20,
-            "problem": files.exposed()}
+    apart = isolated()
+    return {**hub, "agents": agents, "isolated": apart, "renew": isolation.made() and not apart,
+            "running": time.time() - _seen["runner"] < 20, "problem": files.exposed()}
 
 
 _seen = {"runner": 0.0}
@@ -244,9 +243,18 @@ def owner_routes() -> APIRouter:
 def runner_routes() -> APIRouter:
     r = APIRouter(prefix="/runner/v1")
 
+    def other(body: dict) -> bool:
+        """The service of a separate user goes on after an update, or after a setup that failed. Only one runner may
+        have the agents: ours while they run as the owner, and otherwise the service."""
+        return (body.get("own") is True) == isolated()
+
     @r.post("/poll")
     async def poll(request: Request):
         body = await api.json_body(request)
+        if other(body):
+            await asyncio.sleep(1)
+            alive = body.get("alive")
+            return {"commands": [{"cmd": "stop", "run": x} for x in (alive if isinstance(alive, list) else [])], "n": 0}
         b, _seen["runner"] = get_broker(), time.time()
         b.tick()
         commands = b.poll(body.get("alive") or [])
@@ -265,8 +273,10 @@ def runner_routes() -> APIRouter:
 
     @r.post("/events")
     async def events(request: Request):
-        got = (await api.json_body(request)).get("events")
-        get_broker().events(got if isinstance(got, list) else [])
+        body = await api.json_body(request)
+        got = body.get("events")
+        if not other(body):
+            get_broker().events(got if isinstance(got, list) else [])
         return {}
 
     @r.get("/bundle/{run}")
@@ -372,9 +382,8 @@ class RunnerProcess:
 
     def wanted(self) -> bool:
         pol = policy.load_policy()
-        hub = pol["hub"]
-        return bool(hub["enabled"] and hub["reduced_protection"] and not pol.get("kill_switch")
-                    and not isolated())
+        return bool(pol["hub"]["enabled"] and not pol.get("kill_switch") and not isolated()
+                    and isolation.runs(pol["hub"], False))
 
     def check(self) -> None:
         """Call about once a second."""

@@ -158,7 +158,7 @@ Code window that sits idle can be woken again once it has finished its next turn
   "phones": [{"id": "dev_x", "name": "Pixel", "added": 1790000000.0, "mark": "1a2b3c4d"}],
   "connect": [{"name": "codex", "label": "Codex", "found": true, "connected": false, "pending": false}],
   "hub": {
-    "enabled": true, "reduced_protection": false, "any_folder": false, "isolated": false, "running": true, "problem": null,
+    "enabled": true, "reduced_protection": false, "any_folder": false, "isolated": false, "renew": false, "running": true, "problem": null,
     "agents": {"claude": {"kind": "claude", "label": "Claude Code", "enabled": true, "can": ["Edit files in its own copy", "..."]},
                "codex-1": {"kind": "codex", "label": "Codex (work)", "enabled": false, "can": []}},
     "projects": {"music-app": {"path": "C:\\code\\music-app", "tests": ["npm test"], "enabled": true}},
@@ -233,7 +233,8 @@ for tools `default`), `client_remove {name}` (and what it could start), `hub {en
 `pair_set {caller, target, mode: off, ask or allow}`, `limits {runs?, minutes?, messages?}`,
 `talk_set {sender, receiver, mode: off, ask or allow}`, `window_rules {app, read?, change?, run?}` (allow, ask or deny),
 `reduced_protection {on}` (agents run as the owner, and so does the server that Grok talks to, which ccu then starts only while
-Grok is let in; `hub.isolated` says that a separate user runs them instead, and wins), `any_folder {on}` (a program on this computer that starts an agent names the folder by its path; one that
+Grok is let in; `hub.isolated` says that a separate user runs them instead, and wins, and `hub.renew` that there is one which
+has to be renewed after an update: until then nothing runs, also with `reduced_protection`), `any_folder {on}` (a program on this computer that starts an agent names the folder by its path; one that
 comes from outside, like Grok, only gets the owner's `projects`, and so does Forge, which works in the real folder). With
 `any_folder` a project that is off keeps agents out of every working copy of its repository, so taking it from the list or
 giving it another path needs approval then. The server decides what needs approval; the UI never guesses.

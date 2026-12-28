@@ -193,7 +193,8 @@ class Broker:
         if why := files.exposed():
             raise HubError(why)
         if not isolation.runs(hub, self.isolated()):
-            raise HubError("the owner has to choose first how agents run: as themselves, or as a separate user of this "
+            raise HubError(isolation.problem() if isolation.made() else
+                           "the owner has to choose first how agents run: as themselves, or as a separate user of this "
                            "computer. Run `ccu doctor`, which says what to ask them and what to run then")
         if self._mode(caller, target) == "off":
             raise HubError(f"{caller} is not allowed to use {target}")

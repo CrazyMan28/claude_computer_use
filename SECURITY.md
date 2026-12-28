@@ -237,7 +237,8 @@ talk it into something. Stay and watch.
   agents' account when you sign in. ccu strips commands from it and hides links that don't
   lead to Claude's or OpenAI's own pages, but don't follow other instructions in it.
 - After an update, separate accounts count again only once you rerun `ccu isolate`.
-  Until then no agent starts, unless you chose since then that they run as you.
+  Until then no agent starts. They never run as you instead, unless you remove the
+  separate user with `ccu isolate --undo` and choose that.
 - The separate accounts, Linux, a real Grok sign-in and a real phone have been
   tested with stand-ins only so far.
 

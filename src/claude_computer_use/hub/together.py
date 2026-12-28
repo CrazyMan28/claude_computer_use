@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable, Optional
 
-from claude_computer_use.hub import connect, hooks, service, steps
+from claude_computer_use.hub import connect, hooks, isolation, steps
 from claude_computer_use.security import policy
 from claude_computer_use.security.changes import LOCAL_CLIENT, WINDOWS
 from claude_computer_use.security.core import Core, CoreError
@@ -32,7 +32,7 @@ def _run_as(who: Optional[str]) -> list[dict]:
     """How agents run, if the owner chose it now: as them, or as a separate user, which only ``ccu isolate`` can make."""
     if who not in (None, "me", "separate"):
         raise CoreError("run_as is me or separate")
-    if who == "me" and service.isolated():
+    if who == "me" and isolation.made():
         raise CoreError("agents have a separate user already. If they should run as you instead, run `ccu isolate --undo` first")
     now = policy.load_policy()["hub"]["reduced_protection"]
     return [] if who is None or now == (who == "me") else [{"op": "reduced_protection", "on": who == "me"}]

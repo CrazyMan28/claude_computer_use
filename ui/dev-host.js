@@ -136,8 +136,8 @@
   const steps = () => {
     const h = state.hub, on = h ? Object.keys(h.agents).filter((n) => h.agents[n].enabled && h.agents[n].kind !== 'forge') : [], todo = [...new Set(on.map((n) => (h.agents[n].kind === 'claude' ? 'claude' : n)))].filter((n) => !dev.signedIn.includes(n));
     const may = Object.entries(h?.pairs || {}).some(([k, m]) => m !== 'off' && h.agents[k.split('>')[1]]?.enabled), talks = Object.values(h?.talk || {}).some((m) => m !== 'off');
-    const agent = Boolean(h?.enabled) && ((may && (h.any_folder || Object.values(h.projects).some((x) => x.enabled))) || talks), ran = Boolean(h?.isolated || h?.reduced_protection || (talks && !on.length));
-    const left = h?.isolated ? todo : h?.reduced_protection ? todo.filter((n) => n !== 'claude') : []; // Claude Code has the owner's sign-in then
+    const agent = Boolean(h?.enabled) && ((may && (h.any_folder || Object.values(h.projects).some((x) => x.enabled))) || talks), own = Boolean(h?.reduced_protection && !h.renew), ran = Boolean(h?.isolated || own || (talks && !on.length));
+    const left = h?.isolated ? todo : own ? todo.filter((n) => n !== 'claude') : []; // Claude Code has the owner's sign-in then
     return [{ id: 'phone', done: state.phones.length > 0 }, { id: 'agent', done: agent }, { id: 'account', done: ran }, { id: 'signin', done: !left.length, agents: left }];
   };
   const listeners = [], outcomes = {}, apply = {};
@@ -184,7 +184,7 @@
     client_rules: () => { const [t, m] = first(o.tiers), [x, d] = first(o.tools); return t ? `Let ${app(o.name)} ${does[t]}${mode(m)}` : x ? `Let ${app(o.name)} use the tool ${x}${mode(d)}` : `Let ${app(o.name)} use ccu again`; },
     window_rules: () => { const { op: _op, app: a, ...rules } = o, [what, m] = first(rules); return `Let your ${app(a)} windows ${does2[what]}${mode(m)}`; },
     limits: () => (o.runs ? `Let ${o.runs} agents work at the same time` : o.minutes ? `Let each agent work for ${o.minutes} minutes` : `Let each agent send ${o.messages} messages, and let each of your windows take ${o.messages} before you type in it again`),
-    agent_set: () => `Turn on the agent ${o.label ? `${o.label} [${o.name}]` : labelled(o.name)}`, project_set: () => `Let agents work in ${o.name}: ${o.path || state.hub.projects[o.name]?.path}`, project_remove: () => `Let agents work on copies of ${state.hub.projects[o.name]?.path} again`, reduced_protection: () => "Reduced protection: agents run as you, and so does the part of ccu that Grok bot talks to. They could read your files and ccu's own settings", any_folder: () => 'Let agents on this computer pick the folder when they start another agent: it works on a copy of any of your Git projects',
+    agent_set: () => `Turn on the agent ${o.label ? `${o.label} [${o.name}]` : labelled(o.name)}`, project_set: () => `Let agents work in ${o.name}: ${o.path || state.hub.projects[o.name]?.path}`, project_remove: () => `Let agents work on copies of ${state.hub.projects[o.name]?.path} again`, reduced_protection: () => "Reduced protection: agents run as you, and so does the part of ccu that Grok bot talks to. They could read and change your files and ccu's own settings", any_folder: () => 'Let agents on this computer pick the folder when they start another agent: it works on a copy of any of your Git projects',
   }[o.op]());
   let serial = 0;
   const asked = (ops, how) => ask('change', ops.length === 1 ? ops[0].op : `${ops.length} changes`, how, { changes: ops, ...(ops.length === 1 && { op: ops[0].op }), message: ops.map(sentence).join('\n'), limits: { changes: ops.length } });
@@ -233,7 +233,7 @@
   async function isolates({ agent }) {
     if (dev.slowIsolate) await new Promise((r) => { dev.isolated = r; });
     if (dev.isolateError) return { status: 500, body: { error: dev.isolateError } };
-    if (agent) dev.signedIn.push(agent); else state.hub.isolated = true;
+    if (agent) dev.signedIn.push(agent); else Object.assign(state.hub, { isolated: true, renew: false });
     return done();
   }
 

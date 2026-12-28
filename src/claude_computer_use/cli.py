@@ -763,7 +763,7 @@ def _as_owner() -> bool:
 def _was_isolated() -> bool:
     from claude_computer_use.hub import isolation
 
-    return (isolation.ROOT / "isolated.json").exists()
+    return isolation.made()
 
 
 def _has_codex() -> bool:
@@ -991,13 +991,16 @@ def cmd_remote(args) -> int:
         _ask_core("POST", "/v1/remote/disconnect")
         print("Grok is signed out and has to sign in again.")
         return 0
+    before = _ask_core("GET", "/v1/state")["remote"]["problem"]
     if not _settle(_ask_core("POST", "/v1/remote", {"on": True, "minutes": args.minutes})):
         return 1
-    for _ in range(20):  # the tunnel opens just after the approval
+    for _ in range(60):  # the server and then the tunnel start just after the approval
         r = _ask_core("GET", "/v1/state")["remote"]
         if r["on"]:
             print(f"On for {args.minutes} minutes. In Grok, add this MCP server: {r['url']}")
             return 0
+        if r["problem"] and r["problem"] != before:
+            break
         time.sleep(POLL_SECONDS)
     raise SystemExit(f"ccu: it did not open. {r['problem'] or ''}".strip())
 
@@ -1070,14 +1073,16 @@ def _isolate(args) -> int:
     if args.sign_in and args.sign_in != "claude" and args.sign_in not in agents:
         raise SystemExit(f"ccu: no agent named {args.sign_in}. You have: {', '.join(agents) or 'none yet'}")
     print("Setting up the separate accounts. This copies ccu, so it can take a few minutes…", flush=True)
+    try:
+        _ask_core("POST", "/v1/remote", {"on": False})  # the server that runs as the owner has the port that ccu-hub needs
+    except SystemExit:
+        pass  # then Grok isn't in either
+    if isolation.made():  # before the first step, because one that fails leaves nothing that says there was one
+        _never_as_owner()
     passwords = isolation.isolate(int(cfgmod.load_config()["port"]), copy=not args.sign_in or not isolation.python().exists())
     _ok("ccu-hub answers the internet and can't reach your files or network")
     _ok("ccu-agents runs the agents and can't reach your files or home network")
-    if _as_owner():  # or the next update, after which this has to be renewed, would quietly bring that back
-        try:
-            _change("reduced_protection", on=False)
-        except SystemExit as exc:
-            _info(f"{exc}. Then switch off \"Run agents as me\" in ccu's Settings, under Protection")
+    _never_as_owner()
     todo = [args.sign_in] if args.sign_in else [
         n for n in isolation.accounts({n: a for n, a in all_agents.items() if a.get("enabled")})
         if n not in isolation.signed_in()]
@@ -1103,12 +1108,20 @@ def _isolate(args) -> int:
     return 1 if failed else 0
 
 
+def _never_as_owner() -> None:
+    """With a separate user the owner's earlier choice is over. Undoing the separate user must not bring it back."""
+    if _as_owner():
+        try:
+            _change("reduced_protection", on=False)
+        except SystemExit as exc:
+            _info(f"{exc}. Then switch off \"Run agents as me\" in ccu's Settings, under Protection")
+
+
 def cmd_sign_in(args) -> int:
     """Each Codex that ccu starts has a sign-in of its own. When agents run as the owner, the browser is all it takes."""
     from claude_computer_use.hub import agents
-    from claude_computer_use.hub.contain import clean_env
     from claude_computer_use.security import policy
-    from claude_computer_use.setup_tools import codex_home, codex_signed_in
+    from claude_computer_use.setup_tools import codex_home, codex_signed_in, with_screen
 
     if _apart():
         raise SystemExit(f"ccu: agents have a separate user, so run: ccu isolate{f' --sign-in {args.agent}' if args.agent else ''}")
@@ -1122,7 +1135,7 @@ def cmd_sign_in(args) -> int:
     for n in todo:
         name = mine[n].get("label") or n
         print(f"{name}: your browser opens now. Sign in there.", flush=True)
-        code = subprocess.call([*exe, "login"], env=clean_env(agents.Codex.env(codex_home(n))), stdin=subprocess.DEVNULL)
+        code = subprocess.call([*exe, "login"], env=with_screen(agents.Codex.env(codex_home(n))), stdin=subprocess.DEVNULL)
         if code == 0 and codex_signed_in(n):
             _ok(f"{name} is signed in")
         else:
@@ -1195,7 +1208,9 @@ def cmd_connect(args) -> int:
                   "what it shows into Forge. It has a key, so it is shown only there.")
         except (OSError, TypeError):  # the app isn't installed, or there is no screen
             print("Forge: open the ccu app at Agents, Forge, and press Connect. It shows what to paste into Forge.")
-    if grok and not _apart() and not _as_owner():
+    if grok and not _apart() and _was_isolated():
+        print("Grok bot: ccu was updated, so the separate user needs renewing first. Run `ccu isolate`, then `ccu connect grok`.")
+    elif grok and not _apart() and not _as_owner():
         print("Grok bot: first the owner chooses how agents and the part that Grok talks to run. As them: `ccu connect --run-as me`. "
               f"As a separate {USER}: `ccu isolate`. Then `ccu connect grok`.")
     elif grok:
@@ -1211,7 +1226,7 @@ def cmd_connect(args) -> int:
 
 def _run_as(who: str) -> int:
     """Only this choice, for whoever changes their mind."""
-    if who == "me" and _apart():
+    if who == "me" and _was_isolated():
         raise SystemExit("ccu: agents have a separate user already. If they should run as you instead, run `ccu isolate --undo` first")
     if not _change("reduced_protection", on=who == "me"):
         return 1

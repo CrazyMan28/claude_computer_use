@@ -28,7 +28,7 @@ def steps(core: Core) -> list[dict]:
     if apart:
         todo = [n for n in isolation.accounts(on) if n not in isolation.signed_in()]
     else:  # Claude Code has the owner's sign-in then. Each Codex keeps its own, so there can be more than one
-        todo = [n for n, a in on.items() if hub["reduced_protection"] and a.get("kind") == "codex" and not codex_signed_in(n)]
+        todo = [n for n, a in on.items() if isolation.runs(hub, apart) and a.get("kind") == "codex" and not codex_signed_in(n)]
     return [
         {"id": "phone", "done": bool(core.registry.list())},
         {"id": "agent", "done": bool(hub["enabled"] and ((may and folder) or talks))},

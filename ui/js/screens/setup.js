@@ -43,8 +43,8 @@ const phone = (c) => step('phone', 'Pair your phone', 'It says yes or no to your
 
 const OFFER = [['codex', 'Codex'], ['claude', 'Another Claude Code']];
 const RUNS = { me: 'The simplest. They could read and change your files.', separate: `They can't open your files. ${WINDOWS ? 'Windows' : 'Your computer'} asks you once, and you sign in to each of them again.` };
-/** Nobody is asked who has a separate user already. */
-const runAs = (c) => (c.st.hub?.isolated ? undefined : c.ui.runAs || 'me');
+/** Nobody is asked who has a separate user already, also when an update of ccu means that it has to be renewed. */
+const runAs = (c) => (c.st.hub?.isolated || c.st.hub?.renew ? undefined : c.ui.runAs || 'me');
 function team(c) {
   const items = c.s.setup?.items, there = (k) => items?.find((i) => i.id === k)?.found, picked = c.ui.picked || { codex: there('codex') !== false, claude: there('codex') === false };
   const as = runAs(c), kinds = OFFER.map(([k]) => k).filter((k) => picked[k] && there(k) !== false);
@@ -66,6 +66,7 @@ function asMe(c) {
 }
 function account(c) {
   const more = [isolating(c) && h('p', { class: 'wn', key: 'at' }, 'Working on it. This takes a few minutes, and then a window opens to sign in.'), said(c, 'reduced'), isolateProblem(c)];
+  if (c.st.hub?.renew) return step('account', `Renew the ${SEPARATE}`, `ccu was updated, so your agents wait for this. ${WINDOWS ? 'Windows' : 'Your computer'} asks you once, and it takes a few minutes.`, h('div', { class: 'fin' }, isolateButton(c, 'Renew it')), more, h('p', { class: 'ab', key: 'undo' }, 'To run agents as you instead, first type this in a terminal: ccu isolate --undo'));
   if (c.ui.runAs === 'separate') return step('account', `Set up the ${SEPARATE}`, `${WINDOWS ? 'Windows' : 'Your computer'} asks you once. This takes a few minutes, and then a window opens to sign in.`, h('div', { class: 'fin' }, isolateButton(c), asMe(c)), more);
   return step('account', 'How should agents run?', 'Everything in ccu works either way, and you can change it later.',
     h('div', { class: 'rows', key: 'how' }, row({ key: 'me', title: 'As you', sub: RUNS.me }, asMe(c)), row({ key: 'separate', title: `As a ${SEPARATE}`, sub: RUNS.separate }, isolateButton(c))), more);

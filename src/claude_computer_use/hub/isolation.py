@@ -66,9 +66,15 @@ def _look() -> Optional[str]:
     return None if version == __version__ else "ccu was updated. Run ccu isolate again"
 
 
+def made() -> bool:
+    """Whether there is a separate user, also one that doesn't count until it is renewed."""
+    return (ROOT / "isolated.json").exists()
+
+
 def runs(hub: dict, apart: bool) -> bool:
-    """Whether agents and Grok's server may run at all: as a separate user, or as the owner, who said so on the phone."""
-    return apart or bool(hub["reduced_protection"])
+    """Whether agents and Grok's server may run at all: as a separate user, or as the owner, who said so on the phone.
+    A separate user that has to be renewed never means the owner instead: its services are still there, too."""
+    return apart or (bool(hub["reduced_protection"]) and not made())
 
 
 def isolated() -> bool:

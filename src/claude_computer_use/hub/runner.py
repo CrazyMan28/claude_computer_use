@@ -227,8 +227,9 @@ class Runner:
 class HttpLink:
     """Core's runner API on loopback."""
 
-    def __init__(self, port: int, token: str) -> None:
+    def __init__(self, port: int, token: str, own: bool = False) -> None:
         self._port, self._token, self._got = port, token, 0
+        self._own = own  # started by core, as the owner, and not the service of a separate user
         self.mcp = f"http://127.0.0.1:{port}/mcp"  # where a run that may message sends its messages
 
     def _call(self, path: str, body: dict | None, timeout: float) -> bytes:
@@ -244,12 +245,12 @@ class HttpLink:
         raise ConnectionError(f"core answered {status}")
 
     def poll(self, alive: list[str]) -> list[dict]:
-        r = json.loads(self._call("/poll", {"alive": alive, "got": self._got}, 10))
+        r = json.loads(self._call("/poll", {"alive": alive, "got": self._got, "own": self._own}, 10))
         self._got = r["n"]
         return r["commands"]
 
     def events(self, events: list[dict]) -> None:
-        self._call("/events", {"events": events}, 30)
+        self._call("/events", {"events": events, "own": self._own}, 30)
 
     def bundle(self, run: str) -> bytes:
         return self._call(f"/bundle/{run}", None, 330)
@@ -259,7 +260,7 @@ def main() -> None:
     """Settings arrive on stdin, or in the file a service names, so the token is never on a command line."""
     service = sys.argv[1:2] == ["--settings"]
     cfg = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8") if service else sys.stdin.readline())
-    runner = Runner(HttpLink(int(cfg["port"]), cfg["token"]), Path(cfg["runs"]), Path(cfg["homes"]))
+    runner = Runner(HttpLink(int(cfg["port"]), cfg["token"], own=not service), Path(cfg["runs"]), Path(cfg["homes"]))
 
     def parent_gone() -> None:
         sys.stdin.read()

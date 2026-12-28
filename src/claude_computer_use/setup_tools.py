@@ -72,14 +72,18 @@ def _run(argv: list[str], env: Optional[dict] = None) -> Optional[str]:
     return (r.stdout or r.stderr) if r.returncode == 0 else None
 
 
+def with_screen(env: dict[str, str]) -> dict[str, str]:
+    """What a program that opens the owner's browser gets to know. On Linux that includes where the screen is."""
+    return clean_env({**{k: v for k, v in os.environ.items() if k in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}, **env})
+
+
 def _open(argv: list[str], env: dict, cwd: Optional[Path] = None) -> subprocess.Popen:
     """In its own window, because installs and sign-ins talk to the owner."""
     if WIN:
         return subprocess.Popen(argv, env=clean_env(env), cwd=cwd, creationflags=subprocess.CREATE_NEW_CONSOLE)
     term = next((t for t in ("x-terminal-emulator", "gnome-terminal", "konsole", "xterm") if shutil.which(t)), None)
     lead = {"gnome-terminal": ["--wait", "--"]}.get(term or "", ["-e"])
-    keep = {k: v for k, v in os.environ.items() if k in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}
-    return subprocess.Popen([term, *lead, *argv] if term else argv, env=clean_env({**keep, **env}), cwd=cwd)
+    return subprocess.Popen([term, *lead, *argv] if term else argv, env=with_screen(env), cwd=cwd)
 
 
 def _which(name: str) -> Optional[str]:

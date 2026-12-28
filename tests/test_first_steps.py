@@ -122,7 +122,7 @@ def test_an_agent_that_runs_as_the_owner_has_their_sign_in_and_only_codex_needs_
 
 def test_a_sign_in_that_did_not_work_is_said(as_owner, monkeypatch, capsys):
     monkeypatch.setattr(cli.subprocess, "call", lambda *a, **k: 1)
-    assert run("sign-in") == 1 and "Codex is not signed in" in capsys.readouterr().out
+    assert run("sign-in") == 1 and "codex-1 is not signed in" in capsys.readouterr().out
     assert missing(as_owner) == ["signin"]
     with pytest.raises(SystemExit, match="claude"):  # it has the owner's own
         run("sign-in", "claude")
