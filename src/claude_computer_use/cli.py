@@ -1065,6 +1065,8 @@ def _isolate(args) -> int:
     if not cfgmod.config_file().exists():
         raise SystemExit("ccu: no ccu setup found for this account. Open the administrator terminal as yourself")
     if args.undo:
+        if isolation.made():
+            _never_as_owner()
         isolation.undo()
         print("The separate user is gone. If agents should run as you from now on: ccu connect --run-as me")
         return 0
