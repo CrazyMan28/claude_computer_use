@@ -136,7 +136,7 @@ class ApprovalRequestTest {
     }
 
     @Test fun `reduced protection warns, alone or among other changes`() {
-        val line = "Reduced protection: agents run as you, and so does the part of ccu that Grok bot talks to. They could read your files and ccu's own settings"
+        val line = "Reduced protection: agents run as you, and so does the part of ccu that Grok bot talks to. They could read and change your files and ccu's own settings"
         assertEquals(listOf(Warning.REDUCED), change(line, "reduced_protection"))
         assertEquals(listOf(Warning.REDUCED), change("Something said another way", "reduced_protection"))
         assertEquals(listOf(Warning.REDUCED, Warning.WITHOUT_ASKING), change("Let a start and text b WITHOUT asking you\n$line"))

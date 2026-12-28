@@ -209,6 +209,47 @@ def test_a_stop_while_that_server_starts_wins(mine):
     assert not mine.on and not mine.server.up and mine.tail.started == 0
 
 
+def test_the_tunnel_is_gone_before_that_server_ends(mine):
+    """Or it would lead for a moment to whatever program takes the port next."""
+    on(mine)
+    mine.tail.stuck, stop, seen = True, mine.server.stop, []
+    mine.server.stop = lambda: seen.append((mine.on, mine.tail.child.dead, mine.tail.serve)) or stop()
+    mine.turn_off("desktop")
+    assert seen[0] == (False, True, {}) and not mine.server.up
+
+
+def test_letting_grok_in_again_while_the_old_access_still_closes_keeps_the_server(mine):
+    on(mine)
+    slow, now = [], mine._later
+    mine._later = slow.append
+    mine.turn_off("desktop")
+    assert not mine.on and mine.server.up  # the tunnel is still closing
+    mine._later = now
+    on(mine)
+    [fn() for fn in slow]
+    assert mine.on and mine.server.up
+
+
+def test_how_agents_run_has_to_be_as_it_was_signed_when_it_opens(rig):
+    edit("reduced_protection", on=True)
+    rig.server = Server(rig)
+    a = rig.turn_on("desktop", 60)  # with a separate user, so the owner reads nothing about running as them
+    rig.isolated = lambda: False  # `ccu isolate --undo`, before they approve
+    approve(rig, a)
+    assert not rig.on and not rig.server.starts and not rig.tail.started and "again" in rig.state()["problem"]
+
+
+def test_a_start_that_replaces_another_and_fails_leaves_nothing_running(mine):
+    mine.server.start()
+    mine._ours, mine._child = True, mine.tail.spawn([rm.TARGET])  # half open
+
+    def gone(*_):
+        raise OSError("Tailscale has gone")
+    mine._tailscale = gone
+    mine._open(60, False)
+    assert not mine.on and mine.tail.child.dead and not mine.server.up and "Tailscale" in mine.state()["problem"]
+
+
 def test_refused_while_anything_else_is_public(rig):
     rig.tail.serve = Tail.public("http://127.0.0.1:8830")
     with pytest.raises(coremod.CoreError, match="8830"):
@@ -280,7 +321,7 @@ def test_opening_twice_at_once_leaves_one_tunnel(rig):
 
     rig._tailscale, rig._settle = run, 1.5
     rig._spawn = lambda argv: children.append(P()) or children[-1]
-    ts = [threading.Thread(target=rig._open, args=(m,)) for m in (60, 30)]
+    ts = [threading.Thread(target=rig._open, args=(m, True)) for m in (60, 30)]
     for t in ts:
         t.start()
         time.sleep(0.1)

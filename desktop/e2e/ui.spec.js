@@ -886,6 +886,23 @@ test('what is left after the questions is one press, so the setup shows that and
   await expect(page.locator('main h1')).toHaveText('How should agents run?');
 });
 
+test('after an update the separate user is renewed, and agents are not run as the owner instead', async ({ page }) => {
+  const old = (s) => { s.hub.isolated = false; s.hub.renew = true; };
+  await open(page, 'setup', 'quiet');
+  await change(page, old);
+  await expect(page.locator('main h1')).toHaveText(/^Renew the separate (Windows )?user$/);
+  await expect(page.locator('main')).toContainText('ccu isolate --undo');
+  await expect(button(page, 'Run them as me')).toHaveCount(0);
+  await button(page, 'Renew it').click();
+  await expect(page.locator('main h1')).toHaveText('ccu is ready');
+  await open(page, 'settings/protection', 'quiet');
+  await change(page, old);
+  await expect(page.locator('.row', { hasText: /^A separate (Windows )?user/ })).toContainText('ccu was updated');
+  await expect(sw(page, 'Run agents as me')).toHaveCount(0);
+  await button(page, 'Renew it').click();
+  await expect(page.locator('main')).toContainText("Claude Code and Codex can't reach your files");
+});
+
 test('settings open Claude Code for the setup too', async ({ page }) => {
   await open(page, 'settings');
   await button(page, 'Open Claude Code for the setup').click();

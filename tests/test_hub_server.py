@@ -90,9 +90,9 @@ def test_hub_tools_are_registered_and_small(web):
 
 def test_start_send_status_output_stop_round_trip(web, hub):
     run = begin()
-    (cmd,) = signed.call(web, "runner", "POST", "/runner/v1/poll", {"alive": []}).json()["commands"]
+    (cmd,) = signed.call(web, "runner", "POST", "/runner/v1/poll", {"alive": [], "own": True}).json()["commands"]
     assert cmd["run"] == run
-    r = signed.call(web, "runner", "POST", "/runner/v1/events", {"events": [
+    r = signed.call(web, "runner", "POST", "/runner/v1/events", {"own": True, "events": [
         {"run": run, "type": "started"}, {"run": run, "type": "output", "kind": "text", "text": "working on it"},
         {"run": run, "type": "turn_done"}]})
     assert r.status_code == 200
@@ -281,7 +281,7 @@ def test_runner_crash_fails_its_runs_and_restarts_later(hub):
 def test_a_text_whose_delivery_failed_reaches_the_runner_after_all(web, hub, monkeypatch):
     from claude_computer_use.hub import runner
 
-    link, lose = runner.HttpLink(1, "t"), []
+    link, lose = runner.HttpLink(1, "t", own=True), []
 
     def call(path, body, _timeout):
         r = signed.call(web, "runner", "POST", "/runner/v1" + path, body)
@@ -301,6 +301,23 @@ def test_a_text_whose_delivery_failed_reaches_the_runner_after_all(web, hub, mon
     assert link.poll([run]) == []
 
 
+def test_the_runner_of_a_separate_user_gets_no_orders_while_agents_run_as_the_owner(web, hub, monkeypatch):
+    """Its service goes on after an update of ccu, and after a setup that failed halfway. Two would start every agent twice."""
+    def poll(**body):
+        return signed.call(web, "runner", "POST", "/runner/v1/poll", {"alive": [], **body}).json()["commands"]
+
+    run = begin()
+    assert poll(alive=["run_old"]) == [{"cmd": "stop", "run": "run_old"}]
+    ended = {"run": run, "type": "exited", "ok": False, "why": "no"}
+    assert signed.call(web, "runner", "POST", "/runner/v1/events", {"events": [ended]}).status_code == 200
+    assert tool("agent_status", run=run)["status"] == "starting"
+    assert [c["cmd"] for c in poll(own=True)] == ["start"]
+    monkeypatch.setattr(service, "isolated", lambda: True)  # and the other way round
+    run = begin("again")
+    assert not [c for c in poll(own=True) if c["cmd"] == "start"]
+    assert run in [c["run"] for c in poll() if c["cmd"] == "start"]
+
+
 @pytest.mark.parametrize("role,path,limit", [("hub", "/hub/v1/warn", 300_000), ("runner", "/runner/v1/events", 40_000_000)])
 def test_a_huge_body_is_refused_before_it_is_read(web, hub, role, path, limit):
     assert signed.call(web, role, "POST", path, "x" * limit).status_code == 413
@@ -312,6 +329,6 @@ def test_a_large_patch_still_fits(web, hub):
 
     r = begin()
     hub.events([{"run": r, "type": "started"}])
-    body = {"events": [{"run": r, "type": "diff", "b64": "QUFB" * (workspace.MAX_PATCH // 3)}]}
+    body = {"own": True, "events": [{"run": r, "type": "diff", "b64": "QUFB" * (workspace.MAX_PATCH // 3)}]}
     assert signed.call(web, "runner", "POST", "/runner/v1/events", body).status_code == 200
     assert len(hub.patch(r)) >= workspace.MAX_PATCH - 3

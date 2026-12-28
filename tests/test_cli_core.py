@@ -143,6 +143,28 @@ def test_remote_on_waits_for_the_phone_and_prints_the_address(core, capsys):
     assert run("remote", "on") == 1 and not r.on
 
 
+@pytest.mark.parametrize("new,polls", [("", 45), ("Tailscale is off", 5)])
+def test_remote_on_waits_as_long_as_the_start_may_take_and_no_longer(core, monkeypatch, capsys, new, polls):
+    """The server that Grok talks to can take half a minute, and the tunnel another ten seconds."""
+    asked = []
+
+    def ask(method, *_):
+        if method == "POST":
+            return {}
+        asked.append(1)
+        late = len(asked) > polls
+        return {"remote": {"on": late and not new, "url": "https://pc.tail.ts.net/mcp",
+                           "problem": new if late and new else "The tunnel closed by itself"}}  # that one is old
+    monkeypatch.setattr(cli, "_ask_core", ask)
+    monkeypatch.setattr(cli, "_settle", lambda _got: True)
+    if new:
+        with pytest.raises(SystemExit, match=new):
+            run("remote", "on")
+        assert len(asked) == polls + 1
+    else:
+        assert run("remote", "on") == 0 and "https://pc.tail.ts.net/mcp" in capsys.readouterr().out
+
+
 # ---- a stop that always stops
 
 @pytest.mark.parametrize("problem", [SystemExit("ccu: the server answered 502"), ConnectionError(), TimeoutError(), ValueError()])

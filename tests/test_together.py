@@ -247,7 +247,7 @@ def test_agents_run_as_the_owner_if_they_choose_that_and_it_is_in_the_same_appro
     code, said = go(pc, "claude", "codex", "grok", "--messages", "ask", "--run-as", "me")
     assert code == 0 and hub()["reduced_protection"] and opened == ["grok"]  # and Grok needs nothing else
     line = next(x for x in said.splitlines() if x.startswith("Reduced protection"))  # the phone shows this one in red
-    assert "run as you" in line and "Grok" in line and "your files" in line
+    assert "run as you" in line and "Grok" in line and "read and change your files" in line
     assert go(pc, "claude", "codex", "grok", "--run-as", "me") == (0, "")  # it is like that already
 
 
@@ -270,9 +270,10 @@ def test_without_the_choice_nothing_changes_about_it(pc):
     assert "protection" not in said and hub()["reduced_protection"]
 
 
+@pytest.mark.parametrize("version", [None, "0.0.1"], ids=["counts", "has to be renewed"])
 @pytest.mark.parametrize("names", [(), ("claude", "codex")])
-def test_a_separate_user_that_is_there_has_to_go_first(pc, names):
-    apart()
+def test_a_separate_user_that_is_there_has_to_go_first(pc, names, version):
+    apart(version)
     with pytest.raises(SystemExit, match="ccu isolate --undo"):
         run("connect", *names, "--run-as", "me")
     assert pc.waiting() == [] and not hub()["reduced_protection"]

@@ -134,6 +134,53 @@ def test_with_a_separate_user_the_sign_in_is_there(as_owner):
         run("sign-in", "codex-1")
 
 
+def test_the_sign_in_finds_the_screen_on_linux(as_owner, monkeypatch):
+    monkeypatch.setenv("DISPLAY", ":7")
+    seen = {}
+    monkeypatch.setattr(cli.subprocess, "call", lambda argv, env, **_: seen.update(env) or 1)
+    run("sign-in")
+    assert seen["DISPLAY"] == ":7"
+
+
+def test_after_an_update_agents_do_not_fall_back_to_the_owner(as_owner, capsys):
+    """Somebody can have both from before. They never said that agents run as them from now on."""
+    runner = service.RunnerProcess(service.get_broker(), port=1)
+    assert runner.wanted()
+    apart("0.0.1")
+    assert not runner.wanted() and "account" in missing(as_owner)
+    hub = cli._core("GET", "/v1/state")["hub"]
+    assert hub["renew"] and not hub["isolated"]
+    out = next_step(capsys)
+    assert "updated" in out and "`ccu isolate`" in out and "sign-in" not in out
+    with pytest.raises(service.HubError, match="ccu was updated"):
+        service.get_broker()._may("claude-code", "codex-1")
+    apart()
+    assert not cli._core("GET", "/v1/state")["hub"]["renew"]
+
+
+def test_a_renewal_that_fails_does_not_bring_it_back_either(as_owner, monkeypatch):
+    def fails(port, copy=True):
+        (isolation.ROOT / "isolated.json").unlink(missing_ok=True)  # as the real one does first
+        raise RuntimeError("no")
+    isolates(monkeypatch)
+    monkeypatch.setattr(isolation, "isolate", fails)
+    with pytest.raises(RuntimeError):
+        run("isolate")
+    assert policy.load_policy()["hub"]["reduced_protection"]  # there was no separate user, so all is as before
+    apart("0.0.1")
+    with pytest.raises(RuntimeError):
+        run("isolate")
+    assert not policy.load_policy()["hub"]["reduced_protection"]
+
+
+def test_grok_is_shut_out_before_the_separate_user_is_made(as_owner, monkeypatch):
+    """The server that runs as the owner has the port which the one of the separate user needs."""
+    did, fetch = isolates(monkeypatch), cli._fetch
+    monkeypatch.setattr(cli, "_fetch", lambda *a: did.append(a[1:3]) or fetch(*a))
+    assert run("isolate") == 0
+    assert did.index(("/v1/remote", {"on": False})) < did.index("accounts")
+
+
 def test_a_separate_user_ends_that_agents_run_as_the_owner(as_owner, monkeypatch, capsys):
     """Or the next update of ccu, after which the separate user has to be renewed, would quietly bring that back."""
     isolates(monkeypatch)
@@ -434,8 +481,13 @@ def isolates(monkeypatch, signs_in=lambda name: None):
     return did
 
 
+def down(*_):
+    raise ConnectionError("no server here")
+
+
 def test_one_window_makes_the_account_and_signs_in_to_every_agent(home, monkeypatch, capsys):
     did = isolates(monkeypatch)
+    monkeypatch.setattr(cli, "_fetch", down)
     edit("agent_set", "codex-1", kind="codex", enabled=True)
     edit("agent_set", "claude", kind="claude", enabled=True)
     edit("agent_set", "claude-2", kind="claude", enabled=True)
@@ -454,6 +506,7 @@ def test_a_sign_in_that_fails_does_not_stop_the_others(home, monkeypatch, capsys
             raise OSError("claude was not signed in. Run the same command to try again")
 
     did = isolates(monkeypatch, fails)
+    monkeypatch.setattr(cli, "_fetch", down)
     edit("agent_set", "claude", kind="claude", enabled=True)
     edit("agent_set", "codex-1", kind="codex", enabled=True)
     assert run("isolate") == 1

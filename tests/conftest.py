@@ -33,11 +33,14 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _never_the_real_computer(monkeypatch):
-    """No test opens the ccu app that is installed here, or has Windows ask for an administrator."""
+    """No test opens the ccu app that is installed here, has Windows ask for an administrator, or sees the separate
+    user that this computer may have."""
     from claude_computer_use import cli, config
+    from claude_computer_use.hub import isolation
 
     monkeypatch.setattr(cli, "_app", lambda: None)
     monkeypatch.setattr(config, "cursor_dir", lambda: Path(_TMP, "cursor"))  # it has no variable to point it elsewhere
+    monkeypatch.setattr(isolation, "ROOT", Path(_TMP, "Program Files", "ccu"))
     monkeypatch.setattr(cli, "_runas", lambda *a: pytest.fail("asked Windows for an administrator"))
 
 
