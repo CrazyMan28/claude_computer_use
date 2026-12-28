@@ -62,7 +62,7 @@ base64 of DER ECDSA with SHA-256. Check that `computer` equals the paired one.
 | `GET /v1/events` | Server-sent events: `ready`, `changed` (fetch state again), comments as heartbeat every 25 s |
 | `GET /v1/audit?limit=` | `{entries: [{ts, client, tool, outcome, reason, args, target?, run?, request?}]}` newest first. `target` is the agent or tool it was about, `run` the run, `request` what the phone was asked. A sent message has `args: {to, length}`, never its text |
 | `POST /v1/change <op>` | `{status:"done"}` or `{status:"awaiting_approval", id}` |
-| `POST /v1/change {changes: [<op>, ...]}` | 1 to 20 operations, all or nothing, with one approval that lists everything they allow |
+| `POST /v1/change {changes: [<op>, ...]}` | 1 to 40 operations (ccu's own pages send at most 20), all or nothing, with one approval that lists everything they allow |
 | `GET /v1/requests/{id}` | `{status: awaiting_approval, approved, denied, voided or expired}`, and `why` if it was approved but could not be done |
 | `POST /v1/stop` | Emergency stop. No fingerprint |
 | `GET /v1/runs/{id}/output?after=<cursor>` | `{items:[{n, kind, text}], next, done}`. Untrusted text |

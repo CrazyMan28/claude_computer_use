@@ -19,7 +19,7 @@ from claude_computer_use.security.devices import DeviceRegistry
 from claude_computer_use.security.signing import APPROVE, ApprovalError, RequestStore
 
 CHANGE_TTL = 600
-MAX_CHANGES = 20
+MAX_CHANGES = 40  # `ccu connect` with every choice makes about 25. The owner reads each one, and signing.MAX_MESSAGE limits that
 KEEP_OUTCOMES = 200
 
 

@@ -79,6 +79,20 @@ def test_one_approval_connects_everything_that_was_chosen(pc, capsys):
     assert "/hooks" in out and "new window" in out  # what only the owner can do comes after it
 
 
+@pytest.mark.parametrize("rule", ["ask", "allow"])
+def test_every_choice_at_once_still_fits_in_one_approval(pc, monkeypatch, rule):
+    """A real Claude had to ask twice: with Grok, and agents that run as the owner, it was one change too many."""
+    monkeypatch.setattr(cli, "open_app", [].append)
+    for app in ("claude-code", "codex", "cursor"):
+        edit("window_rules", app=app, change="allow", run="allow")
+    code, said = go(pc, *ALL, "forge", "grok", "--messages", rule, "--check", "--run-as", "me")
+    assert code == 0
+    h = hub()
+    assert h["reduced_protection"] and h["any_folder"] and h["talk"]["@cursor>@codex"] == rule
+    assert h["pairs"]["grok>codex-1"] == h["talk"]["@grok>@cursor"] == "ask"
+    assert "Reduced protection" in said  # nothing is left out of what they read
+
+
 def test_what_was_not_chosen_stays_as_it_is(pc):
     code, said = go(pc, "codex", "--no-windows")
     assert code == 0 and "ursor" not in said and "hook" not in said
