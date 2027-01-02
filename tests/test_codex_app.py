@@ -5,6 +5,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -40,8 +41,8 @@ def started(at):
     return [int(p) for p in f.read_text().split()] if f.exists() else []
 
 
-def fake(at, modes=(), extra=()):
-    (at / "fake.json").write_text(json.dumps({"modes": list(modes), "extra": list(extra)}))
+def fake(at, modes=(), extra=(), off=()):
+    (at / "fake.json").write_text(json.dumps({"modes": list(modes), "extra": list(extra), "off": list(off)}))
 
 
 def writes(at):
@@ -146,6 +147,29 @@ def test_a_hook_that_changed_after_the_approval_is_not_trusted(core, ready, home
     assert shown and writes(home) == [] and trusted(home) == {}
 
 
+def test_an_entry_that_changes_while_codex_looks_is_never_offered(core, ready, home):  # noqa: F811
+    fake(home, ["touch"])
+    t, shown = owner(core, ready, ready.deny)  # if the phone were asked after all, it would say no at once
+    with pytest.raises(SystemExit, match="changed while ccu looked"):
+        run("codex-app")
+    t.join()
+    assert shown == [] and writes(home) == []
+
+
+def test_an_entry_that_changed_after_the_approval_stops_it_even_if_codex_s_hash_misses_it(core, ready, home):  # noqa: F811
+    fake(home, ["loose-hash"])
+
+    def change():
+        data = json.loads((home / "hooks.json").read_text())
+        data["hooks"]["Stop"][-1]["hooks"][0]["statusMessage"] = "changed"
+        (home / "hooks.json").write_text(json.dumps(data))
+    t, shown = owner(core, ready, ready.approve, before=change)
+    with pytest.raises(SystemExit, match="changed in Codex after you approved it"):
+        run("codex-app")
+    t.join()
+    assert shown and writes(home) == [] and trusted(home) == {}
+
+
 def test_an_approval_works_once_and_only_for_what_it_named(core, ready, home):  # noqa: F811
     with pytest.raises(SystemExit, match="Run `ccu codex-app` again"):
         cli._ask_core("POST", "/v1/codex-app", {"approved": "made-up"})
@@ -222,6 +246,16 @@ def test_a_second_look_that_fails_does_not_say_nothing_changed(core, ready, home
     assert not any(alive(p) for p in started(home))
 
 
+@pytest.mark.parametrize("mode", ["die-on-write", "refuse-later"])
+def test_once_codex_may_have_saved_it_ccu_never_says_it_changed_nothing(core, ready, home, mode):  # noqa: F811
+    fake(home, [mode])
+    t, _ = owner(core, ready, ready.approve)
+    with pytest.raises(SystemExit, match="can't tell whether it saved it" if mode == "die-on-write" else "Codex saved it, but") as got:
+        run("codex-app")
+    t.join()
+    assert "changed nothing" not in str(got.value) and len(trusted(home)) == 4
+
+
 def test_without_the_app_it_says_the_way_by_hand(core, ready, home, monkeypatch):  # noqa: F811
     monkeypatch.setattr(codex_app, "program", lambda: None)
     with pytest.raises(SystemExit, match="/hooks"):
@@ -234,7 +268,8 @@ def test_without_the_app_it_says_the_way_by_hand(core, ready, home, monkeypatch)
 def test_the_app_is_found_by_its_package_and_never_on_path(monkeypatch, tmp_path):
     monkeypatch.setattr(codex_app, "program", codex_app.find)  # the real one, not the stand-in of conftest
     monkeypatch.setattr(codex_app, "WINDOWS", True)
-    exe = f"codex{'.exe' if sys.platform == 'win32' else ''}"
+    monkeypatch.setattr(codex_app, "time", SimpleNamespace(monotonic=lambda: 5.0))  # it started 5 seconds ago
+    exe = "codex.exe"  # what the app's Codex is called, whichever computer runs the test
     wrapper = tmp_path / "bin" / exe
     wrapper.parent.mkdir()
     wrapper.write_text("")
@@ -333,9 +368,19 @@ def test_the_list_of_connections_says_whether_codex_runs_the_hooks(core, ready, 
 
 def test_the_list_does_not_claim_messages_when_it_can_not_tell(core, ready, home, capsys, monkeypatch):  # noqa: F811
     service.get_broker()
-    monkeypatch.setattr(codex_app, "program", lambda: None)
+    monkeypatch.setattr(codex_app, "program", lambda: None)  # a Codex terminal, or Linux: trusted with /hooks, or not
     line = codex_line(capsys)
-    assert line.endswith("connected, its windows get messages once Codex trusts ccu's hooks")
+    assert line.endswith("connected, its windows get messages and ask ccu first if Codex trusts ccu's hooks")
+
+
+def test_the_list_says_when_codex_has_ccus_hooks_switched_off(core, ready, home, capsys):  # noqa: F811
+    service.get_broker()
+    trust_all(core, ready)
+    fake(home, off=["Stop"])
+    codex_app.forget()
+    capsys.readouterr()
+    line = codex_line(capsys)
+    assert "get messages" not in line and "its windows ask ccu first" in line and "switched off" in line and "Stop" in line
 
 
 # ---- what setup says
@@ -351,3 +396,5 @@ def test_the_skill_may_run_it_and_asks_the_owner_first():
     assert "Bash(ccu codex-app)" in head and "PowerShell(ccu codex-app)" in head
     assert "`ccu codex-app`" in skill and "themselves" in skill
     assert "background" in skill and "same ChatGPT account" in skill and "skip" in skill
+    assert "| They say no, or a step can't work |" not in skill  # a no to something optional doesn't end setup
+    assert "also on the phone" in skill

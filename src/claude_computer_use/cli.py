@@ -1281,6 +1281,7 @@ def _apart() -> bool:
 
 def _connections() -> int:
     """What is on this computer, and how far each one is connected."""
+    from claude_computer_use.hub.hooks import EVENTS
     from claude_computer_use.security import policy
 
     state, hub = _ask_core("GET", "/v1/state"), policy.load_policy()["hub"]
@@ -1288,13 +1289,18 @@ def _connections() -> int:
     for a in apps:
         hooks = {o["id"]: o["installed"] for h in state["hooks"] if h["app"] == a["name"] for o in h["ours"]}
         say = ["not on this computer" if not a["found"] else "connected" if a["connected"] else "not connected"]
-        runs = _codex_app().get("trusted") if a["name"] == "codex" and any(hooks.values()) else True
-        if runs is False:
+        codex = _codex_app() if a["name"] == "codex" and any(hooks.values()) else {"trusted": True}
+        off = codex.get("off") or []
+        does = [words for hook, words in (("messages", "get messages"), ("check", "ask ccu first"))
+                if hooks.get(hook) and not set(EVENTS[hook]) & set(off)]
+        if codex.get("trusted") is False:
             say.append("its windows get no messages yet, because Codex doesn't trust ccu's hooks. Run `ccu codex-app`")
-        elif runs is None:
-            say.append("its windows get messages once Codex trusts ccu's hooks")
+        elif codex.get("trusted") is None:  # a Codex terminal, where the owner may have trusted them with /hooks
+            say.append(f"its windows {' and '.join(does)} if Codex trusts ccu's hooks")
         else:
-            say += [words for hook, words in (("messages", "its windows get messages"), ("check", "its windows ask ccu first")) if hooks.get(hook)]
+            say += [f"its windows {words}" for words in does]
+        if off:
+            say.append(f"Codex has switched off ccu's hooks for {', '.join(off)}")
         print(f"{a['label']:12} {', '.join(say)}")
     for name, a in hub["agents"].items():
         mode = hub["pairs"].get(f"claude-code>{name}", "off")

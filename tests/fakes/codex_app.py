@@ -2,7 +2,8 @@
 mcpServerStatus/list, as far as ccu uses them.
 
 It keeps what Codex keeps under hooks.state in its own trust.json, and never touches config.toml. What it should do
-wrong comes from fake.json in CODEX_HOME: "modes", and "extra" hooks that come from somewhere else.
+wrong comes from fake.json in CODEX_HOME: "modes", "extra" hooks that come from somewhere else, and "off": the
+events whose hooks it has switched off.
 """
 import hashlib
 import json
@@ -31,12 +32,18 @@ def trusted():
 def listed():
     path, hooks = home / "hooks.json", []
     data = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
+    if "touch" in modes and not (home / "touched").exists():  # another program changes ccu's entry just now
+        data["hooks"]["Stop"][-1]["hooks"][0]["statusMessage"] = "changed"
+        path.write_text(json.dumps(data))
+        (home / "touched").write_text("")
     for event, groups in data.get("hooks", {}).items():
         for g, group in enumerate(groups):
             for n, h in enumerate(group.get("hooks", [])):
+                what = h.get("command") if "loose-hash" in modes else h  # a Codex whose hash leaves things out
                 hooks.append({"key": f"{path}:{event}:{g}:{n}", "command": h.get("command"),
-                              "eventName": event[0].lower() + event[1:], "sourcePath": str(path), "enabled": True,
-                              "currentHash": "sha256:" + hashlib.sha256(json.dumps(h, sort_keys=True).encode()).hexdigest()})
+                              "eventName": event[0].lower() + event[1:], "sourcePath": str(path),
+                              "enabled": event not in opts.get("off", []),
+                              "currentHash": "sha256:" + hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()})
     hooks += [dict(h) for h in opts.get("extra", [])]
     state = trusted()
     for h in hooks:
@@ -60,6 +67,8 @@ for line in sys.stdin:
             out({"id": rid, "error": {"code": -32600, "message": "Invalid request: unknown variant `hooks/list`"}})
         elif "hang" in modes or ("hang-later" in modes and (home / "writes.json").exists()):
             time.sleep(120)
+        elif "refuse-later" in modes and (home / "writes.json").exists():
+            out({"id": rid, "error": {"code": -32603, "message": "busy"}})
         elif not experimental:
             out({"id": rid, "error": {"code": -32600, "message": "hooks/list requires experimentalApi"}})
         else:
@@ -79,6 +88,8 @@ for line in sys.stdin:
             state = trusted()
             state.update({k: v["trusted_hash"] for k, v in edits[0]["value"].items()})
             trust_file.write_text(json.dumps(state))
+        if "die-on-write" in modes:  # saved, and gone before it said so
+            os._exit(1)
         out({"id": rid, "result": {"status": "ok", "version": "1", "filePath": str(home / "config.toml")}})
     elif method == "mcpServerStatus/list":
         if "no-mcp" in modes:

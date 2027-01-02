@@ -48,10 +48,10 @@ def command(kind: str) -> Optional[list[str]]:
     return next(([str(p), *extra] for p in found if p.is_file()), None)
 
 
-def codex_installs() -> list[Path]:
+def codex_installs(exe: str = ".exe" if sys.platform == "win32" else "") -> list[Path]:
     """Where OpenAI's installer puts Codex, the newest first. Nothing that is found on PATH."""
     base = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "OpenAI" / "Codex" / "bin"
-    return sorted(base.glob(f"*/codex{'.exe' if sys.platform == 'win32' else ''}"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return sorted(base.glob(f"*/codex{exe}"), key=lambda p: p.stat().st_mtime, reverse=True)
 
 
 # ------------------------------------------------------------------ scope
