@@ -413,6 +413,25 @@ def test_the_phone_says_where_the_sign_in_was_started(rig, peer, says):
     assert "looks the same" in msg or says == "NOT"  # a link that a stranger sent opens at home too
 
 
+@pytest.mark.parametrize("callback", ["https://grok.example/cb", "http://localhost:8787/callback",
+                                      "http://127.0.0.1:8787/callback", "http://[::1]:8787/callback"])
+def test_the_phone_says_an_address_on_the_computer_shows_nobody(rig, callback):
+    on(rig)
+    rig.signin("BCDFGHJK", "Grok", callback, "203.0.113.7")
+    msg = json.loads(rig.core.raw(rig.lookup("BCDFGHJK")["request"]))["message"]
+    usual = ("Let this app use your hub as Grok.\nIt calls itself: Grok\n"
+             f"It will be sent back to: {callback}\n"
+             "It was started from 203.0.113.7, the same internet connection as this computer. A link that somebody "
+             "sent you looks the same.\nOnly approve if you started this yourself just now, on Grok's own page, and "
+             "nobody sent you the link or the code.")
+    if callback.startswith("https:"):
+        assert msg == usual
+    else:
+        assert "doesn't show who is asking" in msg and f"It will be sent back to: {callback}\n" in msg
+        extra = [line for line in msg.split("\n") if line not in usual.split("\n")]
+        assert len(extra) == 1 and "doesn't show who is asking" in extra[0] and len(extra[0]) < 120
+
+
 def test_core_names_the_sign_in_and_only_that_one_works(rig, monkeypatch):
     monkeypatch.setattr(service, "call_remote", lambda tool, args: {"ok": 1})
     on(rig)

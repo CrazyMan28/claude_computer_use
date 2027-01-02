@@ -188,8 +188,11 @@ or 8834. ccu refuses to open its own while another one is on.
 - **Signing in** uses OAuth 2.1 with PKCE. Grok's page shows a code that you type
   on your phone. The phone shows which app asks, where it will be sent, and
   whether it was started from your own internet connection. That proves little: a
-  link that somebody sent you and you opened at home looks the same. New apps can connect
-  only for ten minutes after you open this, and it closes after the first one.
+  link that somebody sent you and you opened at home looks the same. An app on
+  your own computer, like Grok Bot, is sent to a `localhost` address. Any app
+  there can use one, so it doesn't show who is asking, and the phone says so.
+  New apps can connect only for ten minutes after you open this, and it closes
+  after the first one.
 - **One sign-in at a time.** Core names it and checks the name on every call. Access
   tokens last ten minutes, refresh tokens work once, and reusing an old one
   closes internet access. Disconnect and the emergency stop end it.

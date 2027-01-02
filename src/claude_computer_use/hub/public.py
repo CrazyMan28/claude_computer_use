@@ -64,9 +64,14 @@ def _error(code: str, status: int = 400, text: str = "", close: bool = False) ->
 
 
 def safe_callback(uri) -> bool:
-    """A public https address. Nothing on this computer or network."""
+    """A public https address, or an app on the computer where the sign-in page is open (RFC 8252, 7.3).
+
+    Nothing else on this computer or network."""
     if not isinstance(uri, str) or len(uri) > 500 or not re.fullmatch(r"[\x21-\x7e]+", uri):
         return False
+    here = re.fullmatch(r"http://(?:localhost|127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})(?:/[^?#\\@]*)?", uri)
+    if here:
+        return int(here[1]) <= 65535
     try:
         u = urlsplit(uri)
         host = u.hostname or ""

@@ -197,9 +197,60 @@ def test_registration_only_in_the_pairing_window(web, link):
 
 @pytest.mark.parametrize("uri", ["http://grok.example/cb", "https://user@grok.example/cb", "https://grok.example/cb#x",
                                  "javascript:alert(1)", "https:///x", "https://localhost/cb", "https://10.0.0.1/cb",
-                                 "https://grok.example/\r\nx", "x" * 3000, 5])
+                                 "https://grok.example/\r\nx", "x" * 3000, 5,
+                                 # Almost an app on the computer where the page is open
+                                 "http://localhost/cb", "http://localhost:0/cb", "http://localhost:99999/cb",
+                                 "https://localhost:8787/cb", "http://localhost.evil.example:8787/cb",
+                                 "http://localhost:8787@evil.example/cb", "http://evil.example:80@localhost:8787/cb",
+                                 "http://localhost:8787\\@evil.example/cb", "http://localhost:8787/cb?to=x",
+                                 "http://localhost:8787/cb#x", "http://0.0.0.0:8787/cb", "http://127.0.0.2:8787/cb",
+                                 "http://127.1:8787/cb", "http://10.0.0.1:8787/cb", "http://[::]:8787/cb",
+                                 "http://pc.local:8787/cb", "http://localhost:65536/cb", "http://localhost:08787/cb",
+                                 "http://localhost:+8787/cb", "http://localhost:/cb", "http://localhost:8787/cb?",
+                                 "http://localhost:8787/cb#", "http://LOCALHOST:8787/cb", "http://localhost.:8787/cb",
+                                 "http://user@localhost:8787/cb", "http://[0:0:0:0:0:0:0:1]:8787/cb",
+                                 "http://[::1%25lo]:8787/cb", "http://[::ffff:127.0.0.1]:8787/cb",
+                                 "http://127.0.0.1.nip.io:8787/cb", "http://2130706433:8787/cb",
+                                 "ws://localhost:8787/cb", "http:localhost:8787/cb", "http:///localhost:8787/cb"])
 def test_unsafe_callbacks_are_refused(web, uri):
     assert register(web, uri).status_code == 400
+
+
+@pytest.mark.parametrize("uri", ["http://localhost:1/cb", "http://localhost:65535", "http://127.0.0.1:8787/a/b",
+                                 "https://grok.example/cb", "https://grok.example/cb?x=1"])
+def test_safe_callbacks(uri):
+    assert public.safe_callback(uri)
+
+
+@pytest.mark.parametrize("uri", ["http://localhost:8787/callback", "http://127.0.0.1:8787/callback",
+                                 "http://[::1]:8787/callback"])
+def test_an_app_without_a_website_gets_its_answer_on_its_own_computer(web, link, uri):
+    cid = register(web, uri).json()["client_id"]
+    page = authorize(web, cid, redirect_uri=uri)
+    assert page.status_code == 200, page.text
+    link.approve(shown_code(page))
+    back = web.get("/authorize/wait").headers["location"]
+    assert back.startswith(uri + "?")
+    code = parse_qs(urlparse(back).query)["code"][0]
+    t = exchange(web, cid, code, redirect_uri=uri).json()
+    assert rpc(web, t["access_token"]).status_code == 200
+
+
+def test_an_app_on_its_own_computer_keeps_its_port(web, link):
+    uri, other = "http://localhost:8787/callback", "http://localhost:8788/callback"
+    cid = register(web, uri).json()["client_id"]
+    assert authorize(web, cid, redirect_uri=other).status_code == 400
+
+    def code():
+        link.approve(shown_code(authorize(web, cid, redirect_uri=uri)))
+        link.pairing_until = link.now + 600
+        return parse_qs(urlparse(web.get("/authorize/wait").headers["location"]).query)["code"][0]
+
+    assert exchange(web, cid, code(), redirect_uri=other).status_code == 400
+    assert exchange(web, cid, code(), redirect_uri=uri).status_code == 200
+    link.now += 3
+    assert register(web, other).status_code == 400  # pinned to the first callback, port and all
+    assert register(web, uri).status_code == 201
 
 
 def test_secret_clients_are_made_public(web):
