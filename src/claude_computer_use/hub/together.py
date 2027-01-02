@@ -79,7 +79,8 @@ def afterwards(kinds: list[str], windows: bool, check: bool) -> list[str]:
     """What only the owner can still do, once it is approved."""
     out = []
     if "codex" in kinds and (windows or check):
-        out.append("Codex: the owner types /hooks in Codex and trusts ccu's hooks. Until then Codex doesn't run them.")
+        out.append("Codex: it runs ccu's hooks only once they are trusted. For Codex in the ChatGPT app, run `ccu codex-app` "
+                   "and approve it on the phone. In a Codex terminal, type /hooks there and trust them instead.")
     if "cursor" in kinds:
         out.append("Cursor: under Settings, MCP, ccu has to be switched on. Cursor may ask the owner about it."
                    + (" A message shows up there when Cursor finishes what it is doing." if windows else ""))

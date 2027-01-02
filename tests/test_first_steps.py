@@ -120,6 +120,11 @@ def test_an_agent_that_runs_as_the_owner_has_their_sign_in_and_only_codex_needs_
     assert run("sign-in", "codex-1") == 0 and len(ran) == 2  # unless the owner names one
 
 
+def test_the_sign_in_says_what_it_is_for_and_that_it_can_be_skipped(as_owner, capsys):
+    out = next_step(capsys)
+    assert "in the background" in out and "same ChatGPT account" in out and "skip" in out and "`ccu sign-in`" in out
+
+
 def test_a_sign_in_that_did_not_work_is_said(as_owner, monkeypatch, capsys):
     monkeypatch.setattr(cli.subprocess, "call", lambda *a, **k: 1)
     assert run("sign-in") == 1 and "codex-1 is not signed in" in capsys.readouterr().out

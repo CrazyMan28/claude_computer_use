@@ -36,9 +36,10 @@ def _never_the_real_computer(monkeypatch):
     """No test opens the ccu app that is installed here, has Windows ask for an administrator, or sees the separate
     user that this computer may have."""
     from claude_computer_use import cli, config
-    from claude_computer_use.hub import isolation
+    from claude_computer_use.hub import codex_app, isolation
 
     monkeypatch.setattr(cli, "_app", lambda: None)
+    monkeypatch.setattr(codex_app, "program", lambda: None)  # never the owner's ChatGPT app
     monkeypatch.setattr(config, "cursor_dir", lambda: Path(_TMP, "cursor"))  # it has no variable to point it elsewhere
     monkeypatch.setattr(isolation, "ROOT", Path(_TMP, "Program Files", "ccu"))
     monkeypatch.setattr(cli, "_runas", lambda *a: pytest.fail("asked Windows for an administrator"))

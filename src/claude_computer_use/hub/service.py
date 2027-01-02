@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import Field
 
 from claude_computer_use import config as cfgmod
-from claude_computer_use.hub import connect, forge, hooks, isolation, steps
+from claude_computer_use.hub import codex_app, connect, forge, hooks, isolation, steps
 from claude_computer_use.hub.broker import Broker, HubError
 from claude_computer_use.hub.contain import Contained, clean_env
 from claude_computer_use.hub.workspace import WorkspaceError, make_bundle
@@ -336,6 +336,15 @@ def install(app) -> None:
     async def hook_change(request: Request):
         b = await api.json_body(request)
         return hooks.change(get_core(), "desktop", b.get("app"), b.get("hook"), b.get("on"))
+
+    @app.get("/v1/codex-app")
+    async def codex_app_status():
+        return await asyncio.to_thread(codex_app.status)
+
+    @app.post("/v1/codex-app")
+    async def codex_app_trust(request: Request):
+        b = await api.json_body(request)
+        return await asyncio.to_thread(codex_app.trust, get_core(), "desktop", b.get("approved"))
 
     @app.get("/v1/runs/{run}/patch")
     async def patch(run: str):  # the exact bytes, whatever the project's encoding

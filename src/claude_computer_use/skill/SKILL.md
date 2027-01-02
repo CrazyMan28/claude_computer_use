@@ -1,7 +1,7 @@
 ---
 name: ccu
 description: Use when the user says "set up ccu", wants Claude Code, Codex, Cursor or Forge to work together or message each other through ccu, wants to install, update, repair, check or remove ccu, wants to pair their phone with it, or asks Claude Code to message or start another agent while ccu isn't ready for that. ccu is the claude_computer_use hub, MCP server and phone approvals on this computer, and not ccusage.
-allowed-tools: Bash(ccu doctor), Bash(ccu connect), Bash(ccu connect *), Bash(ccu pair-phone), Bash(ccu isolate), Bash(ccu sign-in), Bash(ccu pair), PowerShell(ccu doctor), PowerShell(ccu connect), PowerShell(ccu connect *), PowerShell(ccu pair-phone), PowerShell(ccu isolate), PowerShell(ccu sign-in), PowerShell(ccu pair)
+allowed-tools: Bash(ccu doctor), Bash(ccu connect), Bash(ccu connect *), Bash(ccu pair-phone), Bash(ccu isolate), Bash(ccu sign-in), Bash(ccu codex-app), Bash(ccu pair), PowerShell(ccu doctor), PowerShell(ccu connect), PowerShell(ccu connect *), PowerShell(ccu pair-phone), PowerShell(ccu isolate), PowerShell(ccu sign-in), PowerShell(ccu codex-app), PowerShell(ccu pair)
 ---
 
 # Set up ccu
@@ -12,7 +12,7 @@ You run the commands. The owner answers your questions, approves on their phone,
 
 **Start with the command `ccu doctor`, alone.** It ends with `Next:` and the one next step. Do that, run `ccu doctor` again, and go on until it says everything is set up.
 
-`ccu doctor`, `ccu connect`, `ccu pair-phone`, `ccu sign-in`, `ccu isolate` and `ccu pair` run without a permission question, but only as the whole command, with nothing before, after or around them, and only until your turn ends. When the owner comes back later, load this skill again first.
+`ccu doctor`, `ccu connect`, `ccu pair-phone`, `ccu sign-in`, `ccu codex-app`, `ccu isolate` and `ccu pair` run without a permission question, but only as the whole command, with nothing before, after or around them, and only until your turn ends. When the owner comes back later, load this skill again first.
 
 These commands need the owner. Your reply that runs one begins with its message, in the owner's language, and the command gets a 10 minute timeout:
 
@@ -21,6 +21,7 @@ These commands need the owner. Your reply that runs one begins with its message,
 | ccu's window opens with a code. In the ccu app on your phone, press Pair and scan it. | `ccu pair-phone` |
 | Your phone asks you now. Look at what will change and approve it there. | `ccu connect ...` |
 | Your browser opens now. Sign in to Codex there. | `ccu sign-in` |
+| Your phone asks you now. It names the commands that Codex will run. Approve it there. | `ccu codex-app` |
 | Windows asks you now, and then a window opens where you sign in to each agent. | `ccu isolate`, only if they chose a separate Windows user |
 | ccu's window opens at Grok bot now. | `ccu connect grok`, if it is still to do after `ccu isolate` |
 
@@ -62,6 +63,9 @@ Only if they bring it up themselves: `--folder FOLDER` allows one Git project an
 | --- | --- |
 | They have to do something first, like getting their phone ready | Ask with AskUserQuestion whether they are ready, and go on from their answer. |
 | `ccu isolate` runs out of time | Its window is still open. Let them finish there, then run `ccu doctor`. Don't start it twice. |
+| `Next:` offers `ccu codex-app` | Ask with AskUserQuestion: "Codex in your ChatGPT app doesn't get messages from your other agents yet. Should I set that up now?" Choices: Yes, do it. I'll do it myself. Not now. Yes: run it. Myself: show them `ccu codex-app` to type in a terminal, and wait until they say they did it themselves. Not now: go on. |
+| `Next:` offers the Codex sign-in | Ask first: "Codex that your other agents start in the background needs a sign-in of its own. The same ChatGPT account is fine, and your ChatGPT app doesn't need it. Sign in now, or skip it?" |
+| They skip a step | Don't ask about it again. Go on with what `Next:` says comes after it, or finish. |
 | They say no, or a step can't work | Stop there and say what works already. Don't look for a way around an approval. |
 | You could edit a settings file of Codex, Cursor or Claude Code yourself | Leave it to `ccu connect`. It shows the owner each file on the phone and puts it back if something fails. |
 | They want ccu gone | Ask once more, then run `ccu uninstall`. |
