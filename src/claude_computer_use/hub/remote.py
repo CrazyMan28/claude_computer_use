@@ -426,7 +426,11 @@ class Remote:
         rid = self.core.request(
             kind="grok_sign_in", actor="internet", target=s["client"], ttl=max(5, s["until"] - now), on_done=done,
             message=f"Let this app use your hub as Grok.\nIt calls itself: {s['client']}\n"
-                    f"It will be sent back to: {s['callback']}\n{self._where(s)}\n"
+                    f"It will be sent back to: {s['callback']}\n"
+                    + ("" if s["callback"].startswith("https://") else  # only localhost gets here, but be safe
+                       "Any app on the computer where the sign-in was opened can use this address, so it doesn't "
+                       "show who is asking.\n")
+                    + f"{self._where(s)}\n"
                     "Only approve if you started this yourself just now, on Grok's own page, and nobody sent you the "
                     "link or the code." + (" It replaces the sign-in Grok has now." if self.grant else ""))
         return {"request": rid}
