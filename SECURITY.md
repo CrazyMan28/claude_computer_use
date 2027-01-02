@@ -150,8 +150,9 @@ added until you approve the exact text with your fingerprint. ccu keeps a copy o
 settings file, adds its own lines and leaves the rest alone.
 
 - **Incoming messages** shows messages from other agents, and wakes a Claude Code
-  window that waits. Codex shows them when it ends a turn or you type. ccu is told that you
-  typed, never what.
+  window that waits in a terminal. Everywhere else they show when a turn ends or you type.
+  A Claude Code without a window (`claude -p`) gets none, and never waits for one. ccu is
+  told that you typed, never what.
 - **Permission check** asks ccu before each tool: read files, change files, and run
   commands and everything else are each allow, ask or deny. **Ask** goes to your
   phone. If ccu isn't running, only what is set to allow goes on. Loading a skill and

@@ -67,6 +67,7 @@ try {
     Check 'Claude Code''s token still works after a good upgrade, or was replaced for being exposed' ([bool](Token))
 
     # A Claude Code window that waits for messages keeps ccu's hook program running, and Windows locks its files.
+    $env:CLAUDE_CODE_ENTRYPOINT = 'cli'  # what Claude Code tells its hooks in a terminal window
     Set-Content "$dir\window.json" '{"session_id": "upgrade-test", "cwd": "C:\\code"}'
     $waiting = Start-Process "$dir\tools\claude-computer-use\Scripts\ccu-hook.exe" 'claude-code', 'wait' -RedirectStandardInput "$dir\window.json" -WindowStyle Hidden -PassThru
     Start-Sleep 5

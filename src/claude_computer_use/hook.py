@@ -8,6 +8,7 @@ only what the owner always allows goes on.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from typing import Callable
@@ -153,6 +154,12 @@ def run(app: str, event: str, data: dict, post: Callable[[str, dict, float], dic
     who = {"app": app, "session": str(data.get("session_id", "")), "cwd": str(data.get("cwd", ""))}
     if event == "PreToolUse":
         return _check(data, who, post)
+    if app == "claude-code":
+        started = os.environ.get("CLAUDE_CODE_ENTRYPOINT", "")  # "cli" is a window in a terminal, and "sdk-..." has none
+        # Without a window Claude Code goes on only when every hook has ended, also one in the background. One that
+        # waits would hold it up for good. Whether that is so outside a terminal too isn't known, so none waits there.
+        if started.startswith("sdk") or (event == "wait" and started != "cli"):
+            return 0, "", ""
     if event == "wait":
         return _wait(who, post)
     text = _show(who, event, data, post)

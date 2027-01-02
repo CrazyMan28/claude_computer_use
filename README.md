@@ -114,7 +114,7 @@ After that, everything has its place:
 
 - **Home** shows who may message whom. What waits for your phone is at the top.
 - **Each agent has a page.** One choice, off, ask me or allow, sets everything it may do. Below it you can set each thing by itself, and add another account, such as a second Codex.
-- **Hooks for your own windows** are on the pages of Claude Code and Codex. ccu can show messages in the windows you have open, and check what they may do. It shows the exact text first, and adds it only after your fingerprint.
+- **Hooks for your own windows** are on the pages of Claude Code and Codex. ccu can show messages in the windows you have open, and check what they may do. It shows the exact text first, and adds it only after your fingerprint. A Claude Code that runs without a window (`claude -p`) gets no messages.
 - **Activity** has what ran, what was asked and what came of it. **Settings** has phones, folders, limits, protection and the tools ccu found.
 
 On the phone there are two pages: **Approvals** and **Agents**.
