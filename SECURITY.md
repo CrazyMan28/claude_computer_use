@@ -165,7 +165,11 @@ This guides an agent that plays fair. It is not a wall:
 - A window runs as you, so a program in it could take the hooks out again.
 - A project whose folder you trust can switch hooks off in its own settings. ccu says
   so only when your own settings do it.
-- Codex runs hooks only after you trust them there with `/hooks`. When one fails or
+- Codex runs hooks only after you trust them, with `/hooks` in a Codex terminal. For the
+  ChatGPT app, `ccu codex-app` asks Codex itself to trust exactly ccu's hooks from your
+  `hooks.json`, after your phone approved those commands, and only if Codex still shows
+  them as they were when you approved. Codex saves it; ccu doesn't edit its settings for
+  this. When one fails or
   takes too long, Codex may go on without it. It never asks about its web search, or
   about text for a command that already runs.
 - Two windows of one app can't be told apart for certain, so one could write in the

@@ -39,14 +39,19 @@ def command(kind: str) -> Optional[list[str]]:
                  winget / "Links" / "claude.exe", *winget.glob("Packages/Anthropic.ClaudeCode_*/claude.exe")]
         extra: list[str] = []
     elif kind == "codex":
-        base = Path(os.environ.get("LOCALAPPDATA") or home) / "OpenAI" / "Codex" / "bin"
-        found = sorted(base.glob(f"*/codex{exe}"), key=lambda p: p.stat().st_mtime, reverse=True)
+        found = codex_installs()
         w = shutil.which(f"codex{exe}")
         found += [Path(w)] if w and os.path.isabs(w) else []
         extra = []
     else:
         return None
     return next(([str(p), *extra] for p in found if p.is_file()), None)
+
+
+def codex_installs() -> list[Path]:
+    """Where OpenAI's installer puts Codex, the newest first. Nothing that is found on PATH."""
+    base = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "OpenAI" / "Codex" / "bin"
+    return sorted(base.glob(f"*/codex{'.exe' if sys.platform == 'win32' else ''}"), key=lambda p: p.stat().st_mtime, reverse=True)
 
 
 # ------------------------------------------------------------------ scope

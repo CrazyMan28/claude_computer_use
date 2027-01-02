@@ -14,6 +14,7 @@
     ccu lock / ccu unlock   kill switch: deny every agent call
     ccu isolate             run agents as a separate user, and sign in to them there (optional)
     ccu sign-in             sign in to each Codex that ccu starts, if agents run as you
+    ccu codex-app           let Codex in the ChatGPT app run ccu's hooks (approve on your phone)
     ccu agent add|list|remove, ccu patch RUN
                             coding agents, and the changes they made
     ccu audit               show recent tool calls and decisions
@@ -742,15 +743,38 @@ def print_next() -> None:
                    + "Before new agents can be started, the owner chooses how they run. Ask, if they haven't said yet:\n"
                    "  As them: the simplest. Agents could read and change their files. Run `ccu connect --run-as me`. The phone asks once.\n"
                    f"  As a separate {USER}: agents can't open their files. {apart}")
-    elif todo == "signin" and _apart():
-        say = f"sign in to {' and '.join(steps['signin']['agents'])} in the window that `ccu isolate` opens. Run it."
+    elif todo in ("signin", None) and _codex_app_waits():
+        after = _sign_in_next(steps) if todo else "everything else is set up."
+        say = ("Codex in the ChatGPT app doesn't run ccu's hooks yet, so its chats get no messages from the other agents. "
+               "Ask the owner whether you should set that up now, or whether they want to do it themselves. You: run "
+               "`ccu codex-app`. Themselves: they type `ccu codex-app` in a terminal. Either way their phone asks once and "
+               f"names the exact commands. They can skip it. After it, or if they skip it: {after}")
     elif todo == "signin":
-        say = ("Codex needs a sign-in of its own, so that the owner's other Codex stays as it is. Tell the owner: Your browser "
-               "opens now. Sign in to Codex there. Then run `ccu sign-in`.")
+        say = _sign_in_next(steps)
     else:
         return print("Everything is set up. Open a new Claude Code window and type: ask Codex to say hello"
                      if _has_codex() else "Everything is set up. Open a new Claude Code window to use it.")
     print(f"Next: {say}")
+
+
+def _sign_in_next(steps: dict) -> str:
+    if _apart():
+        return f"sign in to {' and '.join(steps['signin']['agents'])} in the window that `ccu isolate` opens. Run it."
+    return ("one more Codex sign-in, only for the Codex that other agents start in the background. The ChatGPT app and "
+            "its chats don't need it, and the same ChatGPT account is fine. The owner can skip it: everything else works "
+            "without it. If they want it, tell them: Your browser opens now. Sign in to Codex there. Then run `ccu sign-in`.")
+
+
+def _codex_app() -> dict:
+    """Whether Codex in the ChatGPT app runs ccu's hooks, as far as ccu's server knows. It never waits long for that."""
+    try:
+        return _core("GET", "/v1/codex-app")
+    except (Exception, SystemExit):  # noqa: BLE001 - then it can't tell
+        return {"trusted": None}
+
+
+def _codex_app_waits() -> bool:
+    return _codex_app().get("trusted") is False
 
 
 def _as_owner() -> bool:
@@ -1148,6 +1172,19 @@ def cmd_sign_in(args) -> int:
     return 1 if failed else 0
 
 
+def cmd_codex_app(args) -> int:
+    """Codex in the ChatGPT app runs ccu's hooks only once they are trusted. The phone decides, and Codex saves it."""
+    got = _ask_core("POST", "/v1/codex-app", {}, 60)
+    if got["status"] != "done":
+        if not _settle(got):
+            print("Nothing was changed.")
+            return 1
+        got = _ask_core("POST", "/v1/codex-app", {"approved": got["id"]}, 60)
+    for line in got["said"]:
+        print(line)
+    return 0
+
+
 def cmd_lock(args) -> int:
     from claude_computer_use.security import audit, policy
 
@@ -1251,7 +1288,13 @@ def _connections() -> int:
     for a in apps:
         hooks = {o["id"]: o["installed"] for h in state["hooks"] if h["app"] == a["name"] for o in h["ours"]}
         say = ["not on this computer" if not a["found"] else "connected" if a["connected"] else "not connected"]
-        say += [words for hook, words in (("messages", "its windows get messages"), ("check", "its windows ask ccu first")) if hooks.get(hook)]
+        runs = _codex_app().get("trusted") if a["name"] == "codex" and any(hooks.values()) else True
+        if runs is False:
+            say.append("its windows get no messages yet, because Codex doesn't trust ccu's hooks. Run `ccu codex-app`")
+        elif runs is None:
+            say.append("its windows get messages once Codex trusts ccu's hooks")
+        else:
+            say += [words for hook, words in (("messages", "its windows get messages"), ("check", "its windows ask ccu first")) if hooks.get(hook)]
         print(f"{a['label']:12} {', '.join(say)}")
     for name, a in hub["agents"].items():
         mode = hub["pairs"].get(f"claude-code>{name}", "off")
@@ -1367,6 +1410,8 @@ def build_parser() -> argparse.ArgumentParser:
     si = sub.add_parser("sign-in", help="sign in to each Codex that ccu starts, if agents run as you")
     si.add_argument("agent", nargs="?", metavar="AGENT", help="only this one, also if it is signed in already")
     si.set_defaults(fn=cmd_sign_in)
+    sub.add_parser("codex-app", help="let Codex in the ChatGPT app run ccu's hooks (approve on your phone)").set_defaults(
+        fn=cmd_codex_app)
 
     iso = sub.add_parser("isolate", help="run agents and Grok's server as a separate user, who can't read your files (optional)")
     iso.add_argument("--sign-in", metavar="AGENT", help="sign an agent in under its new account")

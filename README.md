@@ -99,7 +99,8 @@ Say **"set up ccu"** to Claude Code, or open the **ccu** app. On a new computer 
 
 1. **Pair your phone.** [Install the ccu Android app](#install-the-android-app), then scan the QR code with it. Both need [Tailscale](https://tailscale.com). From then on, anything that gives an agent more access needs your fingerprint. Turning things off never does.
 2. **Say who should work together**, whether they ask you before each message, and whether agents run as you or as a separate Windows user. You approve all of it once. Then say to Claude Code what you want, like "tell the Claude Code that's open in shop to run the tests" or "start a Claude Code here and have it fix the login". Whoever starts an agent picks the folder, and you see it on the phone when you are asked. An agent that gets started works on a copy and never changes your folder, which has to be a Git project with at least one commit. You look at the changes and save them as a file, which one Git command puts into your folder.
-3. **Sign in to your agents.** Codex needs one sign-in in your browser, and Claude Code uses yours.
+3. **Codex in the ChatGPT app** runs ccu's hooks only once they are trusted, and the app has no place for that. `ccu codex-app` has Codex trust exactly ccu's own, after you approve the commands on your phone.
+4. **Sign in to Codex for the background, if you like.** The Codex that other agents start in the background needs a sign-in of its own, in your browser. The same ChatGPT account is fine, and your ChatGPT app doesn't need it. You can skip it. Claude Code uses yours.
 
 **As you, or as a separate Windows user?** Everything in ccu works either way, Grok bot too, and you can change it at any time.
 
@@ -226,6 +227,7 @@ Claude Code asks your permission before each tool call, as with any MCP server. 
 | `ccu uninstall [--purge]` | Undo setup; `--purge` also deletes the config, token and logs |
 | `ccu connect claude codex cursor` | Connect your agents, with one approval. Also `forge` and `grok`. `--messages allow`, `--run-as me` or `separate`, `--check`, `--no-windows` and `--folder FOLDER` (only that one) choose more, and without names it shows what is connected |
 | `ccu sign-in [AGENT]` | Sign in to each Codex that ccu starts, if agents run as you |
+| `ccu codex-app` | Let Codex in the ChatGPT app run ccu's hooks, after you approve on your phone. Running it again changes nothing |
 | `ccu isolate [--sign-in AGENT] [--undo]` | Optional: run agents and Grok's server as separate users who can't open your files, and sign in to each agent there (Windows asks you) |
 | `ccu remote on --for MINUTES` / `off` | Open or close Grok's way in |
 | `ccu pair-forge LINK` | Let the hub use the Forge app |
