@@ -1,7 +1,10 @@
 """Putting ccu's hooks into Claude Code's and Codex's settings, and the little program they run."""
 
 import json
+import os
 import re
+import subprocess
+import sys
 
 import pytest
 from starlette.testclient import TestClient
@@ -279,8 +282,9 @@ def test_a_request_to_take_the_check_out_ends_when_the_rules_it_names_change(des
 # ---- the program
 
 @pytest.fixture
-def run(desk):
-    """Runs the hook program as Claude Code would, against the real routes."""
+def run(desk, monkeypatch):
+    """Runs the hook program as a Claude Code window would, against the real routes."""
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
     client = TestClient(desk.app, base_url="http://127.0.0.1:8830")
     install(desk, hook="messages")
     install(desk)
@@ -370,8 +374,53 @@ def test_waiting_ends_when_ccu_was_stopped_on_purpose(desk, monkeypatch, on_purp
         raise OSError("nobody there")
 
     monkeypatch.setattr(program.time, "sleep", lambda _s: None)
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
     assert program.run("claude-code", "wait", {"session_id": "s"}, down) == (0, "", "")
     assert len(tries) == (1 if on_purpose else 3)
+
+
+@pytest.mark.parametrize("started", ["sdk-cli", "sdk-py", "sdk-ts"])
+def test_a_claude_without_a_window_is_left_alone(run, monkeypatch, started):
+    """`claude -p` goes on only when every hook has ended, also one in the background. With one that waits for
+    messages it never began, and never ended."""
+    window = re.search(r"win_\w+", out(run("claude-code", "SessionStart"))[1]["hookSpecificOutput"]["additionalContext"])[0]
+    service.get_broker().talk.send("@claude-code", window, "for the window", "a")
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", started)
+    asked = []
+    for event in ("SessionStart", "UserPromptSubmit", "Stop", "wait"):
+        said = program.run("claude-code", event, {"session_id": "s1", "cwd": "/code/music"},
+                           lambda path, *_a: asked.append(path) or {"context": "for the window"})
+        assert (event, said, asked) == (event, (0, "", ""), [])
+
+
+def test_the_permission_check_also_counts_without_a_window(run, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")
+    edit("window_rules", app="claude-code", run="deny")
+    code, o = out(run("claude-code", "PreToolUse", tool_name="Bash", tool_input={"command": "ls"}))
+    assert code == 0 and o["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize("started", ["claude-vscode", None])
+def test_only_a_window_in_a_terminal_waits(run, monkeypatch, started):
+    """Whether the others would be held up too isn't known. They still get messages with the prompt and after a turn."""
+    if started:
+        monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", started)
+    else:
+        monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT")
+    window = re.search(r"win_\w+", out(run("claude-code", "SessionStart"))[1]["hookSpecificOutput"]["additionalContext"])[0]
+    service.get_broker().talk.send("@claude-code", window, "later is fine", "a")
+    assert run("claude-code", "wait") == (0, "", "")
+    assert "later is fine" in out(run("claude-code", "Stop"))[1]["reason"]
+
+
+def test_the_real_program_ends_at_once_without_a_window(desk):
+    """ccu's server is gone here, but nobody stopped it on purpose. A window would wait for it to come back."""
+    cfg.pid_file().parent.mkdir(parents=True, exist_ok=True)
+    cfg.pid_file().write_text("1")
+    done = subprocess.run([sys.executable, "-P", "-m", "claude_computer_use.hook", "claude-code", "wait"],
+                          input=b'{"session_id": "s"}', capture_output=True, timeout=25,
+                          env={**os.environ, "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"})
+    assert (done.returncode, done.stdout, done.stderr) == (0, b"", b"")
 
 
 @pytest.mark.parametrize("rule,decision", [("allow", None), ("ask", "deny"), ("deny", "deny")])
