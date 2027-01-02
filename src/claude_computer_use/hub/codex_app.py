@@ -35,7 +35,7 @@ WHEN = {"SessionStart": "When a chat starts", "UserPromptSubmit": "When you send
         "Stop": "When Codex finishes a reply", "PreToolUse": "Before Codex uses a tool"}
 DONE = ("trusted", "managed")  # what runs already. Anything else still needs the owner
 
-_where: tuple[float, Optional[list[str]]] = (0.0, None)
+_where: tuple[Optional[float], Optional[list[str]]] = (None, None)
 _look: dict = {}
 _talking = threading.Lock()  # one Codex at a time
 _granted: dict[str, tuple[float, list[dict]]] = {}  # request -> exactly what the owner approved
@@ -57,7 +57,7 @@ class _Gone(Exception):
 def forget() -> None:
     """Look again next time."""
     global _where
-    _where = (0.0, None)
+    _where = (None, None)
     _look.clear()
 
 
@@ -83,10 +83,10 @@ def find() -> Optional[list[str]]:
     global _where
     if not WINDOWS:
         return None
-    if time.monotonic() - _where[0] > (STALE if _where[1] else 60):
+    if _where[0] is None or time.monotonic() - _where[0] > (STALE if _where[1] else 60):
         folder = _package()
         exe = [str(folder / "app" / "resources" / "codex.exe")] if folder else \
-            next(([str(p)] for p in agents.codex_installs() if p.is_file()), None)
+            next(([str(p)] for p in agents.codex_installs(".exe") if p.is_file()), None)
         _where = (time.monotonic(), exe)
     return _where[1]
 
@@ -163,6 +163,7 @@ class _Talk:
             pass
         self._p.wait(2)
         self._p.kill()
+        self._p.wait(2)  # and gone for good: on Linux, or it would linger as a zombie
 
 
 def _with_codex(exe: list[str], do: Callable[[_Talk], object], saved: bool = False):
@@ -181,12 +182,15 @@ def _with_codex(exe: list[str], do: Callable[[_Talk], object], saved: bool = Fal
             return do(talk)
         except (_Late, _Gone) as exc:
             why = f"didn't answer within {SECONDS} seconds" if isinstance(exc, _Late) else "stopped before it answered"
-            if saved:
-                raise CoreError(f"Codex saved it, but ccu couldn't look again whether it counts: Codex {why}. "
-                                "Run `ccu codex-app` again to check") from None
-            raise CoreError(f"Codex {why}, so ccu changed nothing. {by_hand(exe)}") from None
+            problem = CoreError(f"Codex {why}." if saved else f"Codex {why}, so ccu changed nothing. {by_hand(exe)}")
+        except CoreError as exc:
+            problem = exc
         finally:
             talk.close()
+    if saved:
+        raise CoreError(f"Codex saved it, but ccu couldn't look again whether it counts. {problem} "
+                        "Run `ccu codex-app` again to check")
+    raise problem
 
 
 def _listed(talk: _Talk, exe: list[str]) -> list[dict]:
@@ -212,6 +216,25 @@ def _wanted() -> dict[str, str]:
                             "command that added them once more, then this again")
         out.update({event: groups[0]["hooks"][0]["command"] for event, groups in want.items()})
     return out
+
+
+def _hooks_file() -> bytes:
+    try:
+        return hooks.file_of("codex").read_bytes()
+    except OSError:
+        return b""
+
+
+def _as_written(talk: _Talk, exe: list[str]) -> tuple[list[dict], dict[str, str]]:
+    """What Codex lists, and ccu's commands, while ccu's entries are exactly what ccu put there. Otherwise the hash
+    that Codex gives could be that of an entry the owner never saw."""
+    before = _hooks_file()
+    wanted = _wanted()
+    listed = _listed(talk, exe)
+    if _hooks_file() != before:
+        raise CoreError(f"{hooks.file_of('codex')} changed while ccu looked at it, so ccu changed nothing. "
+                        "Run `ccu codex-app` again")
+    return listed, wanted
 
 
 def _plain(event) -> str:
@@ -280,8 +303,9 @@ def status() -> dict:
         if _look.get("key") == (tuple(exe), _stamp()) and time.monotonic() - _look["at"] < STALE:
             return _look["said"]
     try:
-        ours = _with_codex(exe, lambda t: _all_ours(_listed(t, exe), wanted, exe))
-        said = {"app": True, "trusted": all(o["status"] in DONE for o in ours)}
+        ours = _with_codex(exe, lambda t: _all_ours(*_as_written(t, exe), exe))
+        said = {"app": True, "trusted": all(o["status"] in DONE for o in ours),
+                "off": sorted({o["event"] for o in ours if not o["on"]})}
     except CoreError as exc:
         said = {"app": True, "trusted": None, "problem": str(exc)}
     return _remember(exe, said)
@@ -321,7 +345,7 @@ def trust(core: Core, actor: str, approved=None) -> dict:
     exe = program()
     if not exe:
         raise CoreError(f"The ChatGPT app with Codex isn't on this computer. {by_hand(None)}")
-    ours = _with_codex(exe, lambda t: _all_ours(_listed(t, exe), wanted, exe))
+    ours = _with_codex(exe, lambda t: _all_ours(*_as_written(t, exe), exe))
     need = [{k: o[k] for k in ("key", "event", "command", "hash")} for o in ours if o["status"] not in DONE]
     if not need:
         _remember(exe, {"app": True, "trusted": True})
@@ -357,10 +381,16 @@ def _apply(rid) -> dict:
         raise CoreError(f"The ChatGPT app with Codex isn't on this computer any more. {by_hand(None)}")
 
     def save(talk: _Talk) -> None:
-        now = {o["key"]: o for o in _ours(_listed(talk, exe), approved)}
+        before = _hooks_file()
+        try:
+            wanted = _wanted()  # ccu's entries still exactly as ccu put them there
+        except CoreError:
+            wanted = {}
+        listed = _listed(talk, exe)
+        now = {o["key"]: o for o in _ours(listed, approved)} if _hooks_file() == before else {}
         for o in need:
             n = now.get(o["key"])
-            if not n or n["command"] != o["command"] or n["hash"] != o["hash"]:
+            if not n or wanted.get(o["event"]) != o["command"] or n["hash"] != o["hash"]:
                 raise CoreError(f"ccu's hook for {o['event']} changed in Codex after you approved it, so nothing was "
                                 "trusted. Run `ccu codex-app` again")
         try:
@@ -369,8 +399,8 @@ def _apply(rid) -> dict:
                 "mergeStrategy": "upsert"}], "reloadUserConfig": True})
         except _Said as exc:
             raise CoreError(f"Codex didn't save it (it said: {exc}). ccu changed nothing. {by_hand(exe)}") from None
-        except _Late:
-            raise CoreError("Codex didn't answer in time, so ccu can't tell whether it saved it. Run `ccu codex-app` "
+        except (_Late, _Gone):
+            raise CoreError("Codex didn't answer, so ccu can't tell whether it saved it. Run `ccu codex-app` "
                             "again: it looks, and asks only if something is still missing") from None
         if r.get("status") != "ok":
             raise CoreError(f"Codex didn't save it (it answered {str(r.get('status'))[:40]}). {by_hand(exe)}")

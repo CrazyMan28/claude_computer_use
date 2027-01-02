@@ -65,7 +65,7 @@ Only if they bring it up themselves: `--folder FOLDER` allows one Git project an
 | `ccu isolate` runs out of time | Its window is still open. Let them finish there, then run `ccu doctor`. Don't start it twice. |
 | `Next:` offers `ccu codex-app` | Ask with AskUserQuestion: "Codex in your ChatGPT app doesn't get messages from your other agents yet. Should I set that up now?" Choices: Yes, do it. I'll do it myself. Not now. Yes: run it. Myself: show them `ccu codex-app` to type in a terminal, and wait until they say they did it themselves. Not now: go on. |
 | `Next:` offers the Codex sign-in | Ask first: "Codex that your other agents start in the background needs a sign-in of its own. The same ChatGPT account is fine, and your ChatGPT app doesn't need it. Sign in now, or skip it?" |
-| They skip a step | Don't ask about it again. Go on with what `Next:` says comes after it, or finish. |
-| They say no, or a step can't work | Stop there and say what works already. Don't look for a way around an approval. |
+| They skip or say no to `ccu codex-app` or the sign-in, also on the phone | Don't ask about it again. Go on with what `Next:` says comes after it, or finish. |
+| They say no to anything else, or a step can't work | Stop there and say what works already. Don't look for a way around an approval. |
 | You could edit a settings file of Codex, Cursor or Claude Code yourself | Leave it to `ccu connect`. It shows the owner each file on the phone and puts it back if something fails. |
 | They want ccu gone | Ask once more, then run `ccu uninstall`. |
